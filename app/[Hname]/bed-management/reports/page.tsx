@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
+import { fetchInfrastructure } from "@/lib/api";
 
 type Row = Record<string, unknown>;
 
@@ -105,22 +106,22 @@ export default function ReportsPage() {
     if (!hname) return;
     setIsLoading(true);
     try {
-      const res = await fetch(
-        `/api/${hname}/infrastructure?action=reports&reportType=${activeReport}`,
-        { cache: "no-store" }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        setRows(data.rows ?? []);
-      }
+      const data = await fetchInfrastructure<{ rows?: Row[] }>(hname, {
+        action: "reports",
+        reportType: activeReport,
+      });
+      setRows(data.rows ?? []);
     } catch { /* ignore */ }
     finally { setIsLoading(false); }
   }, [hname, activeReport]);
 
   useEffect(() => {
-    setCurrentPage(1);
-    setSearchQuery("");
-    void loadReport();
+    const t = window.setTimeout(() => {
+      setCurrentPage(1);
+      setSearchQuery("");
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [loadReport]);
 
   const columns = REPORT_COLUMNS[activeReport];

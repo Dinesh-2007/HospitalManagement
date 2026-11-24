@@ -7,6 +7,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function SubLedgerMasterPage() {
   const params = useParams();
@@ -24,20 +25,8 @@ export default function SubLedgerMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/ledger_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "ledger_master");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const ledgerName = String(row.ledger_name ?? row.ledgerName ?? "").trim();
@@ -64,16 +53,8 @@ export default function SubLedgerMasterPage() {
       if (!hname) return;
 
       try {
-        const response = await fetch(`/api/${hname}/forms/payment_terms`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) return;
-
-        const data = (await response.json()) as { rows?: Array<Record<string, unknown>> };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "payment_terms");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();
@@ -100,16 +81,8 @@ export default function SubLedgerMasterPage() {
       if (!hname) return;
 
       try {
-        const response = await fetch(`/api/${hname}/forms/pay_mode`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) return;
-
-        const data = (await response.json()) as { rows?: Array<Record<string, unknown>> };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "pay_mode");
+        const options = rows
           .map((row) => String(row.description ?? row.desc ?? "").trim())
           .filter(Boolean);
 

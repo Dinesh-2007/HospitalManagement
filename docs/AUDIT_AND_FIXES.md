@@ -1,0 +1,50 @@
+# Codebase Audit, Fixes Completed & Pre-Production Checklist
+
+This document summarizes the cleanup, security hardening, bug fixes, and architectural separation performed ahead of production launch, along with the remaining pre-launch operational verification steps.
+
+## 1. Completed Fixes & Refactoring
+
+### Architecture & Code Separation
+- **Centralized Database Layer**: Replaced ad-hoc `CREATE TABLE` / `ALTER TABLE` statements scattered across route handlers and helpers (`lib/currency.ts`, `lib/timezone.ts`) with declarative schema modules under `lib/db/schema/` (`main.ts`, `users.ts`, `patients.ts`, `appointments.ts`, `clinical.ts`, `pharmacy.ts`, `billing.ts`, `infrastructure.ts`, `masters.ts`, `index.ts`).
+- **Clean Pool & Transaction Management (`lib/db/pool.ts`)**: Removed error-swallowing query wrapper hacks; added explicit pool limits (`max: 20`, idle & connection timeouts), shared `withTransaction`, and `closeAllPools`.
+- **Service Layer (`lib/services/*`)**: Extracted all SQL and business logic out of `app/api/` route handlers and `app/actions/` into domain services (`appointments`, `billing`, `checkin`, `dispense`, `doctor-profile`, `forms`, `icd`, `infrastructure/*`, `patients`, `tenant`, `users`, `vitals`), eliminating duplicated `consultant_doctor_master` -> `users`/`doctor_profile` sync logic.
+- **Typed Frontend API Client (`lib/api/*`)**: Introduced `ApiClientError`, `tenantApiUrl`, and `apiRequest` (with `NEXT_PUBLIC_API_BASE_URL` support and in-flight concurrent `GET` request deduplication), and migrated all UI `/api/` fetches in `app/` and `components/` to use `@/lib/api`.
+- **Modular Page Refactoring**: Extracted shared types, formatters, and modal/table subcomponents out of large monolithic pages (`doctor-consultation`, `doctor-schedule`, `pharmacy-dispensing`, `bed-management/infrastructure`).
+- **Database Indexes & Server Pagination**: Added `CREATE INDEX IF NOT EXISTS` statements across tenant schema modules (`patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`) and bounded parameterized `LIMIT`/`OFFSET` (`parsePagination`, max 500) + billing date filters on list endpoints.
+- **Runtime Input Validation (`zod`)**: Added Zod v4 schemas (`lib/validation/schemas.ts`, `lib/validation/parse.ts`) to validate all mutating request bodies (`POST`/`PUT`/`PATCH`/`DELETE`) across `app/api/[Hname]/*`.
+
+### Security & Authentication Hardening
+- **Signed Session Cookies (`lib/auth/session.ts`)**: Replaced plain/forgeable cookie identity values with HMAC-SHA256 signed tokens (`auth_<hname>` for staff, `patient_auth_<hname>` for patients) bound to the tenant `hname` and verified via Web Crypto in `proxy.ts`, Route Handlers, and Server Actions.
+- **API Route Authorization**: Added `requireStaffAuth`, `requireStaffOrPatientAuth`, `isTenantAdmin`, and the `PUBLIC_READONLY_MASTER_TABLES` allowlist across `app/api/[Hname]/*` endpoints.
+- **Removed Unauthenticated Destructive Endpoint**: Deleted `app/api/[Hname]/drop-type/route.ts`.
+- **Safe SQL & Response Handling**: Standardized typed errors (`ValidationError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `ConflictError`) and `handleApiError` (`lib/api/response.ts`) to return proper HTTP codes without leaking stack traces or raw SQL errors.
+
+### Bug Fixes
+- **Transaction Safety in Bed Management**: Fixed broken `pool.query("BEGIN")` / `"COMMIT"` across random pool connections in `infrastructure` operations by using a pinned `PoolClient` via `withTransaction`.
+- **SQL Table Name Bug in `execute_care_plan`**: Fixed query referencing non-existent table `patient` to query `patient_registration`.
+- **Collision-Safe Invoice Numbering**: Added PostgreSQL sequence `billing_invoice_seq` for invoice numbers in `billing.service.ts` and inpatient discharge billing (`infrastructure/operations.service.ts`), using hospital timezone instead of raw UTC/server clock.
+- **Legacy Generated Column Compatibility**: Added `isColumnGenerated` (`lib/db/helpers.ts`) so `patient_registration` writes handle legacy tenant DBs where `patient_name` is `GENERATED ALWAYS` as well as newer schemas.
+- **Navigation & Dead Routes**: Fixed broken links in `lib/navigation.ts` and removed 12 duplicate stub non-`[Hname]` app route trees, unused components/SVGs (`PageBreadCrumb.tsx`, `patient-profile-menu.tsx`, `lib/db.js`), root scratch files, and a bogus `"tsc": "^2.0.4"` package dependency that shadowed TypeScript's `tsc`.
+- **Next.js 16 & React 19 Compliance**: Migrated deprecated `middleware.ts` to `proxy.ts`, ensured async `params` handling, and fixed all TypeScript (`tsc --noEmit`) and ESLint (`react-hooks/set-state-in-effect`, `static-components`, `immutability`, `refs`, `no-explicit-any`) errors across the codebase.
+
+---
+
+## 2. Pre-Production Launch Checklist
+
+Static checks (`npm run typecheck`, `npm run lint`, `npm run build`) pass with zero errors, **but live PostgreSQL was not running in this verification environment**. Before opening production traffic, verify every item below:
+
+1. **Set `AUTH_SECRET` in Production**:
+   - Generate a strong random secret (e.g., `openssl rand -hex 32`) and set `AUTH_SECRET` in all web instances.
+   - Without `AUTH_SECRET`, production generates an ephemeral per-process secret on startup, invalidating user sessions across restarts or multiple workers.
+2. **PostgreSQL Production Configuration**:
+   - Set `SSL=true` when connecting over non-local networks.
+   - Ensure the DB role has `CREATE DATABASE` privilege (required for `createTenantDbIfNotExists` when creating new hospital tenants) OR pre-provision tenant DBs via ops scripts.
+   - Configure automated PostgreSQL backups covering both `DB_NAME` (main DB) and every tenant database.
+3. **Rate Limiting & Abuse Protection**:
+   - Add edge/reverse-proxy rate limiting (e.g., Nginx, Cloudflare, or Upstash) in front of unauthenticated public endpoints: `POST /api/[Hname]/patient-auth`, `POST /api/[Hname]/appointments`, and `loginAction`.
+4. **Live Database Smoke Test**:
+   - Run the app against a live PostgreSQL instance and verify end-to-end flows:
+     1. `/create-account` -> provisions tenant DB + seeds admin -> `/{Hname}` staff login.
+     2. Check-in (scheduled + walk-in) -> vitals -> doctor consultation (ICD-11 search, prescription) -> pharmacy dispensing -> billing invoice creation & payment.
+     3. Bed infrastructure setup -> bed allocation -> care plan execution -> inpatient discharge billing.
+     4. Public booking flow (`/{Hname}/book-appointment`) -> patient login -> `/{Hname}/patient-appointments` / `/{Hname}/manage-family`.

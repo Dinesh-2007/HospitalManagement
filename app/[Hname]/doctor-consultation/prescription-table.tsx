@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PencilIcon, TrashBinIcon } from "../../../components/icons";
+import { fetchFormRows } from "@/lib/api";
 
 type Medicine = {
   id: string;
@@ -293,13 +294,15 @@ export function PrescriptionTable({
 
   // Sync rows if external value changes (e.g. consultation loaded)
   useEffect(() => {
-    if (value) {
+    if (!value) return;
+    const t = window.setTimeout(() => {
       const parsed = parseRows(value);
       if (parsed.length > 0 && rows.length === 0) {
         setRows(parsed);
       }
-    }
-  }, [value]);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [value, rows.length]);
 
   // Load medicines, Item Category (Medicine Type), and Item UOM from Masters
   useEffect(() => {
@@ -310,29 +313,18 @@ export function PrescriptionTable({
       setIsLoadingMedicines(true);
 
       try {
-        const [medRes, catRes, uomRes] = await Promise.all([
+        const [rowsList, catRows, uomRows] = await Promise.all([
           // 1. Medicines
-          fetch(`/api/${encodeURIComponent(hname)}/forms/item_master_medicine`, {
-            method: "GET",
-            cache: "no-store",
-          }),
+          fetchFormRows<ItemMasterRow>(hname, "item_master_medicine").catch(() => null),
           // 2. Item Category (/masters/pharmacy-inventory-masters/item-category)
-          fetch(`/api/${encodeURIComponent(hname)}/forms/item_category_master`, {
-            method: "GET",
-            cache: "no-store",
-          }).catch(() => null),
+          fetchFormRows<Record<string, unknown>>(hname, "item_category_master").catch(() => null),
           // 3. Item UOM (/masters/pharmacy-inventory-masters/item-uom)
-          fetch(`/api/${encodeURIComponent(hname)}/forms/uom_master`, {
-            method: "GET",
-            cache: "no-store",
-          }).catch(() => null),
+          fetchFormRows<Record<string, unknown>>(hname, "uom_master").catch(() => null),
         ]);
 
         let loadedMedicines: Medicine[] = [];
 
-        if (medRes.ok) {
-          const medData = await medRes.json().catch(() => ({}));
-          const rowsList: ItemMasterRow[] = medData.rows ?? [];
+        if (rowsList) {
           loadedMedicines = rowsList
             .map((row, index) => {
               const code = String(row.item_code ?? "").trim();
@@ -358,11 +350,9 @@ export function PrescriptionTable({
         }
 
         // Process Item Category (Medicine Type) from item_category_master
-        if (catRes && catRes.ok) {
-          const catData = await catRes.json().catch(() => ({}));
-          const catRows = catData.rows || [];
+        if (catRows) {
           const fetchedCats = catRows
-            .map((r: any) => String(r.group_name || r.groupName || r.name || r.item_category || "").trim())
+            .map((r) => String(r.group_name || r.groupName || r.name || r.item_category || "").trim())
             .filter(Boolean);
 
           // Merge with categories from loaded medicines and fallbacks
@@ -377,11 +367,9 @@ export function PrescriptionTable({
         }
 
         // Process Item UOM from uom_master
-        if (uomRes && uomRes.ok) {
-          const uomData = await uomRes.json().catch(() => ({}));
-          const uomRows = uomData.rows || [];
+        if (uomRows) {
           const fetchedUoms = uomRows
-            .map((r: any) => {
+            .map((r) => {
               const code = String(r.uom_code || r.uomCode || r.name || r.code || "").trim();
               return code;
             })

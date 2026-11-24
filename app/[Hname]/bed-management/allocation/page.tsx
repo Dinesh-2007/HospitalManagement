@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
 import { bedStatusColor } from "../../../../lib/infrastructure";
+import { fetchInfrastructure, postInfrastructureAction, searchPatients } from "@/lib/api";
 import { getCurrentUser } from "../../../../app/actions/user";
 
 /* ─── Types ─── */
@@ -172,6 +173,22 @@ function bedLabel(bed: Row): string {
    Bed Allocation Page – Step-by-step hospital structure
    ═══════════════════════════════════════════════════════════ */
 
+type UnallocatedInpatient = {
+  id: number;
+  patient_id?: string | null;
+  appt_patient_id?: string | null;
+  patient_name?: string | null;
+  appt_patient_name?: string | null;
+  patient_details?: string | null;
+  patient_phone?: string | null;
+  mobile?: string | null;
+  token_number?: string | null;
+  diagnosis_name?: string | null;
+  doctor?: string | null;
+  doctor_name?: string | null;
+  created_at?: string | null;
+};
+
 export default function BedAllocationPage() {
   const params = useParams();
   const hname = params?.Hname as string;
@@ -182,8 +199,8 @@ export default function BedAllocationPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState<"direct" | "queue">("direct");
-  const [queueAllocationPatient, setQueueAllocationPatient] = useState<any | null>(null);
-  const [unallocatedInpatients, setUnallocatedInpatients] = useState<any[]>([]);
+  const [queueAllocationPatient, setQueueAllocationPatient] = useState<UnallocatedInpatient | null>(null);
+  const [unallocatedInpatients, setUnallocatedInpatients] = useState<UnallocatedInpatient[]>([]);
   const [isQueueLoading, setIsQueueLoading] = useState(false);
 
   const [currentStep, setCurrentStep] = useState<StepId>("block");
@@ -206,26 +223,29 @@ export default function BedAllocationPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchUnallocated = async () => {
+  const fetchUnallocated = useCallback(async () => {
     setIsQueueLoading(true);
     try {
-      const r = await fetch(`/api/${hname}/infrastructure?action=unallocated_inpatients`, { cache: "no-store" });
-      const d = await r.json();
+      const d = await fetchInfrastructure<{ rows?: UnallocatedInpatient[] }>(hname, {
+        action: "unallocated_inpatients",
+      });
       setUnallocatedInpatients(d.rows || []);
     } catch {
       setUnallocatedInpatients([]);
     } finally {
       setIsQueueLoading(false);
     }
-  };
-
-  useEffect(() => {
-    if (hname) {
-      fetchUnallocated();
-    }
   }, [hname]);
 
-  const handleSelectFromQueue = (patient: any) => {
+  useEffect(() => {
+    if (!hname) return;
+    const t = window.setTimeout(() => {
+      void fetchUnallocated();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [hname, fetchUnallocated]);
+
+  const handleSelectFromQueue = (patient: UnallocatedInpatient) => {
     const pid = patient.patient_id || patient.appt_patient_id || "N/A";
     const pName = patient.patient_name || patient.appt_patient_name || "Unknown Patient";
     const mobile = patient.patient_phone || patient.mobile || "";
@@ -278,26 +298,20 @@ export default function BedAllocationPage() {
   /* ── Load ALL hierarchy data & run initial auto-skip cascade ── */
   useEffect(() => {
     if (!hname) return;
-    setIsLoading(true);
-    (async () => {
-      try {
-        // Reset any beds stuck at "Cleaning" (no active patient) back to Available
-        await fetch(`/api/${hname}/infrastructure`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "resetCleaning" }),
-        }).catch(() => { });
+    let active = true;
+    const t = window.setTimeout(() => {
+      setIsLoading(true);
+      (async () => {
+        try {
+          // Reset any beds stuck at "Cleaning" (no active patient) back to Available
+          await postInfrastructureAction(hname, "resetCleaning").catch(() => { });
 
-        // Migrate existing beds to the new [BuildCode][FloorNum]R[RoomNum]B[BedIndex] ID format
-        await fetch(`/api/${hname}/infrastructure`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "migrateBedIds" }),
-        }).catch(() => {});
+          // Migrate existing beds to the new [BuildCode][FloorNum]R[RoomNum]B[BedIndex] ID format
+          await postInfrastructureAction(hname, "migrateBedIds").catch(() => {});
 
-        const r = await fetch(`/api/${hname}/infrastructure?action=hierarchy`, { cache: "no-store" });
-        const data: HierarchyData = await r.json();
-        setHierarchy(data);
+          const data = await fetchInfrastructure<HierarchyData>(hname, { action: "hierarchy" });
+          if (!active) return;
+          setHierarchy(data);
         const blds = data.buildings ?? [];
 
         // No buildings or multiple → show block selection
@@ -337,10 +351,15 @@ export default function BedAllocationPage() {
         }
         setSelectedWard(ws.length === 1 ? String(ws[0].ward_type) : "");
         setCurrentStep("beds");
-      } catch { /* ignore */ } finally {
-        setIsLoading(false);
-      }
-    })();
+        } catch { /* ignore */ } finally {
+          if (active) setIsLoading(false);
+        }
+      })();
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
   }, [hname]);
 
   /* ─────────────────────────────────────────────
@@ -534,16 +553,16 @@ export default function BedAllocationPage() {
     );
   }, [hierarchy, selectedDepartment, selectedFloor, selectedBuilding]);
 
-  const currentBeds = useMemo(() => {
-    if (!hierarchy || !selectedBuilding || !selectedWard) return [];
-    return bedsOfWard(
-      hierarchy,
-      selectedWard,
-      selectedDepartment,
-      selectedBuilding,
-      selectedFloor
-    );
-  }, [hierarchy, selectedWard, selectedDepartment, selectedBuilding, selectedFloor]);
+  const currentBeds =
+    hierarchy && selectedBuilding && selectedWard
+      ? bedsOfWard(
+          hierarchy,
+          selectedWard,
+          selectedDepartment,
+          selectedBuilding,
+          selectedFloor,
+        )
+      : [];
 
   const bedsByRoom = useMemo(() => {
     const groups = new Map<string, Row[]>();
@@ -556,7 +575,7 @@ export default function BedAllocationPage() {
   }, [currentBeds]);
 
   /* ── Breadcrumb items ── */
-  const breadcrumbs = useMemo(() => {
+  const breadcrumbs = (() => {
     if (!hierarchy) return [];
     const items: { step: StepId; label: string; clickable: boolean }[] = [];
     if (selectedBuilding) {
@@ -589,37 +608,26 @@ export default function BedAllocationPage() {
               hierarchy,
               selectedDepartment,
               selectedFloor,
-              selectedBuilding
+              selectedBuilding,
             ).length >= 2,
         });
       }
     }
     return items;
-  }, [
-    hierarchy,
-    selectedBuilding,
-    selectedFloor,
-    selectedDepartment,
-    selectedWard,
-  ]);
+  })();
 
   const canGoBack = breadcrumbs.some((bc) => bc.clickable);
 
   /* ── Patient search ── */
   useEffect(() => {
     if (!patientSearchQuery.trim() || selectedPatient) {
-      setPatientSearchResults([]);
-      return;
+      const clearTimer = window.setTimeout(() => setPatientSearchResults([]), 0);
+      return () => window.clearTimeout(clearTimer);
     }
     const timer = setTimeout(() => {
       setIsSearchingPatient(true);
-      fetch(
-        `/api/${hname}/patient-search?q=${encodeURIComponent(
-          patientSearchQuery.trim()
-        )}`
-      )
-        .then((r) => r.json())
-        .then((d) => setPatientSearchResults(d.rows ?? []))
+      searchPatients<PatientRecord>(hname, patientSearchQuery.trim())
+        .then((rows) => setPatientSearchResults(rows))
         .catch(() => setPatientSearchResults([]))
         .finally(() => setIsSearchingPatient(false));
     }, 300);
@@ -630,14 +638,9 @@ export default function BedAllocationPage() {
   async function refreshHierarchy() {
     try {
       // First reset any beds stuck at "Cleaning" back to Available
-      await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "resetCleaning" }),
-      }).catch(() => { });
+      await postInfrastructureAction(hname, "resetCleaning").catch(() => { });
       // Then fetch fresh hierarchy
-      const r = await fetch(`/api/${hname}/infrastructure?action=hierarchy`, { cache: "no-store" });
-      const d = await r.json();
+      const d = await fetchInfrastructure<HierarchyData>(hname, { action: "hierarchy" });
       setHierarchy(d);
     } catch { /* ignore */ }
   }
@@ -648,16 +651,9 @@ export default function BedAllocationPage() {
     setError(null);
     setMessage(null);
     try {
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "deallocate",
-          bedId: Number(bed.id),
-        }),
+      await postInfrastructureAction(hname, "deallocate", {
+        bedId: Number(bed.id),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Cancellation failed.");
       setMessage(`Bed ${bedLabel(bed)} has been cancelled successfully.`);
       // Await the refresh so building counts update immediately
       await refreshHierarchy();
@@ -702,19 +698,12 @@ export default function BedAllocationPage() {
     setError(null);
     setMessage(null);
     try {
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "transfer",
-          patientId: transferSourceBed.patient_id,
-          patientName: transferSourceBed.patient_name,
-          oldBedId: Number(transferSourceBed.id),
-          newBedId: Number(transferTargetBed.id),
-        }),
+      await postInfrastructureAction(hname, "transfer", {
+        patientId: transferSourceBed.patient_id,
+        patientName: transferSourceBed.patient_name,
+        oldBedId: Number(transferSourceBed.id),
+        newBedId: Number(transferTargetBed.id),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Transfer failed.");
       setMessage(
         `Patient ${String(transferSourceBed.patient_name)} successfully transferred to ${String(transferTargetBed.description || transferTargetBed.bed_number || transferTargetBed.code)}.`
       );
@@ -745,24 +734,17 @@ export default function BedAllocationPage() {
     setMessage(null);
     try {
       const isQueueAlloc = !!queueAllocationPatient;
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "allocate",
-          bedId: Number(selectedBed.id),
-          patientId: selectedPatient.patient_id,
-          patientName: selectedPatient.patient_name,
-          ...(isQueueAlloc
-            ? {
-              tokenNumber: queueAllocationPatient.token_number,
-              consultationId: queueAllocationPatient.id,
-            }
-            : {}),
-        }),
+      const data = await postInfrastructureAction<{ patientName?: string }>(hname, "allocate", {
+        bedId: Number(selectedBed.id),
+        patientId: selectedPatient.patient_id,
+        patientName: selectedPatient.patient_name,
+        ...(isQueueAlloc
+          ? {
+            tokenNumber: queueAllocationPatient.token_number,
+            consultationId: queueAllocationPatient.id,
+          }
+          : {}),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Allocation failed.");
       setMessage(
         `Bed allocated to ${data.patientName || selectedPatient.patient_name
         } (${selectedPatient.patient_id}).`

@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { PencilIcon, TrashBinIcon } from "../../../components/icons";
+import {
+  createUserApi,
+  deleteUserApi,
+  fetchUsersApi,
+  updateUserApi,
+} from "@/lib/api";
 
 type UserRow = {
   id: number;
@@ -38,34 +44,27 @@ export default function ManageUsersPage() {
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  async function loadUsers(active = true) {
+  const loadUsers = useCallback(async () => {
     setIsLoading(true);
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/manage-users`, {
-        cache: "no-store",
-      });
-      const data = (await response.json()) as { rows?: UserRow[]; error?: string };
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load users.");
-      }
-
-      if (active) setUsers(data.rows ?? []);
+      const rows = await fetchUsersApi<UserRow>(hname);
+      setUsers(rows);
     } catch (error) {
-      if (active) {
-        setSubmitError(error instanceof Error ? error.message : "Failed to load users.");
-      }
+      setSubmitError(
+        error instanceof Error ? error.message : "Failed to load users.",
+      );
     } finally {
-      if (active) setIsLoading(false);
+      setIsLoading(false);
     }
-  }
+  }, [hname]);
 
   useEffect(() => {
-    void loadUsers();
-    return () => {
-      // no-op
-    };
-  }, [hname]);
+    if (!hname) return;
+    const timeoutId = window.setTimeout(() => {
+      void loadUsers();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [hname, loadUsers]);
 
   async function saveUser(mode: "save" | "saveNext") {
     setIsSubmitting(true);
@@ -73,22 +72,18 @@ export default function ManageUsersPage() {
     setSubmitMessage(null);
 
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/manage-users`, {
-        method: editingUserId ? "PUT" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      if (editingUserId) {
+        await updateUserApi(hname, {
           id: editingUserId,
+          password: form.password,
+          role: form.role,
+        });
+      } else {
+        await createUserApi(hname, {
           username: form.username,
           password: form.password,
           role: form.role,
-        }),
-      });
-      const data = (await response.json()) as { error?: string };
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to save user.");
+        });
       }
 
       await loadUsers();
@@ -108,19 +103,7 @@ export default function ManageUsersPage() {
     setSubmitMessage(null);
 
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/manage-users`, {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ id }),
-      });
-      const data = (await response.json()) as { error?: string };
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to delete user.");
-      }
-
+      await deleteUserApi(hname, id);
       await loadUsers();
       setSubmitMessage("User deleted successfully.");
     } catch (error) {

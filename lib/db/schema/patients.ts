@@ -1,0 +1,75 @@
+import type { Pool } from "pg";
+import { quoteIdentifier } from "@/lib/master-form-table";
+
+const TABLE = quoteIdentifier("patient_registration");
+
+export async function ensurePatientsSchema(pool: Pool): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ${TABLE} (
+      id BIGSERIAL PRIMARY KEY,
+      patient_id TEXT,
+      first_name TEXT,
+      last_name TEXT,
+      patient_name TEXT,
+      dob DATE,
+      gender TEXT,
+      address TEXT,
+      country TEXT,
+      state TEXT,
+      city TEXT,
+      zip_code TEXT,
+      email TEXT,
+      phone_office TEXT,
+      phone_resi TEXT,
+      mobile TEXT UNIQUE,
+      mobile_country_code TEXT,
+      hn_number TEXT,
+      number_of_visits NUMERIC,
+      last_visit_date_time TIMESTAMP,
+      last_visit_doctor_name TEXT,
+      profession TEXT,
+      patient_type TEXT,
+      preferred_payment_type TEXT,
+      mediclaim_policy_available TEXT,
+      policy_details TEXT,
+      linked_patient_id TEXT,
+      relationship_ship_linked_patient TEXT,
+      active_from TIMESTAMP,
+      inactive_from TIMESTAMP,
+      inactive_reason TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS patient_id TEXT`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS dob DATE`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS gender TEXT`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS mobile TEXT`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS mobile_country_code TEXT`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS first_name TEXT`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS last_name TEXT`);
+  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS patient_type TEXT`);
+
+  await pool.query(
+    `UPDATE ${TABLE} SET first_name = patient_name WHERE first_name IS NULL AND patient_name IS NOT NULL AND patient_name <> ''`,
+  );
+
+  try {
+    await pool.query(
+      `ALTER TABLE ${TABLE} ADD CONSTRAINT patient_registration_patient_id_unique UNIQUE (patient_id)`,
+    );
+  } catch {
+    // Constraint already exists or duplicate legacy rows prevent adding it
+  }
+
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_patient_registration_mobile ON ${TABLE} (mobile)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_patient_registration_linked_pid ON ${TABLE} (linked_patient_id)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_patient_registration_name_lower ON ${TABLE} (LOWER(patient_name))`,
+  );
+}

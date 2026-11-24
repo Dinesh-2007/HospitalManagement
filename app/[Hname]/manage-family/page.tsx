@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Country, State, City } from "country-state-city";
 import { useParams } from "next/navigation";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { validateDateOfBirth } from "../../../lib/date-validation";
 import { isValidPhoneNumber } from "libphonenumber-js";
+import { deletePatient, fetchFamilyMembers, fetchFormRows, patientSignUp, updatePatient } from "@/lib/api";
 
 type FamilyFormValues = {
   patientId: string;
@@ -134,35 +135,37 @@ export default function HospitalManageFamilyPage() {
     [selectedCountryCode, selectedStateCode],
   );
 
-  const loadFamilyMembers = async () => {
+  const loadFamilyMembers = useCallback(async () => {
     if (!hname) return;
     try {
       const parentPhone = typeof window === "undefined" ? "" : window.localStorage.getItem("patientPhone") ?? "";
       const parentName = typeof window === "undefined" ? "" : window.localStorage.getItem("patientName") ?? "";
-      const response = await fetch(
-        `/api/${encodeURIComponent(hname)}/patient-auth?parentPhone=${encodeURIComponent(parentPhone)}&parentName=${encodeURIComponent(parentName)}`,
-        { cache: "no-store" },
+      const data = await fetchFamilyMembers<Record<string, unknown>>(
+        hname,
+        parentPhone,
+        parentName,
       );
-      const data = (await response.json()) as { rows?: Record<string, unknown>[]; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to load family members.");
       setFamilyMembers((data.rows ?? []).filter((row) => String(row.patient_name ?? "").trim() !== ""));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Failed to load family members.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [hname]);
 
-  useEffect(() => { void loadFamilyMembers(); }, [hname]);
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadFamilyMembers();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadFamilyMembers]);
 
   useEffect(() => {
     async function loadRelationships() {
       if (!hname) return;
       try {
-        const res = await fetch(`/api/${encodeURIComponent(hname)}/forms/relationship`, { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { rows?: Array<Record<string, unknown>> };
-        const opts = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "relationship");
+        const opts = rows
           .map((r) => String(r.name ?? r.relationship_name ?? "").trim())
           .filter(Boolean);
         if (opts.length > 0) setRelationshipOptions(opts);
@@ -223,21 +226,22 @@ export default function HospitalManageFamilyPage() {
     try {
       const parentPhone = typeof window === "undefined" ? "" : window.localStorage.getItem("patientPhone") ?? "";
       const parentName = typeof window === "undefined" ? "" : window.localStorage.getItem("patientName") ?? "";
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-        method: editingId ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: editingId ?? undefined,
-          action: editingId ? undefined : "signup",
+      const patientPayload = {
+        ...formValues,
+        linkedPatientId: parentPhone || parentName,
+      };
+      if (editingId) {
+        await updatePatient(hname, {
+          id: editingId,
           phone: formValues.mobile,
-          patient: {
-            ...formValues,
-            linkedPatientId: parentPhone || parentName,
-          },
-        }),
-      });
-      const data = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to add family member.");
+          patient: patientPayload,
+        });
+      } else {
+        await patientSignUp(hname, {
+          phone: formValues.mobile,
+          patient: patientPayload,
+        });
+      }
       setMessage(editingId ? "Family member updated." : "Family member added.");
       setShowForm(false);
       setFormValues(EMPTY_VALUES);
@@ -257,13 +261,7 @@ export default function HospitalManageFamilyPage() {
     if (!hname) return;
     setDeletingId(memberId);
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: memberId }),
-      });
-      const data = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to delete family member.");
+      await deletePatient(hname, memberId);
       setMessage("Family member removed.");
       await loadFamilyMembers();
     } catch (deleteError) {

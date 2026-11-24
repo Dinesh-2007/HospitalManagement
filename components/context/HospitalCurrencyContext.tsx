@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { createContext, useContext, useEffect, useState } from "react";
+import { fetchHospitalCurrency } from "@/lib/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -68,10 +69,9 @@ export function HospitalCurrencyProvider({ hname, children }: ProviderProps) {
   useEffect(() => {
     if (!hname) return;
 
-    async function fetchCurrency() {
+    async function loadCurrency() {
       try {
-        const res  = await fetch(`/api/${encodeURIComponent(hname)}/currency`, { cache: "force-cache" });
-        const data = (await res.json()) as { code?: string; name?: string; symbol?: string };
+        const data = await fetchHospitalCurrency(hname);
         if (data.code)   setCurrencyCode(data.code);
         if (data.name)   setCurrencyName(data.name);
         if (data.symbol) setCurrencySymbol(data.symbol);
@@ -82,7 +82,7 @@ export function HospitalCurrencyProvider({ hname, children }: ProviderProps) {
       }
     }
 
-    void fetchCurrency();
+    void loadCurrency();
   }, [hname]);
 
   const value: CurrencyContextType = {

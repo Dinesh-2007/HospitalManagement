@@ -1,0 +1,172 @@
+import type { Pool, PoolClient } from "pg";
+import { quoteIdentifier } from "@/lib/master-form-table";
+
+const APPOINTMENTS = quoteIdentifier("appointments");
+const TRANSFER_TABLE = quoteIdentifier("appointment_transfer_history");
+const NOTIFICATION_TABLE = quoteIdentifier("patient_notifications");
+const AUDIT_TABLE = quoteIdentifier("appointment_audit_logs");
+
+export async function ensureAppointmentsSchema(
+  pool: Pool | PoolClient,
+): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ${APPOINTMENTS} (
+      id BIGSERIAL PRIMARY KEY,
+      appointment_date DATE NOT NULL,
+      appointment_day TEXT,
+      department TEXT NOT NULL,
+      doctor TEXT NOT NULL,
+      patient_id TEXT,
+      patient_name TEXT NOT NULL,
+      patient_phone TEXT,
+      appointment_time TIME,
+      appointment_end_time TIME,
+      time_slot_minutes INTEGER,
+      patient_type TEXT NOT NULL DEFAULT 'scheduled',
+      reason TEXT,
+      status TEXT NOT NULL DEFAULT 'Scheduled',
+      reschedule_count INTEGER NOT NULL DEFAULT 0,
+      reschedule_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+      transferred_from_doctor TEXT,
+      transferred_to_doctor TEXT,
+      transferred_by_name TEXT,
+      transferred_by_username TEXT,
+      transferred_at TIMESTAMPTZ,
+      cancelled_by_role TEXT,
+      cancelled_by_name TEXT,
+      cancelled_by_username TEXT,
+      cancelled_reason TEXT,
+      cancelled_at TIMESTAMPTZ,
+      check_in_time TIMESTAMPTZ,
+      appointment_number INTEGER,
+      appointment_id_display TEXT,
+      queue_id TEXT,
+      has_attendant BOOLEAN NOT NULL DEFAULT FALSE,
+      attendant_name TEXT,
+      attendant_phone TEXT,
+      attendant_gender TEXT,
+      attendant_relation TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  const columns: Array<[string, string]> = [
+    ["time_slot_minutes", "INTEGER"],
+    ["appointment_end_time", "TIME"],
+    ["reschedule_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["reschedule_history", "JSONB NOT NULL DEFAULT '[]'::jsonb"],
+    ["patient_type", "TEXT NOT NULL DEFAULT 'scheduled'"],
+    ["transferred_from_doctor", "TEXT"],
+    ["transferred_to_doctor", "TEXT"],
+    ["transferred_by_name", "TEXT"],
+    ["transferred_by_username", "TEXT"],
+    ["transferred_at", "TIMESTAMPTZ"],
+    ["cancelled_by_role", "TEXT"],
+    ["cancelled_by_name", "TEXT"],
+    ["cancelled_by_username", "TEXT"],
+    ["cancelled_reason", "TEXT"],
+    ["cancelled_at", "TIMESTAMPTZ"],
+    ["check_in_time", "TIMESTAMPTZ"],
+    ["appointment_number", "INTEGER"],
+    ["appointment_id_display", "TEXT"],
+    ["queue_id", "TEXT"],
+    ["has_attendant", "BOOLEAN NOT NULL DEFAULT FALSE"],
+    ["attendant_name", "TEXT"],
+    ["attendant_phone", "TEXT"],
+    ["attendant_gender", "TEXT"],
+    ["attendant_relation", "TEXT"],
+  ];
+
+  for (const [column, type] of columns) {
+    await pool.query(
+      `ALTER TABLE ${APPOINTMENTS} ADD COLUMN IF NOT EXISTS ${quoteIdentifier(column)} ${type}`,
+    );
+  }
+
+  await pool.query(`DROP INDEX IF EXISTS appointments_unique_slot_idx`);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS appointments_unique_slot_idx
+    ON ${APPOINTMENTS} (appointment_date, department, doctor, appointment_time)
+    WHERE status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ${TRANSFER_TABLE} (
+      id BIGSERIAL PRIMARY KEY,
+      appointment_id BIGINT NOT NULL,
+      patient_id TEXT,
+      patient_name TEXT,
+      patient_phone TEXT,
+      department TEXT,
+      old_doctor TEXT NOT NULL,
+      new_doctor TEXT NOT NULL,
+      appointment_date DATE NOT NULL,
+      old_start_time TIME,
+      old_end_time TIME,
+      new_start_time TIME,
+      new_end_time TIME,
+      transferred_by_name TEXT,
+      transferred_by_username TEXT,
+      transferred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ${NOTIFICATION_TABLE} (
+      id BIGSERIAL PRIMARY KEY,
+      patient_id TEXT,
+      patient_phone TEXT,
+      appointment_id BIGINT,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      is_read BOOLEAN NOT NULL DEFAULT FALSE,
+      read_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ${AUDIT_TABLE} (
+      id BIGSERIAL PRIMARY KEY,
+      appointment_id BIGINT,
+      patient_id TEXT,
+      patient_name TEXT,
+      patient_phone TEXT,
+      action TEXT NOT NULL,
+      old_doctor TEXT,
+      new_doctor TEXT,
+      appointment_date DATE,
+      old_start_time TIME,
+      old_end_time TIME,
+      new_start_time TIME,
+      new_end_time TIME,
+      performed_by_role TEXT,
+      performed_by_name TEXT,
+      performed_by_username TEXT,
+      remarks TEXT,
+      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_appointments_date_doctor_status ON ${APPOINTMENTS} (appointment_date, doctor, status)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_appointments_patient_id ON ${APPOINTMENTS} (patient_id)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_appointments_patient_phone ON ${APPOINTMENTS} (patient_phone)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_appt_transfer_appt_id ON ${TRANSFER_TABLE} (appointment_id, transferred_at DESC)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_appt_audit_appt_id ON ${AUDIT_TABLE} (appointment_id, created_at DESC)`,
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_patient_notifications_pid ON ${NOTIFICATION_TABLE} (patient_id, created_at DESC)`,
+  );
+}

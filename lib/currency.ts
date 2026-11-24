@@ -11,7 +11,8 @@
  * Architecture mirrors lib/timezone.ts exactly.
  */
 
-import pool from "./db";
+import pool from "@/lib/db";
+import { ensureMainSchema } from "@/lib/db/schema";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -51,13 +52,7 @@ export async function getHospitalCurrency(hname: string): Promise<HospitalCurren
   }
 
   try {
-    // Ensure the currency columns exist before querying (idempotent migration)
-    await pool.query(`
-      ALTER TABLE hospitals
-        ADD COLUMN IF NOT EXISTS currency_code   VARCHAR(10)  NOT NULL DEFAULT 'INR',
-        ADD COLUMN IF NOT EXISTS currency_name   VARCHAR(255) NOT NULL DEFAULT 'Indian Rupee',
-        ADD COLUMN IF NOT EXISTS currency_symbol VARCHAR(10)  NOT NULL DEFAULT '₹'
-    `);
+    await ensureMainSchema(pool);
 
     const result = await pool.query<{
       currency_code: string;

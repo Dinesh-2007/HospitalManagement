@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function AllergyPage() {
   const params = useParams();
@@ -19,20 +20,8 @@ export default function AllergyPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/symptoms_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "symptoms_master");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();
@@ -71,17 +60,14 @@ export default function AllergyPage() {
           }
           
           try {
-            const res = await fetch(`/api/${hname}/forms/allergy_master`);
-            if (res.ok) {
-              const data = await res.json();
-              if (data.rows && data.rows.length > 0) {
-                const match = data.rows.find((r: Record<string, unknown>) =>
-                  String(r.code ?? "").toLowerCase() === value.toLowerCase(),
-                );
-                const descEl = document.getElementById("description") as HTMLTextAreaElement | null;
-                if (descEl) {
-                  descEl.value = match ? match.description || "" : "";
-                }
+            const rows = await fetchFormRows<Record<string, unknown>>(hname, "allergy_master");
+            if (rows.length > 0) {
+              const match = rows.find((r) =>
+                String(r.code ?? "").toLowerCase() === value.toLowerCase(),
+              );
+              const descEl = document.getElementById("description") as HTMLTextAreaElement | null;
+              if (descEl) {
+                descEl.value = match ? String(match.description ?? "") : "";
               }
             }
           } catch (e) {

@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 
 import { CheckCircleIcon, PencilIcon } from "../../../components/icons";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
+import { fetchFormRows, fetchVitals, saveVitals as saveVitalsApi } from "@/lib/api";
 
 type DoctorRow = { doctor?: string; first_time?: string | null; total?: number };
 type VitalsRow = Record<string, unknown> & { appointment_end_time?: string | null };
@@ -122,47 +123,63 @@ export default function PatientVitalsPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const buildVitalsUrl = useCallback((selectedDate: string, selectedDoctorName: string) => {
-    const url = new URL(`/api/${encodeURIComponent(hname)}/vitals`, window.location.origin);
-    if (selectedDate) url.searchParams.set("date", selectedDate);
-    if (selectedDoctorName) url.searchParams.set("doctor", selectedDoctorName);
-    return url.toString();
-  }, [hname]);
+  const loadVitalsList = useCallback(
+    (selectedDate: string, selectedDoctorName: string) =>
+      fetchVitals<VitalsRow>(hname, { date: selectedDate, doctor: selectedDoctorName }),
+    [hname],
+  );
 
   useEffect(() => {
     async function loadPatients() {
       if (!hname) return;
       setLoading(true);
       try {
-        const response = await fetch(buildVitalsUrl(date, "all"), { cache: "no-store" });
-        const data = (await response.json()) as { rows?: VitalsRow[]; error?: string };
-        if (!response.ok) throw new Error(data.error ?? "Failed to load patients.");
-        setRows(data.rows ?? []);
+        const fetchedRows = await loadVitalsList(date, "all");
+        setRows(fetchedRows);
       } finally {
         setLoading(false);
       }
     }
     void loadPatients().catch((err) => setError(err instanceof Error ? err.message : "Failed to load patients."));
-  }, [buildVitalsUrl, date, hname]);
+  }, [loadVitalsList, date, hname]);
 
   useEffect(() => {
     async function loadOptions() {
       if (!hname) return;
       try {
-        const [depRes, docRes] = await Promise.all([
-          fetch(`/api/${encodeURIComponent(hname)}/forms/department_master`, { cache: "no-store" }),
-          fetch(`/api/${encodeURIComponent(hname)}/forms/consultant_doctor_master`, { cache: "no-store" })
+        const [depRows, docRows] = await Promise.all([
+          fetchFormRows<Record<string, unknown>>(hname, "department_master"),
+          fetchFormRows<Record<string, unknown>>(hname, "consultant_doctor_master"),
         ]);
-        const depData = await depRes.json();
-        const docData = await docRes.json();
 
-        const deps = (depData.rows || []).map((r: any) => String(r.department_type || r.departmentType || r.department_name || r.name || r.code || "")).filter(Boolean);
-        setDepartments(Array.from(new Set(deps)) as string[]);
+        const deps = depRows
+          .map((r) =>
+            String(
+              r.department_type ||
+                r.departmentType ||
+                r.department_name ||
+                r.name ||
+                r.code ||
+                "",
+            ),
+          )
+          .filter(Boolean);
+        setDepartments(Array.from(new Set(deps)));
 
-        const docs = (docData.rows || []).map((r: any) => ({
-          name: String(r.doctor_consultant_name || r.doctorConsultantName || r.consultant_doctor_name || r.name || ""),
-          department: String(r.clinic || r.department || r.department_type || r.departmentType || "")
-        })).filter((r: any) => r.name);
+        const docs = docRows
+          .map((r) => ({
+            name: String(
+              r.doctor_consultant_name ||
+                r.doctorConsultantName ||
+                r.consultant_doctor_name ||
+                r.name ||
+                "",
+            ),
+            department: String(
+              r.clinic || r.department || r.department_type || r.departmentType || "",
+            ),
+          }))
+          .filter((r) => r.name);
         setDoctorsList(docs);
       } catch (err) {
         console.error(err);
@@ -217,19 +234,12 @@ export default function PatientVitalsPage() {
     setMessage("");
     setError("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/vitals`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, appointmentId: selectedRow?.appointment_id }),
-      });
-      const data = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to save vitals.");
+      await saveVitalsApi(hname, { ...form, appointmentId: selectedRow?.appointment_id });
       setMessage("Vitals saved.");
       setSelectedRow(null);
       setForm(emptyForm());
-      const refreshed = await fetch(buildVitalsUrl(date, "all"), { cache: "no-store" });
-      const refreshedData = (await refreshed.json()) as { rows?: VitalsRow[] };
-      setRows(refreshedData.rows ?? []);
+      const refreshedRows = await loadVitalsList(date, "all");
+      setRows(refreshedRows);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save vitals.");
     } finally {

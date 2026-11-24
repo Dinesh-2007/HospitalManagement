@@ -10,7 +10,8 @@
  * browser user's local timezone.
  */
 
-import pool from "./db";
+import pool from "@/lib/db";
+import { ensureMainSchema } from "@/lib/db/schema";
 
 // ─── Core timezone helpers ────────────────────────────────────────────────────
 
@@ -90,10 +91,7 @@ export async function getHospitalTimezone(hname: string): Promise<{ timezone: st
   }
 
   try {
-    // Ensure the timezone column exists before querying
-    await pool.query(
-      `ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT '${DEFAULT_TIMEZONE}'`
-    );
+    await ensureMainSchema(pool);
 
     const result = await pool.query<{ timezone: string; country: string }>(
       `SELECT timezone, country FROM hospitals WHERE LOWER(site_name) = LOWER($1) LIMIT 1`,

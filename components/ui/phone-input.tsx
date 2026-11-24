@@ -1,6 +1,6 @@
 "use client";
 
-import React, { FC, useCallback, useEffect, useRef, useState } from "react";
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { defaultCountries, FlagImage } from "react-international-phone";
 import { parsePhoneNumber } from "libphonenumber-js";
@@ -34,6 +34,8 @@ const ALL_COUNTRIES: CountryItem[] = defaultCountries.map((c) => ({
   dialCode: `+${c[2]}`,
 }));
 
+const subscribeNoop = () => () => {};
+
 export const PhoneInputField: FC<PhoneInputProps> = ({
   id,
   name,
@@ -47,10 +49,10 @@ export const PhoneInputField: FC<PhoneInputProps> = ({
   defaultCountry: overrideDefaultCountry,
 }) => {
   const { country: hospitalCountry } = useHospitalTimezone();
-  const [selectedIso2, setSelectedIso2] = useState<string>("in");
+  const [manualIso2, setManualIso2] = useState<string | null>(null);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [dropdownCoords, setDropdownCoords] = useState<{
     top: number;
     left: number;
@@ -61,41 +63,30 @@ export const PhoneInputField: FC<PhoneInputProps> = ({
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Set default country based on context or prop override
-  useEffect(() => {
-    if (overrideDefaultCountry) {
-      setSelectedIso2(overrideDefaultCountry.toLowerCase());
-      return;
-    }
-    if (hospitalCountry) {
-      const found = ALL_COUNTRIES.find(
-        (c) => c.name.toLowerCase() === hospitalCountry.toLowerCase()
-      );
-      if (found) {
-        setSelectedIso2(found.iso2);
-      }
-    }
-  }, [hospitalCountry, overrideDefaultCountry]);
-
-  // Derive country from value if value starts with '+'
-  useEffect(() => {
+  const selectedIso2 = useMemo(() => {
     if (value && value.startsWith("+")) {
       try {
         const parsed = parsePhoneNumber(value);
-        if (parsed && parsed.country) {
-          setSelectedIso2(parsed.country.toLowerCase());
+        if (parsed?.country) {
+          return parsed.country.toLowerCase();
         }
       } catch {
-        // Fallback: match by prefix
         const found = ALL_COUNTRIES.find((c) => value.startsWith(c.dialCode));
-        if (found) setSelectedIso2(found.iso2);
+        if (found) return found.iso2;
       }
     }
-  }, [value]);
+    if (manualIso2) return manualIso2;
+    if (overrideDefaultCountry) return overrideDefaultCountry.toLowerCase();
+    if (hospitalCountry) {
+      const found = ALL_COUNTRIES.find(
+        (c) => c.name.toLowerCase() === hospitalCountry.toLowerCase(),
+      );
+      if (found) return found.iso2;
+    }
+    return "in";
+  }, [value, manualIso2, overrideDefaultCountry, hospitalCountry]);
+
+  const setSelectedIso2 = setManualIso2;
 
   // Get current country object
   const currentCountry =

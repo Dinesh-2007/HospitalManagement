@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
 import { withSalutation } from "../../../lib/salutation";
+import { fetchAppointments, fetchFormRows } from "@/lib/api";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 type AppointmentRow = {
@@ -211,12 +212,15 @@ export default function HospitalPatientAppointmentsPage() {
 
   /* — load self from localStorage — */
   useEffect(() => {
-    try {
-      const phone = window.localStorage.getItem("patientPhone") ?? "";
-      const name = window.localStorage.getItem("patientName") ?? "";
-      const gender = window.localStorage.getItem("patientGender") ?? "";
-      if (phone || name) setSelf({ phone, name, gender });
-    } catch { /**/ }
+    const t = window.setTimeout(() => {
+      try {
+        const phone = window.localStorage.getItem("patientPhone") ?? "";
+        const name = window.localStorage.getItem("patientName") ?? "";
+        const gender = window.localStorage.getItem("patientGender") ?? "";
+        if (phone || name) setSelf({ phone, name, gender });
+      } catch { /**/ }
+    }, 0);
+    return () => window.clearTimeout(t);
   }, []);
 
   /* — close dropdown on outside click — */
@@ -235,16 +239,13 @@ export default function HospitalPatientAppointmentsPage() {
     if (!hname || !self) return;
 
     async function loadAll() {
-      setLoading(true);
       setError(null);
       try {
         // 1. Fetch patient table to find family members
-        const ptRes = await fetch(
-          `/api/${encodeURIComponent(hname!)}/forms/patient_registration`,
-          { cache: "no-store" }
+        const ptRows = await fetchFormRows<Record<string, unknown>>(
+          hname!,
+          "patient_registration",
         );
-        const ptData = (await ptRes.json().catch(() => ({}))) as { rows?: Record<string, unknown>[] };
-        const ptRows = ptData.rows ?? [];
 
         const myPhone = normalizePhone(self!.phone);
         const myName = self!.name.trim().toLowerCase();
@@ -288,13 +289,10 @@ export default function HospitalPatientAppointmentsPage() {
         await Promise.all(
           targets.map(async (t) => {
             try {
-              const params = new URLSearchParams({ patientId: t.key });
-              if (t.name) params.set("patientName", t.name);
-              const res = await fetch(
-                `/api/${encodeURIComponent(hname!)}/appointments?${params.toString()}`,
-                { cache: "no-store" }
-              );
-              const d = (await res.json().catch(() => ({}))) as { rows?: AppointmentRow[] };
+              const d = await fetchAppointments<AppointmentRow>(hname!, {
+                patientId: t.key,
+                patientName: t.name || undefined,
+              });
               // Deduplicate by appointment id in case both patientId and patientName matched same rows
               const seen = new Set<number>();
               map[t.key] = (d.rows ?? []).filter((r) => {

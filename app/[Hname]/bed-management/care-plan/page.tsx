@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
 import { getCurrentUser } from "../../../../app/actions/user";
 import { useHospitalTimezone } from "../../../../components/context/HospitalTimezoneContext";
+import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
 
 interface CarePlanItem {
     id: string; // generated as time-description
@@ -97,11 +98,14 @@ export default function CarePlanDashboardPage() {
 
     // Set default date when context loads
     useEffect(() => {
-        if (tzTodayDate) {
-            setTargetDate(tzTodayDate);
-        } else {
-            setTargetDate(new Date().toISOString().split("T")[0]);
-        }
+        const t = window.setTimeout(() => {
+            if (tzTodayDate) {
+                setTargetDate(tzTodayDate);
+            } else {
+                setTargetDate(new Date().toISOString().split("T")[0]);
+            }
+        }, 0);
+        return () => window.clearTimeout(t);
     }, [tzTodayDate]);
 
     // Load current user details
@@ -119,15 +123,18 @@ export default function CarePlanDashboardPage() {
 
     // Calculate BMI dynamically
     useEffect(() => {
-        const w = parseFloat(weightKg);
-        const h = parseFloat(heightCm);
-        if (!isNaN(w) && !isNaN(h) && h > 0) {
-            const hM = h / 100;
-            const computedBmi = (w / (hM * hM)).toFixed(2);
-            setBmi(computedBmi);
-        } else {
-            setBmi("");
-        }
+        const t = window.setTimeout(() => {
+            const w = parseFloat(weightKg);
+            const h = parseFloat(heightCm);
+            if (!isNaN(w) && !isNaN(h) && h > 0) {
+                const hM = h / 100;
+                const computedBmi = (w / (hM * hM)).toFixed(2);
+                setBmi(computedBmi);
+            } else {
+                setBmi("");
+            }
+        }, 0);
+        return () => window.clearTimeout(t);
     }, [weightKg, heightCm]);
 
     const loadData = useCallback(async () => {
@@ -135,12 +142,13 @@ export default function CarePlanDashboardPage() {
         setIsLoading(true);
         setError(null);
         try {
-            const res = await fetch(
-                `/api/${encodeURIComponent(hname)}/infrastructure?action=care_plans&date=${targetDate}`,
-                { cache: "no-store" }
-            );
-            const resData = await res.json();
-            if (!res.ok) throw new Error(resData.error || "Failed to fetch care plans.");
+            const resData = await fetchInfrastructure<{
+                consultations: ConsultationCarePlan[];
+                executions: ExecutionLog[];
+            }>(hname, {
+                action: "care_plans",
+                date: targetDate,
+            });
             setData(resData);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to load data.");
@@ -150,7 +158,10 @@ export default function CarePlanDashboardPage() {
     }, [hname, targetDate]);
 
     useEffect(() => {
-        void loadData();
+        const t = window.setTimeout(() => {
+            void loadData();
+        }, 0);
+        return () => window.clearTimeout(t);
     }, [loadData]);
 
     // Transform raw consultations and executions into a flat view of care plan items scheduled
@@ -268,13 +279,8 @@ export default function CarePlanDashboardPage() {
                 bmi: bmi || null,
             };
 
-            const res = await fetch(`/api/${encodeURIComponent(hname)}/infrastructure`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const resData = await res.json();
-            if (!res.ok) throw new Error(resData.error || "Execution save failed.");
+            const { action, ...restPayload } = payload;
+            await postInfrastructureAction(hname, action, restPayload);
 
             setActivePlan(null);
             void loadData();
@@ -486,7 +492,7 @@ export default function CarePlanDashboardPage() {
                                         <span>{activePlan.item.frequency}</span>
                                     </div>
                                     <p className="text-sm text-gray-700 dark:text-gray-300 italic">
-                                        "{activePlan.item.description}"
+                                        &ldquo;{activePlan.item.description}&rdquo;
                                     </p>
                                 </div>
 

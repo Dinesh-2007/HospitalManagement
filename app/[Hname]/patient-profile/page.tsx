@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { validateDateOfBirth } from "../../../lib/date-validation";
+import { patientSignIn, updatePatient } from "@/lib/api";
 
 type ProfileFormValues = {
   patientId: string;
@@ -68,6 +69,45 @@ function fromRow(row: Record<string, unknown>): ProfileFormValues {
   };
 }
 
+function InfoItem({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: string;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1 p-4 rounded-2xl bg-gray-50/50 dark:bg-gray-800/30 border border-gray-100 dark:border-gray-800 transition-all hover:shadow-sm">
+      <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-gray-400">
+        {icon}
+        {label}
+      </div>
+      <div className="text-sm font-semibold text-gray-900 dark:text-white truncate">
+        {value || "—"}
+      </div>
+    </div>
+  );
+}
+
+function SectionHeader({
+  title,
+  icon,
+}: {
+  title: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-3 mb-4 px-2">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400">
+        {icon}
+      </div>
+      <h3 className="text-lg font-bold text-gray-900 dark:text-white">{title}</h3>
+    </div>
+  );
+}
+
 export default function PatientProfilePage() {
   const params = useParams();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : "";
@@ -99,15 +139,9 @@ export default function PatientProfilePage() {
         const phone = window.localStorage.getItem("patientPhone") ?? "";
         const name = window.localStorage.getItem("patientName") ?? "";
 
-        const response = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "signin", phone, name }),
-        });
-
-        const data = await response.json();
+        const data = await patientSignIn<Record<string, unknown>>(hname, { phone, name });
         if (data.row) {
-          const values = fromRow(data.row);
+          const values = fromRow(data.row ?? {});
           setPatientData(values);
           setOriginalData(values);
 
@@ -162,18 +196,12 @@ export default function PatientProfilePage() {
       return;
     }
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: originalData.mobile,
-          patient: patientData,
-        }),
+      const data = await updatePatient<Record<string, unknown>>(hname, {
+        phone: originalData.mobile,
+        patient: patientData,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Failed to update profile.");
 
-      const values = fromRow(data.row);
+      const values = fromRow(data.row ?? {});
       setPatientData(values);
       setOriginalData(values);
       setIsEditing(false);
@@ -190,27 +218,6 @@ export default function PatientProfilePage() {
       setSaving(false);
     }
   };
-
-  const InfoItem = ({ label, value, icon }: { label: string; value: string; icon?: React.ReactNode }) => (
-    <div className="flex flex-col gap-1 p-4 rounded-2xl bg-gray-50/50 dark:bg-gray-800/30 border border-gray-100 dark:border-gray-800 transition-all hover:shadow-sm">
-      <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-gray-400">
-        {icon}
-        {label}
-      </div>
-      <div className="text-sm font-semibold text-gray-900 dark:text-white truncate">
-        {value || "—"}
-      </div>
-    </div>
-  );
-
-  const SectionHeader = ({ title, icon }: { title: string; icon: React.ReactNode }) => (
-    <div className="flex items-center gap-3 mb-4 px-2">
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400">
-        {icon}
-      </div>
-      <h3 className="text-lg font-bold text-gray-900 dark:text-white">{title}</h3>
-    </div>
-  );
 
   const inputCls = "h-11 w-full rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-900 shadow-sm transition focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-200 dark:border-gray-700 dark:bg-gray-800 dark:text-white";
   const labelCls = "mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400";
@@ -236,7 +243,11 @@ export default function PatientProfilePage() {
             </div>
             <div>
               <h2 className="text-2xl font-bold text-gray-900 dark:text-white">{patientData.patientName}</h2>
-              <p className="text-sm text-gray-500">Member since {new Date(originalData.activeFrom || Date.now()).toLocaleDateString()}</p>
+              <p className="text-sm text-gray-500">
+                {originalData.activeFrom
+                  ? `Member since ${new Date(originalData.activeFrom).toLocaleDateString()}`
+                  : "Patient Member"}
+              </p>
             </div>
           </div>
 

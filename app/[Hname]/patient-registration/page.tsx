@@ -1,12 +1,21 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState, useSyncExternalStore } from "react";
 import { Country, State, City } from "country-state-city";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../components/masters-form-page";
+
+const subscribeNoop = () => () => {};
+function getStoredVal(key: string) {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 export default function PatientRegistrationPage() {
   const params = useParams();
@@ -15,20 +24,19 @@ export default function PatientRegistrationPage() {
   const mode = searchParams?.get("mode");
   const [selectedCountryCode, setSelectedCountryCode] = useState("");
   const [selectedStateCode, setSelectedStateCode] = useState("");
-  const [localFirstName, setLocalFirstName] = useState("");
-  const [localLastName, setLocalLastName] = useState("");
-  const [localPhone, setLocalPhone] = useState("");
-
-  useEffect(() => {
-    try {
-      // patientName is stored as "First Last" in localStorage for backward compat
-      const fullName = window.localStorage.getItem("patientName") ?? "";
-      const parts = fullName.split(" ");
-      setLocalFirstName(parts[0] ?? "");
-      setLocalLastName(parts.slice(1).join(" "));
-      setLocalPhone(window.localStorage.getItem("patientPhone") ?? "");
-    } catch {}
-  }, []);
+  const storedFullName = useSyncExternalStore(
+    subscribeNoop,
+    () => getStoredVal("patientName"),
+    () => "",
+  );
+  const localPhone = useSyncExternalStore(
+    subscribeNoop,
+    () => getStoredVal("patientPhone"),
+    () => "",
+  );
+  const nameParts = storedFullName.split(" ");
+  const localFirstName = nameParts[0] ?? "";
+  const localLastName = nameParts.slice(1).join(" ");
 
   const countries = Country.getAllCountries();
   const states = selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : [];

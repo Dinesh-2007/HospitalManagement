@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { fetchFormRows } from "@/lib/api";
 
 type ConsultationRow = {
   id: number;
@@ -75,33 +76,43 @@ export default function OutPatientQueuePage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
 
   useEffect(() => {
+    if (!hname) return;
+    let active = true;
     async function load() {
-      if (!hname) return;
-      setIsLoading(true);
-      setError("");
       try {
-        const res = await fetch(
-          `/api/${encodeURIComponent(hname)}/forms/doctor_consultation_entry`,
-          { cache: "no-store" }
+        const allRows = await fetchFormRows<ConsultationRow>(
+          hname,
+          "doctor_consultation_entry",
         );
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to load.");
-        const allRows: ConsultationRow[] = data.rows || [];
-        // Filter to OP only (also include records with no patient_type set or scheduled/walk-in — treated as OP by default)
-        const opRows = allRows.filter(
-          (r) => {
-            const pt = text(r as Record<string, unknown>, ["patientType", "patient_type"]).toUpperCase();
-            return pt === "" || pt === "OP" || pt === "SCHEDULED" || pt === "WALK-IN" || pt === "WALK IN";
-          }
-        );
+        if (!active) return;
+        const opRows = allRows.filter((r) => {
+          const pt = text(r as Record<string, unknown>, [
+            "patientType",
+            "patient_type",
+          ]).toUpperCase();
+          return (
+            pt === "" ||
+            pt === "OP" ||
+            pt === "SCHEDULED" ||
+            pt === "WALK-IN" ||
+            pt === "WALK IN"
+          );
+        });
         setRows(opRows);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load patients.");
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load patients.",
+          );
+        }
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }
     void load();
+    return () => {
+      active = false;
+    };
   }, [hname]);
 
   const filtered = rows.filter((r) => {

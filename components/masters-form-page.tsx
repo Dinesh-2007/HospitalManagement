@@ -4,6 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { PageLayout } from "./page-layout";
+import {
+  createFormRow,
+  deleteFormRow,
+  fetchFormRows,
+  updateFormRow,
+  type FormFieldPayload,
+} from "@/lib/api";
 import { columnNameFromFieldId, tableNameFromCardTitle } from "../lib/master-form-table";
 import { PatientProfileLayout } from "./patient-profile-layout";
 import { PencilIcon, TrashBinIcon } from "./icons";
@@ -209,20 +216,8 @@ export function MastersFormPage({
     setIsLoadingRecords(true);
 
     try {
-      const response = await fetch(`/api/${hname}/forms/${tableName}`, {
-        method: "GET",
-        cache: "no-store",
-      });
-      const data = (await response.json()) as {
-        rows?: SavedRecord[];
-        error?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load saved records.");
-      }
-
-      setRecords(data.rows ?? []);
+      const rows = await fetchFormRows<SavedRecord>(hname, tableName);
+      setRecords(rows);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to load saved records.";
@@ -242,37 +237,41 @@ export function MastersFormPage({
 
   // Auto-load matching patient record in edit mode
   useEffect(() => {
-    if (profileLayoutTab === "edit" && records.length > 0 && !editingRecordId) {
-      const phone = window.localStorage.getItem("patientPhone");
-      const name = window.localStorage.getItem("patientName")?.trim()?.toLowerCase();
+    if (profileLayoutTab !== "edit") return;
 
-      const matching = records.find(r => {
-        const rMobile = String(r.mobile ?? "");
-        const rName = String(r.patient_name ?? "").trim().toLowerCase();
-        return (phone && comparePhoneNumbers(phone, rMobile)) || (name && rName === name);
-      });
+    const timeoutId = window.setTimeout(() => {
+      if (records.length > 0 && !editingRecordId) {
+        const phone = window.localStorage.getItem("patientPhone");
+        const name = window.localStorage.getItem("patientName")?.trim()?.toLowerCase();
 
-      if (matching) {
-        const nextValues = buildInitialFormValues(fields);
-        for (const field of fields) {
-          const recordValue = matching[field.id] ?? matching[columnNameFromFieldId(field.id)];
-          nextValues[field.id] = normalizeRecordValue(recordValue, field);
-        }
-        setFormValues(nextValues);
-        setEditingRecordId(Number(matching.id));
-        setFormStateVersion((current) => current + 1);
-        setIsShowingForm(true);
-        if (enableViewEditToggle) {
-          setIsEditingMode(false);
-        }
-      } else {
-        if (enableViewEditToggle) {
+        const matching = records.find((r) => {
+          const rMobile = String(r.mobile ?? "");
+          const rName = String(r.patient_name ?? "").trim().toLowerCase();
+          return (phone && comparePhoneNumbers(phone, rMobile)) || (name && rName === name);
+        });
+
+        if (matching) {
+          const nextValues = buildInitialFormValues(fields);
+          for (const field of fields) {
+            const recordValue = matching[field.id] ?? matching[columnNameFromFieldId(field.id)];
+            nextValues[field.id] = normalizeRecordValue(recordValue, field);
+          }
+          setFormValues(nextValues);
+          setEditingRecordId(Number(matching.id));
+          setFormStateVersion((current) => current + 1);
+          setIsShowingForm(true);
+          if (enableViewEditToggle) {
+            setIsEditingMode(false);
+          }
+        } else if (enableViewEditToggle) {
           setIsEditingMode(true);
         }
+      } else if (!isLoadingRecords && records.length === 0 && enableViewEditToggle) {
+        setIsEditingMode(true);
       }
-    } else if (profileLayoutTab === "edit" && !isLoadingRecords && records.length === 0 && enableViewEditToggle) {
-      setIsEditingMode(true);
-    }
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
   }, [records, profileLayoutTab, fields, editingRecordId, isLoadingRecords, enableViewEditToggle]);
 
   // Avoid synchronously calling setState inside effects; form state is reset
@@ -344,21 +343,7 @@ export function MastersFormPage({
       setSubmitMessage(null);
 
       try {
-        const response = await fetch(`/api/${hname}/forms/${tableName}`, {
-          method: "DELETE",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ id: recordId }),
-        });
-
-        const data = (await response.json()) as {
-          error?: string;
-        };
-
-        if (!response.ok) {
-          throw new Error(data.error ?? "Failed to delete record.");
-        }
+        await deleteFormRow(hname, tableName, recordId);
 
         if (editingRecordId === recordId) {
           resetFormState();
@@ -397,25 +382,23 @@ export function MastersFormPage({
     const values = serializeFormValues(formValues, fields);
 
     try {
-      const response = await fetch(`/api/${hname}/forms/${tableName}`, {
-        method: editingRecordId ? "PUT" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      const apiFields: FormFieldPayload[] = fields.map((f) => ({
+        id: f.id,
+        type: f.type,
+      }));
+      if (editingRecordId) {
+        await updateFormRow(hname, tableName, {
           id: editingRecordId,
           cardTitle,
-          fields,
+          fields: apiFields,
           values,
-        }),
-      });
-
-      const data = (await response.json()) as {
-        error?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to save form values.");
+        });
+      } else {
+        await createFormRow(hname, tableName, {
+          cardTitle,
+          fields: apiFields,
+          values,
+        });
       }
 
       if (profileLayoutTab !== "edit") {

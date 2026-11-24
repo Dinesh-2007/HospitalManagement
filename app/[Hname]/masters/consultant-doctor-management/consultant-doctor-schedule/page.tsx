@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 const consultantDoctorScheduleFields: MastersFormField[] = [
   { id: "scheduleNo", label: "Schedule No", type: "text", maxLength: 50, pattern: "[a-zA-Z0-9]*" },
@@ -59,20 +60,8 @@ export default function ConsultantDoctorSchedulePage() {
       if (!hname) return;
       
       try {
-        const response = await fetch(`/api/${hname}/forms/consultant_doctor_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows || [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "consultant_doctor_master");
+        const options = rows
           .map((row) => String(row.doctor_consultant_name ?? row.doctorConsultantName ?? row.name ?? "").trim())
           .filter(Boolean);
 

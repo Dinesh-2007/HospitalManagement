@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { PageLayout } from "../../../../../components/page-layout";
+import { postInfrastructureAction } from "@/lib/api";
 
 function DeleteBuildingContent() {
   const params = useParams();
@@ -97,15 +98,7 @@ function DeleteBuildingContent() {
 
     try {
       if (isDb && hname && buildingId) {
-        const res = await fetch(`/api/${hname}/infrastructure`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "deleteBuilding", id: buildingId }),
-        });
-        if (!res.ok) {
-          const data = await res.json();
-          throw new Error(data.error || "Failed to delete building from database.");
-        }
+        await postInfrastructureAction(hname, "deleteBuilding", { id: buildingId });
       }
 
       // Update sessionStorage for wizard buildings

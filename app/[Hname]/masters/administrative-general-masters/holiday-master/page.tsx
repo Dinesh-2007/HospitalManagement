@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function AdministrativeHolidayMasterPage() {
   const params = useParams();
@@ -17,10 +18,8 @@ export default function AdministrativeHolidayMasterPage() {
       if (!hname) return;
 
       try {
-        const res = await fetch(`/api/${hname}/forms/holiday_type`, { method: "GET", cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { rows?: Array<Record<string, unknown>> };
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "holiday_type");
+        const options = rows
           .map((r) => String(r.name ?? r.holiday_type_name ?? "").trim())
           .filter(Boolean);
 

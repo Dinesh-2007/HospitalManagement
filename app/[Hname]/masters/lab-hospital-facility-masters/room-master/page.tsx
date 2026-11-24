@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function RoomMasterPage() {
   const params = useParams();
@@ -20,20 +21,8 @@ export default function RoomMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/room_type_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "room_type_master");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();
@@ -56,18 +45,8 @@ export default function RoomMasterPage() {
       if (!hname) return;
 
       try {
-        const response = await fetch(
-          `/api/${hname}/forms/room_purpose_master`,
-          { method: "GET", cache: "no-store" }
-        );
-
-        if (!response.ok) return;
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "room_purpose_master");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();

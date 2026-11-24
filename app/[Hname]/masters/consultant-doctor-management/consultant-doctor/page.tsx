@@ -7,6 +7,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function ConsultantDoctorPage() {
   const params = useParams();
@@ -24,25 +25,11 @@ export default function ConsultantDoctorPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/pay_mode`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
-          .map((row) => String(row.code ?? "").trim())
-          .map((code, index) => {
-            const description = String(
-              data.rows?.[index]?.description ?? "",
-            ).trim();
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "pay_mode");
+        const options = rows
+          .map((row) => {
+            const code = String(row.code ?? "").trim();
+            const description = String(row.description ?? "").trim();
 
             return description ? `${code} - ${description}` : code;
           })
@@ -64,20 +51,8 @@ export default function ConsultantDoctorPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/payment_terms`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "payment_terms");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const name = String(row.name ?? "").trim();
@@ -104,16 +79,8 @@ export default function ConsultantDoctorPage() {
       if (!hname) return;
 
       try {
-        const response = await fetch(`/api/${hname}/forms/department_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) return;
-
-        const data = (await response.json()) as { rows?: Array<Record<string, unknown>> };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "department_master");
+        const options = rows
           .map((row) => String(row.department_type ?? row.departmentType ?? row.department_name ?? row.name ?? "").trim())
           .filter(Boolean);
 

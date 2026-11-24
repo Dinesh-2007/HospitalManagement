@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 export type TabKey = "dashboard" | "book" | "appointments" | "family" | "edit" | "history";
 
@@ -12,26 +12,31 @@ interface PatientProfileLayoutProps {
   hname: string;
 }
 
+const subscribeNoop = () => () => {};
+function getStoredPatientName(): string {
+  try {
+    return window.localStorage.getItem("patientName") || "Patient";
+  } catch {
+    return "Patient";
+  }
+}
+
 export function PatientProfileLayout({ activeTab, children, hname }: PatientProfileLayoutProps) {
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
-  const [patientName, setPatientName] = useState("Patient");
-  const [patientInitials, setPatientInitials] = useState("P");
-
-  useEffect(() => {
-    try {
-      const name = window.localStorage.getItem("patientName") ?? "Patient";
-      setPatientName(name || "Patient");
-      const initials = name
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((n) => n[0]?.toUpperCase() ?? "")
-        .join("") || "P";
-      setPatientInitials(initials);
-    } catch { }
-  }, []);
+  const patientName = useSyncExternalStore(
+    subscribeNoop,
+    getStoredPatientName,
+    () => "Patient",
+  );
+  const patientInitials =
+    patientName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((n) => n[0]?.toUpperCase() ?? "")
+      .join("") || "P";
 
   const handleLogout = () => {
     try {

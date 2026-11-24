@@ -14,6 +14,7 @@ import { Button } from "../ui/button";
 import { InputField } from "../ui/input-field";
 import { Label } from "../ui/label";
 import { PhoneInputField } from "../ui/phone-input";
+import { fetchDoctorProfile, saveDoctorProfile } from "@/lib/api";
 
 type EmergencyContact = {
   name: string;
@@ -281,15 +282,9 @@ export function HeaderUserDropdown() {
       }
 
       try {
-        const response = await fetch(
-          `/api/${encodeURIComponent(hname)}/doctor-profile?username=${encodeURIComponent(user)}`,
-          { cache: "no-store" },
-        );
-        const data = (await response.json().catch(() => ({}))) as { row?: Record<string, unknown> | null; error?: string };
-
-        if (!response.ok) {
-          throw new Error(data.error ?? "Failed to load profile");
-        }
+        const data = await fetchDoctorProfile<Record<string, unknown>>(hname, {
+          username: user,
+        });
 
         const row = data.row ?? null;
         if (!row) {
@@ -465,14 +460,7 @@ export function HeaderUserDropdown() {
         documents: JSON.stringify(profileForm.documents),
       };
 
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/doctor-profile`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to save profile");
+      await saveDoctorProfile(hname, payload);
       setProfileMessage("Profile saved successfully.");
       setProfileModalOpen(false);
     } catch (error) {

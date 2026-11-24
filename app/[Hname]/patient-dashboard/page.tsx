@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState, useEffect, useSyncExternalStore } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
+import { fetchAppointments, fetchFamilyMembers } from "@/lib/api";
 
 type AppointmentRow = {
   id?: number;
@@ -14,6 +15,7 @@ type AppointmentRow = {
   doctor?: string | null;
   status?: string | null;
   appointment_id_display?: string | null;
+  check_in_time?: string | null;
 };
 
 function formatDate(d?: string | null) {
@@ -40,60 +42,69 @@ function greeting() {
   return "Good Evening";
 }
 
+const subscribeNoop = () => () => {};
+function getStoredString(key: string, fallback = ""): string {
+  try {
+    return window.localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function PatientDashboardPage() {
   const params = useParams();
   const router = useRouter();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : "";
 
-  const [patientName, setPatientName] = useState("Patient");
-  const [patientPhone, setPatientPhone] = useState("");
+  const patientName = useSyncExternalStore(
+    subscribeNoop,
+    () => getStoredString("patientName", "Patient"),
+    () => "Patient",
+  );
+  const patientPhone = useSyncExternalStore(
+    subscribeNoop,
+    () => getStoredString("patientPhone", ""),
+    () => "",
+  );
   const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
   const [familyCount, setFamilyCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    try {
-      const name = window.localStorage.getItem("patientName") ?? "";
-      const phone = window.localStorage.getItem("patientPhone") ?? "";
-      setPatientName(name || "Patient");
-      setPatientPhone(phone);
-    } catch { }
-  }, []);
-
-  useEffect(() => {
     if (!hname) return;
-    const phone = patientPhone || (typeof window !== "undefined" ? window.localStorage.getItem("patientPhone") ?? "" : "");
-    const name = (patientName && patientName !== "Patient" ? patientName : "") || (typeof window !== "undefined" ? window.localStorage.getItem("patientName") ?? "" : "");
-    if (!phone && !name) return;
+    const phone = patientPhone;
+    const name = patientName && patientName !== "Patient" ? patientName : "";
+    if (!phone && !name) {
+      const t = window.setTimeout(() => setLoading(false), 0);
+      return () => window.clearTimeout(t);
+    }
 
+    let active = true;
     async function loadData() {
-      setLoading(true);
       try {
-        // Load appointments for the patient using phone or name
         const targetKey = phone || name;
-        const params = new URLSearchParams({ patientId: targetKey });
-        if (name) {
-          params.set("patientName", name);
-        }
-        const res = await fetch(
-          `/api/${encodeURIComponent(hname)}/appointments?${params.toString()}`,
-          { cache: "no-store" }
-        );
-        const data = (await res.json().catch(() => ({}))) as { rows?: AppointmentRow[] };
-        setAppointments(data.rows ?? []);
-
-        // Load family members count
-        const famRes = await fetch(
-          `/api/${encodeURIComponent(hname)}/patient-auth?parentPhone=${encodeURIComponent(phone)}&parentName=${encodeURIComponent(name)}`,
-          { cache: "no-store" }
-        );
-        const famData = (await famRes.json().catch(() => ({}))) as { rows?: unknown[] };
-        setFamilyCount((famData.rows ?? []).length);
-      } catch { /* silently fail */ } finally {
-        setLoading(false);
+        const [apptRes, famRes] = await Promise.all([
+          fetchAppointments<AppointmentRow>(hname, {
+            patientId: targetKey,
+            patientName: name || undefined,
+          }).catch(() => ({ rows: [] as AppointmentRow[] })),
+          fetchFamilyMembers(hname, phone || undefined, name || undefined).catch(
+            () => ({ rows: [] }),
+          ),
+        ]);
+        if (!active) return;
+        setAppointments(apptRes.rows ?? []);
+        setFamilyCount((famRes.rows ?? []).length);
+      } catch {
+        /* silently fail */
+      } finally {
+        if (active) setLoading(false);
       }
     }
     void loadData();
+    return () => {
+      active = false;
+    };
   }, [hname, patientPhone, patientName]);
 
   const now = new Date();
@@ -113,7 +124,7 @@ export default function PatientDashboardPage() {
       .filter((a) => {
         if (!a.appointment_date) return false;
         const status = a.status || "";
-        const hasCheckedIn = Boolean((a as any).check_in_time) || visitedStatuses.has(status);
+        const hasCheckedIn = Boolean(a.check_in_time) || visitedStatuses.has(status);
         if (!hasCheckedIn) return false;
         const d = new Date(`${a.appointment_date}T${a.appointment_time ?? "00:00"}`);
         return !isNaN(d.getTime()) && d < now;

@@ -5,6 +5,7 @@ import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { PatientProfileLayout } from "../../../../components/patient-profile-layout";
 import { CalenderIcon } from "../../../../components/icons";
 import { tableNameFromCardTitle } from "../../../../lib/master-form-table";
+import { apiRequest, cancelAppointment as cancelAppointmentApi, createAppointment, tenantApiUrl, updateAppointment } from "@/lib/api";
 
 
 type RawRow = Record<string, unknown>;
@@ -253,9 +254,10 @@ function buildSubSlots(fromTime: string, toTime: string, step: number) {
 }
 
 async function loadRows(hname: string, url: string) {
-  const response = await fetch(`/api/${encodeURIComponent(hname)}${url}`, { cache: "no-store" });
-  const data = (await response.json()) as { rows?: RawRow[]; error?: string };
-  if (!response.ok) throw new Error(data.error ?? "Request failed.");
+  const data = await apiRequest<{ rows?: RawRow[] }>(
+    tenantApiUrl(hname, url),
+    { cache: "no-store" },
+  );
   return data.rows ?? [];
 }
 
@@ -559,24 +561,21 @@ export default function AppointmentCalendarPage() {
     if (!effectiveSelectedDate || !selectedSlot || !patient) return;
     setErrorMessage("");
     const isReschedule = isRescheduling && Boolean(patientAppointment?.id);
-    const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments`, {
-      method: isReschedule ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        appointmentId: patientAppointment?.id,
-        appointmentDate: toKey(effectiveSelectedDate),
-        appointmentDay: weekDayNames[effectiveSelectedDate.getDay()],
-        department,
-        doctor,
-        patientId: String(patient.id ?? ""),
-        patientName: patient.patient_name ?? "",
-        patientPhone: patient.mobile ?? "",
-        appointmentTime: selectedSlot,
-        timeSlotMinutes: activeStep,
-      }),
-    });
-    const data = (await response.json()) as { error?: string; row?: Record<string, unknown> };
-    if (!response.ok) throw new Error(data.error ?? "Failed to save appointment.");
+    const payload = {
+      appointmentId: patientAppointment?.id,
+      appointmentDate: toKey(effectiveSelectedDate),
+      appointmentDay: weekDayNames[effectiveSelectedDate.getDay()],
+      department,
+      doctor,
+      patientId: String(patient.id ?? ""),
+      patientName: patient.patient_name ?? "",
+      patientPhone: patient.mobile ?? "",
+      appointmentTime: selectedSlot,
+      timeSlotMinutes: activeStep,
+    };
+    const data = isReschedule
+      ? await updateAppointment<Record<string, unknown>>(hname, payload)
+      : await createAppointment<Record<string, unknown>>(hname, payload);
 
     const apptNumber =
       (data.row?.appointment_id_display ? String(data.row.appointment_id_display) : "") ||
@@ -603,21 +602,14 @@ export default function AppointmentCalendarPage() {
 
   async function cancelAppointment() {
     setErrorMessage("");
-    const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        appointmentId: patientAppointment?.id,
-        patientId,
-        department,
-        doctor,
-        cancelledByRole: "patient",
-        cancelledByName: patient?.patient_name ?? patientId,
-      }),
+    await cancelAppointmentApi(hname, {
+      appointmentId: patientAppointment?.id,
+      patientId,
+      department,
+      doctor,
+      cancelledByRole: "patient",
+      cancelledByName: patient?.patient_name ?? patientId,
     });
-
-    const data = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) throw new Error(data.error ?? "Failed to cancel appointment.");
 
     const cancelledApptNumber =
       patientAppointment?.appointment_id_display ||

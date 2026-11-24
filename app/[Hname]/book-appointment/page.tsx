@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useParams, useRouter } from "next/navigation";
 import { tableNameFromCardTitle } from "../../../lib/master-form-table";
 import { withSalutation } from "../../../lib/salutation";
+import { cancelAppointment as cancelAppointmentApi, fetchAppointments, fetchDoctorProfile, fetchFormRows } from "@/lib/api";
 
 type MasterRow = Record<string, unknown>;
 type FamilyMember = { id: number; name: string; phone: string; relationship: string };
@@ -213,13 +214,7 @@ function normalizePhone(value: unknown) {
 }
 
 async function fetchMasterRows(hname: string, tableName: string) {
-  const response = await fetch(`/api/${encodeURIComponent(hname)}/forms/${tableName}`, {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`Failed to load ${tableName}.`);
-  const data = (await response.json()) as { rows?: MasterRow[] };
-  return data.rows ?? [];
+  return fetchFormRows<MasterRow>(hname, tableName);
 }
 
 function normalizeDepartment(row: MasterRow) {
@@ -368,7 +363,43 @@ function calculateAge(dateOfBirth: string) {
   return `${age} yrs`;
 }
 
-function getExperienceYears(doctor: any) {
+interface WorkExperienceEntry {
+  fromDate?: string;
+  from_date?: string;
+  startDate?: string;
+  toDate?: string;
+  to_date?: string;
+  endDate?: string;
+  [key: string]: unknown;
+}
+
+interface DoctorProfileSummary {
+  profilePhoto?: string;
+  dateOfBirth?: string;
+  experienceYears?: string;
+  specialization?: string;
+  registrationDate?: string;
+  workExperiences?: WorkExperienceEntry[];
+}
+
+interface ActiveAppointmentItem {
+  id: number | string;
+  appointment_date?: string;
+  appointment_time?: string;
+  appointment_end_time?: string;
+  isExpired?: boolean;
+  status?: string;
+  patient_id?: string | number;
+  patient_phone?: string;
+  mobile?: string;
+  patient_name?: string;
+  department?: string;
+  doctor?: string;
+  appointment_id_display?: string;
+  time_slot?: string;
+}
+
+function getExperienceYears(doctor: DoctorProfileSummary) {
   // If experience_years has a numeric string/value, return that formatted as years
   const expVal = doctor.experienceYears ?? "";
   if (expVal && !isNaN(Number(expVal)) && Number(expVal) > 0) {
@@ -399,8 +430,8 @@ function getExperienceYears(doctor: any) {
   }
   if (Array.isArray(workExps) && workExps.length > 0) {
     let totalMs = 0;
-    workExps.forEach((exp: any) => {
-      const from = new Date(exp.fromDate || exp.from_date || exp.startDate);
+    workExps.forEach((exp: WorkExperienceEntry) => {
+      const from = new Date(exp.fromDate || exp.from_date || exp.startDate || "");
       let toStr = exp.toDate || exp.to_date || exp.endDate || "";
       if (!toStr || toStr.toLowerCase() === "present") {
         toStr = new Date().toISOString();
@@ -425,7 +456,7 @@ export default function BookAppointmentPage() {
   const hname = params?.Hname as string;
   const [departments, setDepartments] = useState<string[]>([]);
   const [doctorRows, setDoctorRows] = useState<MasterRow[]>([]);
-  const [doctorProfilesMap, setDoctorProfilesMap] = useState<Record<string, { profilePhoto?: string; dateOfBirth?: string; experienceYears?: string; specialization?: string; registrationDate?: string; workExperiences?: any[] }>>({});
+  const [doctorProfilesMap, setDoctorProfilesMap] = useState<Record<string, DoctorProfileSummary>>({});
   const [doctorPhotos, setDoctorPhotos] = useState<Record<string, string>>({});
   const [patientRows, setPatientRows] = useState<MasterRow[]>([]);
   const [scheduleRows, setScheduleRows] = useState<ScheduleSummary[]>([]);
@@ -441,15 +472,18 @@ export default function BookAppointmentPage() {
 
   useEffect(() => {
     if (!hname) return;
-    const saved = window.localStorage.getItem(storageKey(hname));
-    if (saved) {
-      try {
-        setAuthenticatedPatient(JSON.parse(saved) as PatientAuthState);
-      } catch {
-        window.localStorage.removeItem(storageKey(hname));
+    const t = window.setTimeout(() => {
+      const saved = window.localStorage.getItem(storageKey(hname));
+      if (saved) {
+        try {
+          setAuthenticatedPatient(JSON.parse(saved) as PatientAuthState);
+        } catch {
+          window.localStorage.removeItem(storageKey(hname));
+        }
       }
-    }
-    setIsHydrated(true);
+      setIsHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [hname]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showBookConfirmation, setShowBookConfirmation] = useState(false);
@@ -522,7 +556,8 @@ export default function BookAppointmentPage() {
   const [carouselWidth, setCarouselWidth] = useState(0);
 
   useEffect(() => {
-    setSlideIndex(0);
+    const t = window.setTimeout(() => setSlideIndex(0), 0);
+    return () => window.clearTimeout(t);
   }, [doctorOptions]);
 
   useEffect(() => {
@@ -568,13 +603,9 @@ export default function BookAppointmentPage() {
       const entries = await Promise.all(
         names.map(async (name) => {
           try {
-            const params = new URLSearchParams();
-            params.set("doctorName", name);
-            const response = await fetch(
-              `/api/${encodeURIComponent(hname)}/doctor-profile?${params.toString()}`,
-              { cache: "no-store" },
-            );
-            const data = (await response.json().catch(() => ({}))) as { row?: Record<string, unknown> | null };
+            const data = await fetchDoctorProfile<Record<string, unknown>>(hname, {
+              doctorName: name,
+            });
             const r = data.row ?? {};
             return [
               name.toLowerCase(),
@@ -680,16 +711,11 @@ export default function BookAppointmentPage() {
     setIsDoctorPopupOpen(true);
     setErrorMessage(null);
     try {
-      const query = new URLSearchParams();
-      if (doctor.doctorId) query.set("doctorId", doctor.doctorId);
-      if (doctor.doctorCode) query.set("doctorCode", doctor.doctorCode);
-      if (doctor.name) query.set("doctorName", doctor.name);
-      const response = await fetch(
-        `/api/${encodeURIComponent(hname)}/doctor-profile?${query.toString()}`,
-        { cache: "no-store" },
-      );
-      const data = (await response.json().catch(() => ({}))) as { row?: MasterRow | null; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to load doctor profile.");
+      const data = await fetchDoctorProfile<MasterRow>(hname, {
+        doctorId: doctor.doctorId || undefined,
+        doctorCode: doctor.doctorCode || undefined,
+        doctorName: doctor.name || undefined,
+      });
       const normalizedDetails = normalizeDoctorProfile(data.row ?? null);
       setDoctorDetails(
         normalizedDetails
@@ -745,7 +771,7 @@ function formatTimeRange(start: string, end?: string | null) {
     const forPatientPhone = forPatient?.phone ? String(forPatient.phone).replace(/\D/g, "") : "";
     const forPatientName = forPatient?.name ? String(forPatient.name).trim().toLowerCase() : "";
 
-    const existingToday = activeAppointments.find((a: any) => {
+    const existingToday = activeAppointments.find((a) => {
       if (a.appointment_date !== todayKey) return false;
       const status = String(a.status || "").toLowerCase();
       if (status === "cancelled") return false;
@@ -782,9 +808,9 @@ function formatTimeRange(start: string, end?: string | null) {
     router.push(`/${encodeURIComponent(hname)}/book-appointment/calendar?${query.toString()}`);
   }
 
-  const [activeAppointments, setActiveAppointments] = useState<any[]>([]);
-  const [duplicateWarningAppointment, setDuplicateWarningAppointment] = useState<any | null>(null);
-  const [selectedPreviewAppointment, setSelectedPreviewAppointment] = useState<any | null>(null);
+  const [activeAppointments, setActiveAppointments] = useState<ActiveAppointmentItem[]>([]);
+  const [duplicateWarningAppointment, setDuplicateWarningAppointment] = useState<ActiveAppointmentItem | null>(null);
+  const [selectedPreviewAppointment, setSelectedPreviewAppointment] = useState<ActiveAppointmentItem | null>(null);
   const [isProcessingAction, setIsProcessingAction] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showRescheduleConfirm, setShowRescheduleConfirm] = useState(false);
@@ -800,16 +826,16 @@ function formatTimeRange(start: string, end?: string | null) {
     if (!hname || !authenticatedPatient) return;
     try {
       const patientId = authenticatedPatient.phone || authenticatedPatient.name;
-      const params = new URLSearchParams({ patientId });
-      if (authenticatedPatient.name) params.set("patientName", authenticatedPatient.name);
-      const res = await fetch(`/api/${encodeURIComponent(hname)}/appointments?${params.toString()}`, { cache: "no-store" });
-      const d = (await res.json().catch(() => ({}))) as { rows?: any[] };
+      const d = await fetchAppointments<ActiveAppointmentItem>(hname, {
+        patientId,
+        patientName: authenticatedPatient.name || undefined,
+      });
       const rows = d.rows ?? [];
       // Filter for scheduled appointments
-      const scheduled = rows.filter((a: any) => a.status === "Scheduled" || !a.status);
+      const scheduled = rows.filter((a) => a.status === "Scheduled" || !a.status);
 
       const now = new Date();
-      const activeAppts = scheduled.filter((a: any) => {
+      const activeAppts = scheduled.filter((a) => {
         if (a.appointment_date) {
           const endOfDay = new Date(`${a.appointment_date}T23:59:59.999`);
           if (!isNaN(endOfDay.getTime()) && endOfDay < now) {
@@ -825,29 +851,25 @@ function formatTimeRange(start: string, end?: string | null) {
   }
 
   useEffect(() => {
-    void loadActiveAppointments();
+    const t = window.setTimeout(() => {
+      void loadActiveAppointments();
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [hname, authenticatedPatient]);
 
-  async function handleCancelAppointment(appt: any) {
+  async function handleCancelAppointment(appt: ActiveAppointmentItem) {
     if (!hname || !appt) return;
     setIsProcessingAction(true);
     setBlockingLoading("Cancelling appointment, please wait...");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          appointmentId: appt.id,
-          patientId: appt.patient_id || authenticatedPatient?.phone || authenticatedPatient?.name,
-          department: appt.department,
-          doctor: appt.doctor,
-          cancelledByRole: "patient",
-          cancelledByName: authenticatedPatient?.name || "Patient",
-        }),
+      await cancelAppointmentApi(hname, {
+        appointmentId: appt.id,
+        patientId: appt.patient_id || authenticatedPatient?.phone || authenticatedPatient?.name,
+        department: appt.department,
+        doctor: appt.doctor,
+        cancelledByRole: "patient",
+        cancelledByName: authenticatedPatient?.name || "Patient",
       });
-
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to cancel appointment.");
 
       setSelectedPreviewAppointment(null);
       await loadActiveAppointments();
@@ -865,7 +887,7 @@ function formatTimeRange(start: string, end?: string | null) {
     }
   }
 
-  function handleRescheduleAppointment(appt: any) {
+  function handleRescheduleAppointment(appt: ActiveAppointmentItem) {
     if (!appt) return;
     setSelectedDepartment(appt.department || "");
     setSelectedDoctor(appt.doctor || "");
@@ -1298,7 +1320,9 @@ function formatTimeRange(start: string, end?: string | null) {
                 type="button"
                 onClick={() => {
                   setShowRescheduleConfirm(false);
-                  handleRescheduleAppointment(selectedPreviewAppointment);
+                  if (selectedPreviewAppointment) {
+                    handleRescheduleAppointment(selectedPreviewAppointment);
+                  }
                 }}
                 className="w-full rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white hover:bg-brand-600 transition"
               >
@@ -1335,7 +1359,9 @@ function formatTimeRange(start: string, end?: string | null) {
                 disabled={isProcessingAction}
                 onClick={async () => {
                   setShowCancelConfirm(false);
-                  await handleCancelAppointment(selectedPreviewAppointment);
+                  if (selectedPreviewAppointment) {
+                    await handleCancelAppointment(selectedPreviewAppointment);
+                  }
                 }}
                 className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white hover:bg-red-700 transition disabled:opacity-50"
               >

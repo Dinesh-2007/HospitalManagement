@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
 import { getCurrentUser } from "../../../../app/actions/user";
+import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
 
 type AllocationRow = {
   id: number;
@@ -61,25 +62,45 @@ export default function ClinicalDischargePage() {
   const loadAdmissions = useCallback(async () => {
     if (!hname) return;
     try {
-      const res = await fetch(`/api/${hname}/infrastructure?action=allocations`, { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        setAdmissions(data.rows ?? []);
-      }
+      const data = await fetchInfrastructure<{ rows?: AllocationRow[] }>(hname, { action: "allocations" });
+      setAdmissions(data.rows ?? []);
     } catch { /* ignore */ }
   }, [hname]);
 
-  useEffect(() => { void loadAdmissions(); }, [loadAdmissions]);
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadAdmissions();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadAdmissions]);
 
   // Load billing breakdown when an admission is selected
   useEffect(() => {
-    if (!hname || !selectedAdmission) { setBillingLines([]); return; }
-    setIsLoadingBilling(true);
-    fetch(`/api/${hname}/infrastructure?action=billingLines&patientId=${encodeURIComponent(selectedAdmission.patient_id)}`)
-      .then((r) => r.json())
-      .then((d) => setBillingLines(d.rows ?? []))
-      .catch(() => setBillingLines([]))
-      .finally(() => setIsLoadingBilling(false));
+    if (!hname || !selectedAdmission) {
+      const t = window.setTimeout(() => setBillingLines([]), 0);
+      return () => window.clearTimeout(t);
+    }
+    let active = true;
+    const t = window.setTimeout(() => {
+      setIsLoadingBilling(true);
+      fetchInfrastructure<{ rows?: BillingLine[] }>(hname, {
+        action: "billingLines",
+        patientId: selectedAdmission.patient_id,
+      })
+        .then((d) => {
+          if (active) setBillingLines(d.rows ?? []);
+        })
+        .catch(() => {
+          if (active) setBillingLines([]);
+        })
+        .finally(() => {
+          if (active) setIsLoadingBilling(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
   }, [hname, selectedAdmission]);
 
   const handleDischarge = async () => {
@@ -94,18 +115,11 @@ export default function ClinicalDischargePage() {
     setMessage(null);
 
     try {
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "discharge",
-          patientId: selectedAdmission.patient_id,
-          dischargeReason,
-          dischargeNotes,
-        }),
+      const data = await postInfrastructureAction<{ invoiceNumber?: string; grandTotal?: number }>(hname, "discharge", {
+        patientId: selectedAdmission.patient_id,
+        dischargeReason,
+        dischargeNotes,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Discharge failed.");
 
       setMessage(
         `Patient ${selectedAdmission.patient_name} discharged successfully! Billing Invoice generated: ${data.invoiceNumber} (Total: ₹${data.grandTotal}). Bed moved to Housekeeping Cleaning status.`

@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "./page-layout";
+import { createFormRow, deleteFormRow, fetchFormRows } from "@/lib/api";
 
 type Variant = {
   id: string;
@@ -87,29 +88,26 @@ export function DiscountSchemaPage() {
 
   const selectedCount = selectedVariants.length;
 
-  const loadRecords = async () => {
+  const loadRecords = useCallback(async () => {
     setIsLoadingRecords(true);
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/forms/discount_schema`, {
-        method: "GET",
-        cache: "no-store",
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Failed to load records");
-      setRecords(data.rows || []);
-    } catch (err: any) {
+      const rows = await fetchFormRows<DiscountRecord>(hname, "discount_schema");
+      setRecords(rows);
+    } catch (err) {
       console.error(err);
-      setErrorMsg(err.message || "Failed to load discount schemas.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to load discount schemas.");
     } finally {
       setIsLoadingRecords(false);
     }
-  };
+  }, [hname]);
 
   useEffect(() => {
-    if (hname) {
+    if (!hname) return;
+    const timeoutId = window.setTimeout(() => {
       void loadRecords();
-    }
-  }, [hname]);
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [hname, loadRecords]);
 
   const handleCreateDiscount = async () => {
     if (!name || !value) {
@@ -120,39 +118,33 @@ export function DiscountSchemaPage() {
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/forms/discount_schema`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cardTitle: "Discount Schema",
-          fields: [
-            { id: "name", type: "text" },
-            { id: "description", type: "text" },
-            { id: "discountType", type: "text" },
-            { id: "value", type: "number" },
-            { id: "priority", type: "number" },
-            { id: "couponCode", type: "text" },
-            { id: "startDate", type: "date" },
-            { id: "endDate", type: "date" },
-            { id: "applyLevel", type: "text" },
-            { id: "selectedVariants", type: "text" },
-          ],
-          values: {
-            name,
-            description,
-            discountType,
-            value: Number(value) || 0,
-            priority: Number(priority) || 1,
-            couponCode,
-            startDate,
-            endDate,
-            applyLevel,
-            selectedVariants: JSON.stringify(selectedVariants),
-          },
-        }),
+      await createFormRow(hname, "discount_schema", {
+        cardTitle: "Discount Schema",
+        fields: [
+          { id: "name", type: "text" },
+          { id: "description", type: "text" },
+          { id: "discountType", type: "text" },
+          { id: "value", type: "number" },
+          { id: "priority", type: "number" },
+          { id: "couponCode", type: "text" },
+          { id: "startDate", type: "date" },
+          { id: "endDate", type: "date" },
+          { id: "applyLevel", type: "text" },
+          { id: "selectedVariants", type: "text" },
+        ],
+        values: {
+          name,
+          description,
+          discountType,
+          value: Number(value) || 0,
+          priority: Number(priority) || 1,
+          couponCode,
+          startDate,
+          endDate,
+          applyLevel,
+          selectedVariants: JSON.stringify(selectedVariants),
+        },
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Failed to create discount schema");
 
       setSuccessMsg("Discount Schema created successfully!");
       // Reset form
@@ -167,8 +159,8 @@ export function DiscountSchemaPage() {
       setApplyLevel("Invoice");
       setSelectedVariantIds([]);
       await loadRecords();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to create discount schema.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to create discount schema.");
     } finally {
       setIsSubmitting(false);
     }
@@ -177,19 +169,11 @@ export function DiscountSchemaPage() {
   const handleDeleteRecord = async (id: number) => {
     if (!confirm("Are you sure you want to delete this discount schema?")) return;
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/forms/discount_schema`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Failed to delete record.");
-      }
+      await deleteFormRow(hname, "discount_schema", id);
       setSuccessMsg("Discount Schema deleted successfully.");
       await loadRecords();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to delete record.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete record.");
     }
   };
 

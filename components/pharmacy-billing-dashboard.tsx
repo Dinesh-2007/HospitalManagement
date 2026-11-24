@@ -1,9 +1,24 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useHospitalTimezone } from "./context/HospitalTimezoneContext";
 import { useHospitalCurrency } from "./context/HospitalCurrencyContext";
+import {
+  createInvoice,
+  fetchFormRows,
+  fetchInvoices,
+  fetchPendingBillings,
+  updateInvoicePayment,
+} from "@/lib/api";
+
+type MedicineLine = {
+  medicineName?: string;
+  receivedQty?: string | number;
+  prescribedQty?: string | number;
+  perUnitPrice?: string | number;
+  medicineAmount?: string | number;
+};
 
 type InvoiceRecord = {
   id: number;
@@ -13,6 +28,7 @@ type InvoiceRecord = {
   token_number: string;
   billing_type: string;
   subtotal: string | number;
+  registration_fee?: string | number;
   tax_amount: string | number;
   discount_amount: string | number;
   payable_amount: string | number;
@@ -21,6 +37,7 @@ type InvoiceRecord = {
   transaction_id?: string;
   doctor_name?: string;
   details?: string;
+  remarks?: string;
   created_at: string;
 };
 
@@ -98,7 +115,7 @@ export function PharmacyBillingDashboard() {
   const [viewInvoiceModal, setViewInvoiceModal] = useState<InvoiceRecord | null>(null);
 
   // Pharmacy invoice billing configuration states
-  const [phMedicineLines, setPhMedicineLines] = useState<any[]>([]);
+  const [phMedicineLines, setPhMedicineLines] = useState<MedicineLine[]>([]);
   const [phTaxPercent, setPhTaxPercent] = useState(0); 
   const [phSelectedDiscountId, setPhSelectedDiscountId] = useState<string>("Custom");
   const [phDiscountWarning, setPhDiscountWarning] = useState("");
@@ -113,37 +130,36 @@ export function PharmacyBillingDashboard() {
   const [transactionId, setTransactionId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg("");
     try {
-      const pendingRes = await fetch(`/api/${encodeURIComponent(hname)}/billing?action=pending`);
-      const pendingData = await pendingRes.json();
-      if (!pendingRes.ok) throw new Error(pendingData.error || "Failed to load pending lists");
+      const [pendingData, invData, discRows] = await Promise.all([
+        fetchPendingBillings<Record<string, unknown>, PendingDispensing>(hname),
+        fetchInvoices<InvoiceRecord>(hname),
+        fetchFormRows<DiscountSchema>(hname, "discount_schema").catch(() => []),
+      ]);
       setPendingDispensings(pendingData.pendingDispensings || []);
-
-      const invRes = await fetch(`/api/${encodeURIComponent(hname)}/billing`);
-      const invData = await invRes.json();
-      if (!invRes.ok) throw new Error(invData.error || "Failed to load invoices");
-      const phInvoices = (invData.invoices || []).filter((i: InvoiceRecord) => i.billing_type === "Pharmacy");
+      const phInvoices = (invData.invoices || []).filter(
+        (i) => i.billing_type === "Pharmacy",
+      );
       setInvoices(phInvoices);
-
-      const discRes = await fetch(`/api/${encodeURIComponent(hname)}/forms/discount_schema`);
-      const discData = await discRes.json();
-      if (discRes.ok) {
-        setDiscounts(discData.rows || []);
-      }
-    } catch (err: any) {
+      setDiscounts(discRows);
+    } catch (err) {
       console.error(err);
-      setErrorMsg(err.message || "Failed to load data.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to load data.");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [hname]);
 
   useEffect(() => {
-    if (hname) void loadData();
-  }, [hname]);
+    if (!hname) return;
+    const timeoutId = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [hname, loadData]);
 
   // Filtered invoices by selected date
   const filteredInvoices = useMemo(() => {
@@ -166,9 +182,9 @@ export function PharmacyBillingDashboard() {
     setPaymentMethod("Cash");
     setTransactionId("");
 
-    let lines: any[] = [];
+    let lines: MedicineLine[] = [];
     try {
-      lines = JSON.parse(d.medicine_lines || "[]");
+      lines = JSON.parse(d.medicine_lines || "[]") as MedicineLine[];
     } catch {
       lines = [];
     }
@@ -176,15 +192,15 @@ export function PharmacyBillingDashboard() {
 
     // Rule Check: check if visit-level discount was already applied to the Consultation invoice
     try {
-      const discountCheckRes = await fetch(`/api/${encodeURIComponent(hname)}/billing`);
-      const discountCheckData = await discountCheckRes.json();
-      if (discountCheckRes.ok) {
-        const matchingInvoices = (discountCheckData.invoices || []).filter((inv: any) => 
-          inv.token_number === d.token_number && Number(inv.discount_amount) > 0
+      const discountCheckData = await fetchInvoices<InvoiceRecord>(hname);
+      const matchingInvoices = (discountCheckData.invoices || []).filter(
+        (inv) =>
+          inv.token_number === d.token_number && Number(inv.discount_amount) > 0,
+      );
+      if (matchingInvoices.length > 0) {
+        setPhDiscountWarning(
+          "A visit-level discount was already applied to the Consultation Invoice for this visit. In accordance with clinic policy to prevent double-discounting, additional discounts cannot be applied.",
         );
-        if (matchingInvoices.length > 0) {
-          setPhDiscountWarning("A visit-level discount was already applied to the Consultation Invoice for this visit. In accordance with clinic policy to prevent double-discounting, additional discounts cannot be applied.");
-        }
       }
     } catch (err) {
       console.error(err);
@@ -222,42 +238,41 @@ export function PharmacyBillingDashboard() {
     const { subtotal, payable } = billingCalculations;
 
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/billing`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientName: activeCheckout.patient_name,
-          patientPhone: activeCheckout.patient_phone,
-          patientId: activeCheckout.patient_id,
-          tokenNumber: activeCheckout.token_number,
-          billingType: "Pharmacy",
-          subtotal,
-          taxAmount: 0,
-          discountAmount: 0,
-          registrationFee: 0,
-          payableAmount: payable,
-          paymentStatus: status,
-          paymentMethod: status === "Paid" ? paymentMethod : null,
-          transactionId: status === "Paid" ? (transactionId || `TXN-${Date.now().toString().slice(-6)}`) : null,
-          remarks: phBillingRemarks,
-          details: {
-            medicines: phMedicineLines,
-          },
-        }),
+      const data = await createInvoice<InvoiceRecord>(hname, {
+        patientName: activeCheckout.patient_name,
+        patientPhone: activeCheckout.patient_phone,
+        patientId: activeCheckout.patient_id,
+        tokenNumber: activeCheckout.token_number,
+        billingType: "Pharmacy",
+        subtotal,
+        taxAmount: 0,
+        discountAmount: 0,
+        registrationFee: 0,
+        payableAmount: payable,
+        paymentStatus: status,
+        paymentMethod: status === "Paid" ? paymentMethod : null,
+        transactionId:
+          status === "Paid"
+            ? transactionId || `TXN-${Date.now().toString().slice(-6)}`
+            : null,
+        remarks: phBillingRemarks,
+        details: {
+          medicines: phMedicineLines,
+        },
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Failed to create invoice");
 
       setSuccessMsg(
         status === "Paid"
           ? `Pharmacy invoice ${data.invoice.invoice_number} paid successfully.`
-          : `Pharmacy invoice ${data.invoice.invoice_number} saved as Draft.`
+          : `Pharmacy invoice ${data.invoice.invoice_number} saved as Draft.`,
       );
       setActiveCheckout(null);
       setSelectedPendingId(null);
       await loadData();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to create pharmacy invoice.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to create pharmacy invoice.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -270,25 +285,22 @@ export function PharmacyBillingDashboard() {
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/billing`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: payingDraft.id,
-          paymentStatus: "Paid",
-          paymentMethod,
-          transactionId: transactionId || `TXN-${Date.now().toString().slice(-6)}`,
-        }),
+      const data = await updateInvoicePayment<InvoiceRecord>(hname, {
+        id: payingDraft.id,
+        paymentStatus: "Paid",
+        paymentMethod,
+        transactionId:
+          transactionId || `TXN-${Date.now().toString().slice(-6)}`,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Payment failed");
 
-      setSuccessMsg(`Draft pharmacy invoice ${data.invoice.invoice_number} checkout successfully.`);
+      setSuccessMsg(
+        `Draft pharmacy invoice ${data.invoice.invoice_number} checkout successfully.`,
+      );
       setPayingDraft(null);
       setSelectedInvoiceId(null);
       await loadData();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Checkout failed.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Checkout failed.");
     } finally {
       setIsSubmitting(false);
     }
@@ -346,7 +358,7 @@ export function PharmacyBillingDashboard() {
             <p class="bold" style="border-bottom: 1px solid #ddd; padding-bottom: 5px;">Charges</p>
             
             <div class="row"><span>Subtotal (Medicines)</span> <span>${currencySymbol}${Number(invoice.subtotal).toFixed(2)}</span></div>
-            ${Number((invoice as any).registration_fee) > 0 ? `<div class="row"><span>Additional Fee</span> <span>${currencySymbol}${Number((invoice as any).registration_fee).toFixed(2)}</span></div>` : ''}
+            ${Number(invoice.registration_fee) > 0 ? `<div class="row"><span>Additional Fee</span> <span>${currencySymbol}${Number(invoice.registration_fee).toFixed(2)}</span></div>` : ''}
             ${Number(invoice.discount_amount) > 0 ? `<div class="row" style="color: red;"><span>Discount</span> <span>-${currencySymbol}${Number(invoice.discount_amount).toFixed(2)}</span></div>` : ''}
             ${Number(invoice.tax_amount) > 0 ? `<div class="row"><span>Tax</span> <span>${currencySymbol}${Number(invoice.tax_amount).toFixed(2)}</span></div>` : ''}
             
@@ -358,7 +370,7 @@ export function PharmacyBillingDashboard() {
             <p>Status: ${invoice.payment_status}</p>
             <p>Method: ${invoice.payment_method || 'N/A'}</p>
             <p>Transaction ID: ${invoice.transaction_id || 'N/A'}</p>
-            ${(invoice as any).remarks ? `<p>Remarks: ${(invoice as any).remarks}</p>` : ''}
+            ${invoice.remarks ? `<p>Remarks: ${invoice.remarks}</p>` : ''}
           </div>
           
           <div style="margin-top: 50px; text-align: center; font-size: 12px; color: #777;">
@@ -485,11 +497,11 @@ export function PharmacyBillingDashboard() {
                 <div>
                   <span className="block text-xs font-semibold text-gray-500 mb-1.5">Payment Method</span>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {["Cash", "Card", "UPI", "Insurance"].map((m) => (
+                    {(["Cash", "Card", "UPI", "Insurance"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
-                        onClick={() => setPaymentMethod(m as any)}
+                        onClick={() => setPaymentMethod(m)}
                         className={`py-2 rounded-lg border text-xs font-semibold transition ${
                           paymentMethod === m 
                             ? "border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-950/20 dark:text-brand-400"
@@ -739,11 +751,11 @@ export function PharmacyBillingDashboard() {
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">Select Gateway Channel</label>
                 <div className="grid grid-cols-2 gap-2">
-                  {["Cash", "Card", "UPI", "Insurance"].map((m) => (
+                  {(["Cash", "Card", "UPI", "Insurance"] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
-                      onClick={() => setPaymentMethod(m as any)}
+                      onClick={() => setPaymentMethod(m)}
                       className={`flex justify-center items-center py-2.5 rounded-xl border text-sm font-semibold transition ${
                         paymentMethod === m 
                           ? "border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-950/20 dark:text-brand-400"
@@ -809,14 +821,16 @@ export function PharmacyBillingDashboard() {
                 <p className="font-bold text-gray-800 dark:text-white mb-2">Billing Details</p>
                 <div className="space-y-2">
                   {(() => {
-                    let items: any[] = [];
+                    let items: MedicineLine[] = [];
                     try {
-                      const parsed = JSON.parse(viewInvoiceModal.details || "{}");
+                      const parsed = JSON.parse(viewInvoiceModal.details || "{}") as {
+                        medicines?: MedicineLine[];
+                      };
                       items = parsed.medicines || [];
                     } catch {
                       items = [];
                     }
-                    return items.map((line: any, idx: number) => {
+                    return items.map((line, idx) => {
                       const qty = Number(line.receivedQty || line.prescribedQty || 0);
                       const price = Number(line.medicineAmount || 0);
                       return (
@@ -836,10 +850,10 @@ export function PharmacyBillingDashboard() {
                   <span>Subtotal:</span>
                   <span>{formatCurrency(Number(viewInvoiceModal.subtotal))}</span>
                 </div>
-                {Number((viewInvoiceModal as any).registration_fee) > 0 && (
+                {Number(viewInvoiceModal.registration_fee) > 0 && (
                   <div className="flex justify-between text-gray-500">
                     <span>Additional Fee:</span>
-                    <span>{formatCurrency(Number((viewInvoiceModal as any).registration_fee))}</span>
+                    <span>{formatCurrency(Number(viewInvoiceModal.registration_fee))}</span>
                   </div>
                 )}
                 {Number(viewInvoiceModal.discount_amount) > 0 && (
@@ -867,7 +881,7 @@ export function PharmacyBillingDashboard() {
                   <p>Status: <strong className="text-green-600 dark:text-green-400">{viewInvoiceModal.payment_status}</strong></p>
                   <p>Method: {viewInvoiceModal.payment_method || "—"}</p>
                   <p className="col-span-2">Txn ID: {viewInvoiceModal.transaction_id || "—"}</p>
-                  {(viewInvoiceModal as any).remarks && <p className="col-span-2">Remarks: {(viewInvoiceModal as any).remarks}</p>}
+                  {viewInvoiceModal.remarks && <p className="col-span-2">Remarks: {viewInvoiceModal.remarks}</p>}
                 </div>
               </div>
 

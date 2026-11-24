@@ -5,136 +5,29 @@ import { useParams, useRouter } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { isValidPhoneNumber } from "libphonenumber-js";
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-type ConsultationRecord = {
-  id: number;
-  token_number?: string | null;
-  patient_details?: string | null;
-  prescription_lines?: string | null;
-  prescription_data?: string | null;
-  status?: string | null;
-  patient_type?: string | null;
-};
-
-type DispensingBillRecord = {
-  id: number;
-  token_number?: string | null;
-  patient_name?: string | null;
-  patient_id?: string | null;
-  payment_status?: string | null;
-  billing_amount?: string | number | null;
-  medicine_lines?: string | null;
-  created_at?: string | null;
-  pharmacy_only?: string | null;
-  patient_phone?: string | null;
-};
-
-type PricingRecord = {
-  product_name?: string | null;
-  selling_price?: string | number | null;
-};
-
-type MedicineRow = {
-  id: number;
-  medicineName: string;
-  prescribedQty: string;
-  receivedQty: string;
-  perUnitPrice: string;
-  medicineAmount: string;
-};
-
-type DispensingField = {
-  id: string;
-  type: "text" | "number" | "select" | "textarea";
-};
-
-type SerializedPrescriptionLine = {
-  medicineName?: string;
-  genericName?: string;
-  totalQty?: string;
-  prescribedQty?: string;
-};
-
-type PatientRow = {
-  id?: number;
-  patient_id?: string | null;
-  patient_name?: string | null;
-  mobile?: string | null;
-  dob?: string | null;
-  gender?: string | null;
-};
-
-type ItemMasterMedicine = {
-  id: string;
-  code: string;
-  name: string;
-  genericName: string;
-  type: string;
-  strength: string;
-  uom: string;
-  stock: number;
-};
-
-type ItemMasterRow = {
-  id?: number | string | null;
-  item_code?: string | null;
-  item_name?: string | null;
-  item_category?: string | null;
-  purchase_uom?: string | null;
-  sale_uom?: string | null;
-  medicine_combination?: string | null;
-  current_stock?: number | string | null;
-};
-
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-const paymentStatusOptions = ["Partially Paid", "Paid", "Cancelled"];
-
-const DISPENSING_FIELDS: DispensingField[] = [
-  { id: "tokenNumber", type: "text" },
-  { id: "patientName", type: "text" },
-  { id: "paymentStatus", type: "select" },
-  { id: "billingAmount", type: "number" },
-  { id: "medicineLines", type: "textarea" },
-];
-
-// ─── Utility functions ────────────────────────────────────────────────────────
-
-function parsePrescriptionLines(value?: string | null): Omit<MedicineRow, "id">[] {
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value) as SerializedPrescriptionLine[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((line) => ({
-      medicineName: line.medicineName || line.genericName || "",
-      prescribedQty: line.totalQty || line.prescribedQty || "",
-      receivedQty: "",
-      perUnitPrice: "",
-      medicineAmount: "",
-    }));
-  } catch {
-    return [];
-  }
-}
-
-function normalizeMedicineName(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-function formatMoney(value: number): string {
-  return value.toFixed(2);
-}
-
-function formatDate(value?: string | null): string {
-  if (!value) return "—";
-  try {
-    return new Date(value).toLocaleDateString("en-IN");
-  } catch {
-    return value;
-  }
-}
+import {
+  createDispenseRecord,
+  createFormRow,
+  fetchFormRows,
+  lookupDispensePatient,
+} from "@/lib/api";
+import { MedicinePickerModal } from "./_components/medicine-picker-modal";
+import {
+  type ConsultationRecord,
+  DISPENSING_FIELDS,
+  type DispensingBillRecord,
+  formatDate,
+  formatMoney,
+  type ItemMasterMedicine,
+  type ItemMasterRow,
+  type MedicineRow,
+  normalizeMedicineName,
+  normalizeText,
+  parsePrescriptionLines,
+  type PatientRow,
+  paymentStatusOptions,
+  type PricingRecord,
+} from "./utils";
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
@@ -215,14 +108,9 @@ export default function PharmacyDispensingPage() {
     setIsLoadingItemMaster(true);
     setItemMasterError(null);
     try {
-      const response = await fetch(`/api/${hname}/forms/item_master_medicine`, {
-        method: "GET",
-        cache: "no-store",
-      });
-      const data = (await response.json()) as { rows?: ItemMasterRow[]; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to load medicines from item master.");
+      const rows = await fetchFormRows<ItemMasterRow>(hname, "item_master_medicine");
 
-      const nextMedicines: ItemMasterMedicine[] = (data.rows ?? [])
+      const nextMedicines: ItemMasterMedicine[] = rows
         .map((row, index) => {
           const code = String(row.item_code ?? "").trim();
           const name = String(row.item_name ?? "").trim();
@@ -322,10 +210,8 @@ export default function PharmacyDispensingPage() {
     let isMounted = true;
     async function loadPricing() {
       try {
-        const response = await fetch(`/api/${hname}/forms/pricing`, { method: "GET", cache: "no-store" });
-        const data = (await response.json()) as { rows?: PricingRecord[]; error?: string };
-        if (!response.ok) throw new Error(data.error ?? "Failed to load pricing.");
-        const nextPricingMap = (data.rows ?? []).reduce<Record<string, number>>((acc, row) => {
+        const rows = await fetchFormRows<PricingRecord>(hname, "pricing");
+        const nextPricingMap = rows.reduce<Record<string, number>>((acc, row) => {
           const name = normalizeMedicineName(String(row.product_name ?? ""));
           const price = Number(row.selling_price);
           if (name && Number.isFinite(price)) acc[name] = price;
@@ -346,11 +232,11 @@ export default function PharmacyDispensingPage() {
       setIsLoadingRecords(true);
       setSubmitError(null);
       try {
-        const response = await fetch(`/api/${hname}/forms/doctor_consultation_entry`, { method: "GET", cache: "no-store" });
-        const data = (await response.json()) as { rows?: ConsultationRecord[]; error?: string };
-        if (!response.ok) throw new Error(data.error ?? "Failed to load doctor consultation records.");
+        const rows = await fetchFormRows<ConsultationRecord>(hname, "doctor_consultation_entry");
         if (isMounted) {
-          const sentRecords = (data.rows ?? []).filter((r: any) => r.sended === "Yes");
+          const sentRecords = rows.filter(
+            (r) => (r as ConsultationRecord & { sended?: string }).sended === "Yes"
+          );
           setConsultationRecords(sentRecords);
         }
       } catch (error) {
@@ -368,10 +254,8 @@ export default function PharmacyDispensingPage() {
     async function loadDispensingBills() {
       setIsLoadingBills(true);
       try {
-        const response = await fetch(`/api/${hname}/forms/pharmacy_dispensing`, { method: "GET", cache: "no-store" });
-        const data = (await response.json()) as { rows?: DispensingBillRecord[]; error?: string };
-        if (!response.ok) throw new Error(data.error ?? "Failed to load dispensing bills.");
-        if (isMounted) setDispensingBills(data.rows ?? []);
+        const rows = await fetchFormRows<DispensingBillRecord>(hname, "pharmacy_dispensing");
+        if (isMounted) setDispensingBills(rows);
       } catch (error) {
         if (isMounted) setSubmitError(error instanceof Error ? error.message : "Failed to load dispensing bills.");
       } finally {
@@ -428,7 +312,10 @@ export default function PharmacyDispensingPage() {
   // Auto-update payment status based on billing amount
   useEffect(() => {
     const amount = Number(billingAmount);
-    setPaymentStatus(Number.isFinite(amount) && amount > 0 ? "Paid" : "Not Paid");
+    const t = window.setTimeout(() => {
+      setPaymentStatus(Number.isFinite(amount) && amount > 0 ? "Paid" : "Not Paid");
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [billingAmount]);
 
   const updateMedicineRow = (rowId: number, field: keyof Omit<MedicineRow, "id">, value: string) => {
@@ -538,14 +425,10 @@ export default function PharmacyDispensingPage() {
     }
     setAddDispenseLoading(true);
     try {
-      const res = await fetch(`/api/${encodeURIComponent(hname)}/dispense?phone=${encodeURIComponent(phone)}`);
-      const data = await res.json() as {
-        exists?: boolean;
-        patient?: PatientRow | null;
-        dispensingHistory?: DispensingBillRecord[];
-        error?: string;
-      };
-      if (!res.ok) throw new Error(data.error ?? "Failed to look up patient.");
+      const data = await lookupDispensePatient<PatientRow, DispensingBillRecord>(
+        hname,
+        phone,
+      );
       if (data.exists && data.patient) {
         setFoundPatient(data.patient);
         setDispenseHistory(data.dispensingHistory ?? []);
@@ -557,8 +440,8 @@ export default function PharmacyDispensingPage() {
         setAddDispenseDob("");
         setAddDispenseStep("new-patient");
       }
-    } catch (err: any) {
-      setAddDispenseError(err.message ?? "Failed to look up patient.");
+    } catch (err: unknown) {
+      setAddDispenseError(err instanceof Error ? err.message : "Failed to look up patient.");
     } finally {
       setAddDispenseLoading(false);
     }
@@ -579,10 +462,8 @@ export default function PharmacyDispensingPage() {
   // ─── Submit handlers ──────────────────────────────────────────────────────
 
   const refreshBills = async () => {
-    const billsResponse = await fetch(`/api/${hname}/forms/pharmacy_dispensing`, { method: "GET", cache: "no-store" });
-    const billsData = (await billsResponse.json()) as { rows?: DispensingBillRecord[]; error?: string };
-    if (!billsResponse.ok) throw new Error(billsData.error ?? "Failed to refresh bills.");
-    setDispensingBills(billsData.rows ?? []);
+    const billsRows = await fetchFormRows<DispensingBillRecord>(hname, "pharmacy_dispensing");
+    setDispensingBills(billsRows);
   };
 
   /** Standard consultation-based submit */
@@ -593,23 +474,17 @@ export default function PharmacyDispensingPage() {
     setSubmitMessage(null);
     setSubmitError(null);
     try {
-      const response = await fetch(`/api/${hname}/forms/pharmacy_dispensing`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cardTitle: "Pharmacy Dispensing",
-          fields: DISPENSING_FIELDS,
-          values: {
-            tokenNumber,
-            patientName,
-            paymentStatus,
-            billingAmount,
-            medicineLines: JSON.stringify(medicineRows),
-          },
-        }),
+      await createFormRow(hname, "pharmacy_dispensing", {
+        cardTitle: "Pharmacy Dispensing",
+        fields: DISPENSING_FIELDS,
+        values: {
+          tokenNumber,
+          patientName,
+          paymentStatus,
+          billingAmount,
+          medicineLines: JSON.stringify(medicineRows),
+        },
       });
-      const data = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to save dispensing record.");
       await refreshBills();
       resetForm();
       setSubmitMessage("Dispensing record saved successfully.");
@@ -628,20 +503,14 @@ export default function PharmacyDispensingPage() {
     setSubmitMessage(null);
     setSubmitError(null);
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/dispense`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientName,
-          patientPhone: pharmacyPatientPhone,
-          patientDob: pharmacyPatientDob,
-          paymentStatus,
-          billingAmount,
-          medicineLines: JSON.stringify(medicineRows),
-        }),
+      const data = await createDispenseRecord<DispensingBillRecord>(hname, {
+        patientName,
+        patientPhone: pharmacyPatientPhone,
+        patientDob: pharmacyPatientDob,
+        paymentStatus,
+        billingAmount,
+        medicineLines: JSON.stringify(medicineRows),
       });
-      const data = (await response.json()) as { row?: DispensingBillRecord; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to save dispense record.");
       // Update the token number display from server response
       if (data.row?.token_number) setTokenNumber(data.row.token_number);
       await refreshBills();
@@ -779,7 +648,7 @@ export default function PharmacyDispensingPage() {
                           Customer Mobile Number <span className="text-red-500">*</span>
                         </label>
                         <p className="mb-3 text-xs text-slate-400 dark:text-gray-500">
-                          Enter the customer's 10-digit mobile number to check if they are an existing patient.
+                          Enter the customer&apos;s 10-digit mobile number to check if they are an existing patient.
                         </p>
                         <PhoneInputField
                           id="add-dispense-phone"
@@ -924,7 +793,7 @@ export default function PharmacyDispensingPage() {
 
                       {dispenseHistory.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500 dark:border-gray-700 dark:bg-gray-950/40 dark:text-gray-400">
-                          No past pharmacy records found. Click "New Dispense" to create the first one.
+                          No past pharmacy records found. Click &quot;New Dispense&quot; to create the first one.
                         </div>
                       ) : (
                         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-gray-800 dark:bg-gray-900">
@@ -1000,7 +869,7 @@ export default function PharmacyDispensingPage() {
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                     <span className="text-sm font-medium text-brand-700 dark:text-brand-300">
-                      Pharmacy Only — This record will be tagged as Pharmacy Only in the patient's history.
+                      Pharmacy Only — This record will be tagged as Pharmacy Only in the patient&apos;s history.
                     </span>
                   </div>
                 )}
@@ -1525,190 +1394,27 @@ export default function PharmacyDispensingPage() {
       )}
 
       {/* Select Medicines Modal Overlay */}
-      {isMedicineModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[90vh] w-full max-w-5xl flex-col rounded-xl bg-white shadow-2xl dark:bg-gray-900">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-gray-200 p-5 dark:border-gray-800">
-              <h3 className="text-lg font-medium text-gray-900 dark:text-white">Select Medicines</h3>
-              <button
-                type="button"
-                onClick={() => setIsMedicineModalOpen(false)}
-                className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-300"
-              >
-                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="flex flex-1 flex-col overflow-hidden p-5">
-              <div className="mb-4 flex items-center gap-4">
-                <div className="relative flex-1">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3">
-                    <svg className="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                    </svg>
-                  </span>
-                  <input
-                    type="text"
-                    placeholder="Search by medicine code or name"
-                    value={medicineSearchQuery}
-                    onChange={(e) => {
-                      setMedicineSearchQuery(e.target.value);
-                      setModalCurrentPage(1);
-                    }}
-                    className="h-10 w-full rounded-lg border border-gray-300 bg-transparent pl-10 pr-4 text-sm focus:border-brand-500 focus:outline-hidden focus:ring-1 focus:ring-brand-500 dark:border-gray-700 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              {itemMasterError ? (
-                <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-200">
-                  {itemMasterError}
-                </div>
-              ) : null}
-
-              <div className="flex-1 overflow-auto rounded-lg border border-gray-200 dark:border-gray-800">
-                <table className="min-w-full divide-y divide-gray-200 text-xs dark:divide-gray-800">
-                  <thead className="sticky top-0 bg-gray-50 dark:bg-gray-800/80 backdrop-blur-md font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300">
-                    <tr>
-                      <th className="px-2.5 py-2 text-left">
-                        <input
-                          type="checkbox"
-                          className="rounded border-gray-300 text-brand-500 focus:ring-brand-500"
-                          checked={selectedMedicineIds.size === currentModalMedicines.length && currentModalMedicines.length > 0}
-                          onChange={toggleAllMedicineSelections}
-                        />
-                      </th>
-                      <th className="px-2.5 py-2 text-left">Medicine Code</th>
-                      <th className="px-2.5 py-2 text-left">Medicine Name</th>
-                      <th className="px-2.5 py-2 text-left">Generic Name</th>
-                      <th className="px-2.5 py-2 text-left">Medicine Type</th>
-                      <th className="px-2.5 py-2 text-left">Strength</th>
-                      <th className="px-2.5 py-2 text-left">UOM</th>
-                      <th className="px-2.5 py-2 text-right">Stock Available</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-transparent">
-                    {isLoadingItemMaster ? (
-                      <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
-                          Loading medicines from Item Master...
-                        </td>
-                      </tr>
-                    ) : currentModalMedicines.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-gray-500">No medicines found in Item Master.</td>
-                      </tr>
-                    ) : (
-                      currentModalMedicines.map((medicine) => (
-                        <tr
-                          key={medicine.id}
-                          onClick={() => toggleMedicineSelection(medicine.id)}
-                          className="cursor-pointer transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                        >
-                          <td className="px-2.5 py-1.5">
-                            <input
-                              type="checkbox"
-                              className="rounded border-gray-300 text-brand-500 focus:ring-brand-500"
-                              checked={selectedMedicineIds.has(medicine.id)}
-                              onChange={() => toggleMedicineSelection(medicine.id)}
-                              onClick={(e) => e.stopPropagation()}
-                            />
-                          </td>
-                          <td className="px-2.5 py-1.5 text-gray-900 dark:text-gray-300">{medicine.code}</td>
-                          <td className="px-2.5 py-1.5 font-medium text-gray-900 dark:text-gray-300">{medicine.name}</td>
-                          <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-300">{medicine.genericName}</td>
-                          <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-400">{medicine.type}</td>
-                          <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-400">{medicine.strength}</td>
-                          <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-400">{medicine.uom}</td>
-                          <td className="px-2.5 py-1.5 text-right font-medium text-gray-900 dark:text-gray-300">{medicine.stock}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Pagination */}
-              <div className="mt-4 flex items-center justify-between border-t border-gray-200 pt-4 dark:border-gray-800">
-                <span className="text-sm text-gray-500 dark:text-gray-400">
-                  Showing {Math.min((modalCurrentPage - 1) * modalItemsPerPage + 1, filteredItemMasterMedicines.length)} to {Math.min(modalCurrentPage * modalItemsPerPage, filteredItemMasterMedicines.length)} of {filteredItemMasterMedicines.length} items
-                </span>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setModalCurrentPage((p) => Math.max(1, p - 1))}
-                    disabled={modalCurrentPage === 1}
-                    className="rounded border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300"
-                  >
-                    Prev
-                  </button>
-
-                  {Array.from({ length: Math.min(3, modalTotalPages) }).map((_, idx) => {
-                    let pageNum = modalCurrentPage;
-                    if (modalCurrentPage === 1) pageNum = idx + 1;
-                    else if (modalCurrentPage === modalTotalPages && modalTotalPages > 2) pageNum = modalTotalPages - 2 + idx;
-                    else pageNum = modalCurrentPage - 1 + idx;
-
-                    if (pageNum > modalTotalPages || pageNum < 1) return null;
-
-                    return (
-                      <button
-                        key={pageNum}
-                        type="button"
-                        onClick={() => setModalCurrentPage(pageNum)}
-                        className={`min-w-[32px] rounded border px-2 py-1.5 text-sm font-medium ${modalCurrentPage === pageNum
-                            ? 'border-brand-500 bg-brand-500 text-white'
-                            : 'border-transparent text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
-                          }`}
-                      >
-                        {pageNum}
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    onClick={() => setModalCurrentPage((p) => Math.min(modalTotalPages, p + 1))}
-                    disabled={modalCurrentPage === modalTotalPages || modalTotalPages === 0}
-                    className="rounded border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="flex items-center justify-end gap-3 border-t border-gray-200 p-5 dark:border-gray-800">
-              <button
-                type="button"
-                onClick={() => setIsMedicineModalOpen(false)}
-                className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleAddSelectedMedicines}
-                disabled={selectedMedicineIds.size === 0}
-                className="rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600 disabled:opacity-50"
-              >
-                Add Selected ({selectedMedicineIds.size})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <MedicinePickerModal
+        isOpen={isMedicineModalOpen}
+        onClose={() => setIsMedicineModalOpen(false)}
+        medicineSearchQuery={medicineSearchQuery}
+        onSearchChange={(val) => {
+          setMedicineSearchQuery(val);
+          setModalCurrentPage(1);
+        }}
+        itemMasterError={itemMasterError}
+        isLoadingItemMaster={isLoadingItemMaster}
+        currentModalMedicines={currentModalMedicines}
+        filteredCount={filteredItemMasterMedicines.length}
+        modalCurrentPage={modalCurrentPage}
+        modalItemsPerPage={modalItemsPerPage}
+        modalTotalPages={modalTotalPages}
+        onPageChange={setModalCurrentPage}
+        selectedMedicineIds={selectedMedicineIds}
+        onToggleMedicineSelection={toggleMedicineSelection}
+        onToggleAllSelections={toggleAllMedicineSelections}
+        onAddSelected={handleAddSelectedMedicines}
+      />
     </PageLayout>
   );
-}
-
-// ─── Utility (local only) ─────────────────────────────────────────────────────
-function normalizeText(value: unknown): string {
-  return String(value ?? "").trim();
 }

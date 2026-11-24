@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { createContext, useContext, useEffect, useState } from "react";
+import { fetchHospitalTimezone } from "@/lib/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -65,10 +66,9 @@ export function HospitalTimezoneProvider({ hname, children }: ProviderProps) {
   useEffect(() => {
     if (!hname) return;
 
-    async function fetchTimezone() {
+    async function loadTimezone() {
       try {
-        const res = await fetch(`/api/${encodeURIComponent(hname)}/timezone`, { cache: "force-cache" });
-        const data = await res.json() as { timezone?: string; country?: string };
+        const data = await fetchHospitalTimezone(hname);
         const tz = data.timezone || DEFAULT_TIMEZONE;
         setTimezone(tz);
         setCountry(data.country || "India");
@@ -80,7 +80,7 @@ export function HospitalTimezoneProvider({ hname, children }: ProviderProps) {
       }
     }
 
-    void fetchTimezone();
+    void loadTimezone();
   }, [hname]);
 
   return (

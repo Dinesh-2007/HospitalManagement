@@ -18,7 +18,7 @@ export const mastersData: NavigationSection[] = [
   },
   {
     title: "Consultant Doctor Management",
-    href: "/masters/consultant-doctor-management/patient-type",
+    href: "/masters/consultant-doctor-management/consultant-doctor",
     items: [
       { title: "Consultant Doctor", href: "/masters/consultant-doctor-management/consultant-doctor" },
       { title: "Consultant Doctor Schedule", href: "/masters/consultant-doctor-management/consultant-doctor-schedule" },
@@ -27,7 +27,7 @@ export const mastersData: NavigationSection[] = [
   },
   {
     title: "Lab Hospital Facility Masters",
-    href: "/masters/lab-hospital-facility-masters/item-master",
+    href: "/masters/lab-hospital-facility-masters/lab",
     items: [
       { title: "Lab", href: "/masters/lab-hospital-facility-masters/lab" },
       { title: "Building Master", href: "/masters/lab-hospital-facility-masters/building-master" },
@@ -153,30 +153,14 @@ export const navigation: NavigationSection[] = [
     href: "/manage-users",
   },
   {
-    title: "Hidden",
+    title: "Queue Management",
     items: [
-      {
-        title: "Pharmacy",
-        items: [
-          { title: "Purchase", href: "/pharmacy/purchase" },
-          { title: "Inventory", href: "/pharmacy/inventory" },
-          { title: "Dispensing", href: "/pharmacy/dispensing" },
-          { title: "GRN", href: "/pharmacy/grn" },
-          { title: "Supplier", href: "/pharmacy/supplier" },
-        ],
-      },
-      {
-        title: "Queue Management",
-        items: [
-          { title: "Out Patient", href: "/queue-management/out-patient" },
-          { title: "In Patient", href: "/queue-management/in-patient" },
-          { title: "Pharmacist Screen", href: "/queue-management/pharmacist-screen" },
-        ],
-      },
-      {
-        title: "Patient Registration",
-        href: "/patient-registration",
-      },
+      { title: "Out Patient", href: "/queue-management/out-patient" },
+      { title: "In Patient", href: "/queue-management/in-patient" },
     ],
-  }
+  },
+  {
+    title: "Patient Registration",
+    href: "/patient-registration",
+  },
 ];

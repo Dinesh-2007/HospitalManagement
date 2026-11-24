@@ -11,6 +11,7 @@ import { PhoneInputField } from "../../../components/ui/phone-input";
 import { validateDateOfBirth } from "../../../lib/date-validation";
 import { tableNameFromCardTitle } from "../../../lib/master-form-table";
 import { DatePicker } from "../../../components/date-picker";
+import { patientSignIn, patientSignUp } from "@/lib/api";
 
 /* ── types ── */
 type PatientRow = { id: number; name: string; phone: string; gender: string };
@@ -73,26 +74,6 @@ function normalizePhone(value: string) {
   return value.trim();
 }
 
-async function fetchPatientRows(hname: string): Promise<PatientRow[]> {
-  const res = await fetch(
-    `/api/${encodeURIComponent(hname)}/forms/${PATIENT_TABLE}`,
-    { method: "GET", cache: "no-store" },
-  );
-  if (!res.ok) return [];
-  const data = (await res.json()) as { rows?: Array<Record<string, unknown>> };
-  return (data.rows ?? [])
-    .map((row) => ({
-      id: Number(row.id ?? 0),
-      name: String(
-        ((`${row?.first_name ?? ""} ${row?.last_name ?? ""}`).trim()) ||
-          (row?.patient_name ?? "")
-      ),
-      phone: String(row.mobile ?? ""),
-      gender: String(row.gender ?? ""),
-    }))
-    .filter((r) => r.id && r.name);
-}
-
 /* ══════════════════════════════════════════════════════ */
 export default function PatientLoginPage() {
   const router = useRouter();
@@ -147,27 +128,9 @@ export default function PatientLoginPage() {
         return;
       }
 
-      const res = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "signin",
-          phone: normalizedPhone,
-        }),
-      });
-
-      const data = (await res.json()) as {
-        exists?: boolean;
-        row?: Record<string, unknown> | null;
-        patientId?: number | null;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        setNotRegisteredPhone(normalizedPhone);
-        setShowNotRegisteredPopup(true);
-        return;
-      }
+      const data = await patientSignIn<Record<string, unknown>>(hname, {
+        phone: normalizedPhone,
+      }).catch(() => ({ exists: false, row: null, patientId: null }));
 
       if (data.exists) {
         const row = data.row ?? null;
@@ -236,21 +199,10 @@ export default function PatientLoginPage() {
     setRegError(null);
     setIsSaving(true);
     try {
-      const res = await fetch(`/api/${encodeURIComponent(hname ?? "")}/patient-auth`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "signup",
-          phone: regForm.mobile,
-          patient: regForm,
-        }),
+      const data = await patientSignUp<Record<string, unknown>>(hname ?? "", {
+        phone: regForm.mobile,
+        patient: regForm,
       });
-      const data = (await res.json()) as {
-        row?: Record<string, unknown>;
-        patientId?: number;
-        error?: string;
-      };
-      if (!res.ok) throw new Error(data.error ?? "Registration failed.");
 
       const rowId = data.patientId ?? Number(data.row?.id ?? 0);
       const fullName = `${regForm.firstName} ${regForm.lastName}`.trim();
@@ -276,7 +228,11 @@ export default function PatientLoginPage() {
     updateReg("country", countryName);
     updateReg("state", "");
     updateReg("city", "");
-    setStates(found ? (State.getStatesOfCountry(found.isoCode).map((s: any) => String(s.name)) as string[]) : []);
+    setStates(
+      found
+        ? State.getStatesOfCountry(found.isoCode).map((s) => String(s.name))
+        : [],
+    );
     setCities([]);
   };
 
@@ -284,12 +240,15 @@ export default function PatientLoginPage() {
     updateReg("state", stateName);
     updateReg("city", "");
     const foundCountry = countries.find((c) => c.name === regForm.country);
-    // Since we only store state names (string[]), derive cities with a lookup
-    const statesForCountry = foundCountry ? State.getStatesOfCountry(foundCountry.isoCode) : [];
-    const foundState = statesForCountry.find((s: any) => s.name === stateName);
+    const statesForCountry = foundCountry
+      ? State.getStatesOfCountry(foundCountry.isoCode)
+      : [];
+    const foundState = statesForCountry.find((s) => s.name === stateName);
     setCities(
       foundCountry && foundState
-        ? (City.getCitiesOfState(foundCountry.isoCode, foundState.isoCode).map((c: any) => String(c.name)) as string[])
+        ? City.getCitiesOfState(foundCountry.isoCode, foundState.isoCode).map(
+            (c) => String(c.name),
+          )
         : [],
     );
   };

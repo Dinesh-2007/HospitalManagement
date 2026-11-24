@@ -1,12 +1,11 @@
 "use server";
 
-import { cookies } from "next/headers";
-import { getTenantDB } from "../../lib/db";
+import { getTenantDB } from "@/lib/db";
+import { getStaffSession } from "@/lib/auth/session";
 
 export async function getCurrentUser(hname: string) {
-  const cookieStore = await cookies();
-  const authCookie = cookieStore.get(`auth_${hname.replace(/[^a-zA-Z0-9]/g, '_')}`);
-  return authCookie?.value || null;
+  const session = await getStaffSession(hname);
+  return session?.username ?? null;
 }
 
 function sleep(ms: number) {
@@ -16,17 +15,14 @@ function sleep(ms: number) {
 function isTransientDbError(error: unknown) {
   if (!(error instanceof Error)) return false;
 
-  // pg can surface:
-  // - ETIMEDOUT / ENETUNREACH (network layer)
-  // - AggregateError with underlying connect errors
   const msg = error.message || "";
-  const name = (error as any).name;
+  const name = error.name;
 
   return (
     msg.includes("ETIMEDOUT") ||
     msg.includes("ENETUNREACH") ||
     name === "AggregateError" ||
-    msg.includes("connect") // broad guard; still only used for retries
+    msg.includes("connect")
   );
 }
 
@@ -47,8 +43,7 @@ export async function getCurrentUserRole(hname: string) {
     return result.rows[0]?.role ?? null;
   };
 
-  // Retry a couple times for cold-start / transient network connect failures.
-  const maxAttempts = 3; // initial + 2 retries
+  const maxAttempts = 3;
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -61,12 +56,10 @@ export async function getCurrentUserRole(hname: string) {
         throw error;
       }
 
-      // small backoff: 200ms, then 500ms
       const backoffMs = attempt === 1 ? 200 : 500;
       await sleep(backoffMs);
     }
   }
 
-  // Should never reach here, but keeps TS happy.
   throw lastError;
 }

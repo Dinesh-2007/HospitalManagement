@@ -7,6 +7,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function PatientDetailsPage() {
   const params = useParams();
@@ -22,35 +23,21 @@ export default function PatientDetailsPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/patient_type`, {
-          method: "GET",
-          cache: "no-store",
-        });
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "patient_type");
+        const types = rows
+          .map((row) => {
+            const typeCode = String(row.type_code ?? row.typeCode ?? "").trim();
+            const description = String(row.description ?? "").trim();
 
-        if (!response.ok) {
-          return;
-        }
+            if (!typeCode) {
+              return "";
+            }
 
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
+            return description ? `${typeCode} - ${description}` : typeCode;
+          })
+          .filter(Boolean);
 
-        if (response.ok) {
-          const types = (data.rows ?? [])
-            .map((row) => {
-              const typeCode = String(row.type_code ?? row.typeCode ?? "").trim();
-              const description = String(row.description ?? "").trim();
-
-              if (!typeCode) {
-                return "";
-              }
-
-              return description ? `${typeCode} - ${description}` : typeCode;
-            })
-            .filter(Boolean);
-
-          setPatientTypeOptions(types);
-        }
+        setPatientTypeOptions(types);
       } catch (error) {
         console.error("Failed to fetch patient types", error);
       }

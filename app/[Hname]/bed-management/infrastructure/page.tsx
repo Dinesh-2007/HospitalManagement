@@ -4,191 +4,44 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
 import { AssetMultiSelect } from "../../../../components/ui/asset-multi-select";
+import {
+  fetchFormRows,
+  fetchInfrastructure,
+  postInfrastructureAction,
+} from "@/lib/api";
+import { HierarchyTab } from "./_components/hierarchy-tab";
+import type {
+  BuildingConfig,
+  DepartmentConfig,
+  DeptCustomConfig,
+  FloorConfig,
+  GeneratedBed,
+  GeneratedBuilding,
+  GeneratedDept,
+  GeneratedFloor,
+  GeneratedRoom,
+  GeneratedWard,
+  GeneratorResult,
+  HierarchyData,
+  RehydrateHierarchyPayload,
+  RoomConfig,
+  WardConfig,
+} from "./types";
 
-type HierarchyData = {
-  buildings: Array<Record<string, unknown>>;
-  floors: Array<Record<string, unknown>>;
-  floorDepartments: Array<Record<string, unknown>>;
-  wardInstances: Array<Record<string, unknown>>;
-  rooms: Array<Record<string, unknown>>;
-  beds: Array<Record<string, unknown>>;
-};
-
-// Wizard State Types
-export type RoomConfig = {
-  id: string;
-  name: string;
-  type: string;
-  purpose: string;
-  capacity: number;
-  bedCount: number;
-  bedType?: string;
-  wardType?: string; // If part of an Inpatient Ward
-  hasBathroom?: boolean;
-  hasVentilator?: boolean;
-  hasMonitor?: boolean;
-};
-
-export type DepartmentConfig = {
-  id: string;
-  departmentName: string;
-  departmentCode?: string;
-
-  // Step 4 Infrastructure parameters
-  hasClinic?: boolean;
-  clinicsCount?: number;
-  doctorRoomsCount?: number;
-  nurseStationsCount?: number;
-  procedureRoomsCount?: number;
-  hasICU?: boolean;
-  icuWardsCount?: number;
-
-  // Department specific rooms
-  xrayRoomsCount?: number;
-  mriRoomsCount?: number;
-  ctScanRoomsCount?: number;
-  ultrasoundRoomsCount?: number;
-
-  dispensingCountersCount?: number;
-  medicineStoreCount?: number;
-  billingCountersCount?: number;
-
-  sampleCollectionCount?: number;
-  testingLabsCount?: number;
-  reportCounterCount?: number;
-
-  // Inpatient Wards (Step 5)
-  wards: Array<{
-    id: string;
-    wardType: string;
-    roomsCount: number;
-    bedsPerRoom: number;
-    roomType: string;
-    hasBathroom?: boolean;
-    hasVentilator?: boolean;
-    hasMonitor?: boolean;
-  }>;
-
-  rooms: RoomConfig[];
-};
-
-export type FloorConfig = {
-  id: string;
-  floorNumber: number;
-  floorName: string;
-  selectedDeptNames: string[];
-  departments: DepartmentConfig[];
-};
-
-export type BuildingConfig = {
-  id: string;
-  name: string;
-  code: string;
-  description: string;
-  floorsCount: number;
-  floors: FloorConfig[];
-};
-
-export type WardConfig = {
-  wardType: string;
-  enabled: boolean;
-  allocationType?: "rooms" | "beds";
-  roomCount: number;
-  bedsPerRoom: number;
-  roomType: string;
-  roomPattern: string;
-  bedPattern: string;
-  rate: number;
-};
-
-export type DeptCustomConfig = {
-  wards: Record<string, WardConfig>;
-  // Clinics
-  hasClinics?: boolean;
-  clinicCount?: number;
-  hasDoctorRooms?: boolean;
-  doctorRoomCount?: number;
-  hasNurseStation?: boolean;
-  nurseStationCount?: number;
-  hasProcedureRoom?: boolean;
-  procedureRoomCount?: number;
-  hasWaitingArea?: boolean;
-  waitingCapacity?: number;
-  // Medical Labs
-  hasSampleBooth?: boolean;
-  sampleBoothCount?: number;
-  hasTestingLab?: boolean;
-  testingLabCount?: number;
-  hasReportCounter?: boolean;
-  reportCounterCount?: number;
-  hasXray?: boolean;
-  xrayCount?: number;
-  hasMri?: boolean;
-  mriCount?: number;
-  hasCtScan?: boolean;
-  ctScanCount?: number;
-};
-
-export type GeneratedBed = {
-  id: string;
-  bedNumber: string;
-  bedType: string;
-  charge: number;
-  status: string;
-  equipment?: string;
-};
-
-export type GeneratedRoom = {
-  id: string;
-  roomNumber: string;
-  roomType: string;
-  roomPurpose: string;
-  capacity: number;
-  rate: number;
-  status?: string;
-  beds: GeneratedBed[];
-};
-
-export type GeneratedWard = {
-  id: string;
-  wardName: string;
-  wardType: string;
-  allocationType?: "rooms" | "beds";
-  description?: string;
-  status: "Enabled" | "Disabled";
-  rooms: GeneratedRoom[];
-  roomsCountInput?: number;
-  bedsPerRoomInput?: number;
-  roomTypeInput?: string;
-  bedsCountInput?: number;
-};
-
-export type GeneratedDept = {
-  departmentName: string;
-  wards: GeneratedWard[];
-};
-
-export type GeneratedFloor = {
-  floorId: string;
-  floorNumber: number;
-  floorName: string;
-  departments: GeneratedDept[];
-};
-
-export type GeneratedBuilding = {
-  buildingId: string;
-  buildingName: string;
-  buildingCode: string;
-  floors: GeneratedFloor[];
-};
-
-export type GeneratorResult = {
-  buildings: number;
-  floors: number;
-  departments: number;
-  wards: number;
-  rooms: number;
-  beds: number;
+export type {
+  BuildingConfig,
+  DepartmentConfig,
+  DeptCustomConfig,
+  FloorConfig,
+  GeneratedBed,
+  GeneratedBuilding,
+  GeneratedDept,
+  GeneratedFloor,
+  GeneratedRoom,
+  GeneratedWard,
+  GeneratorResult,
+  RoomConfig,
+  WardConfig,
 };
 
 export default function InfrastructurePage() {
@@ -315,14 +168,9 @@ export default function InfrastructurePage() {
     async function loadDepartments() {
       setIsLoadingDepartments(true);
       try {
-        const res = await fetch(`/api/${hname}/forms/department_master`, { cache: "no-store" });
-        if (!res.ok) {
-          setDepartmentOptions([]);
-          return;
-        }
-        const data = await res.json();
-        const fetched = (data.rows ?? [])
-          .map((row: Record<string, unknown>) => {
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "department_master");
+        const fetched = rows
+          .map((row) => {
             const code = String(row.code ?? "").trim();
             const desc = String(row.description ?? row.name ?? row.department_type ?? row.department_name ?? "").trim();
             if (!code && !desc) return "";
@@ -339,11 +187,9 @@ export default function InfrastructurePage() {
 
     async function loadOptions(tableName: string, setter: (opts: string[]) => void) {
       try {
-        const res = await fetch(`/api/${hname}/forms/${tableName}`, { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
-        const opts = (data.rows ?? [])
-          .map((row: Record<string, unknown>) => {
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, tableName);
+        const opts = rows
+          .map((row) => {
             const code = String(row.code ?? "").trim();
             const desc = String(row.description ?? row.name ?? "").trim();
             if (!code && !desc) return "";
@@ -356,12 +202,10 @@ export default function InfrastructurePage() {
 
     async function loadBedTypes() {
       try {
-        const res = await fetch(`/api/${hname}/forms/bed_type_master`, { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "bed_type_master");
         const seen = new Set<string>();
         const types: string[] = [];
-        for (const row of (data.rows ?? []) as Record<string, unknown>[]) {
+        for (const row of rows) {
           const code = String(row.code ?? "").trim();
           const desc = String(row.description ?? "").trim();
           const bt = desc ? `${code} - ${desc}` : code;
@@ -383,28 +227,22 @@ export default function InfrastructurePage() {
     async function loadAssets() {
       try {
         const assetsList: string[] = [];
-        const res = await fetch(`/api/${hname}/forms/assets_master`, { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          for (const row of (data.rows ?? []) as Record<string, unknown>[]) {
-            const code = String(row.code ?? "").trim();
-            const desc = String(row.description ?? row.name ?? "").trim();
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "assets_master").catch(() => []);
+        for (const row of rows) {
+          const code = String(row.code ?? "").trim();
+          const desc = String(row.description ?? row.name ?? "").trim();
+          if (!code && !desc) continue;
+          const val = code && desc ? `${code} - ${desc}` : code || desc;
+          if (!assetsList.includes(val)) assetsList.push(val);
+        }
+        try {
+          const eqRows = await fetchFormRows<Record<string, unknown>>(hname, "equipment_master");
+          for (const row of eqRows) {
+            const code = String(row.code ?? row.equipment_code ?? "").trim();
+            const desc = String(row.description ?? row.equipment_name ?? row.name ?? "").trim();
             if (!code && !desc) continue;
             const val = code && desc ? `${code} - ${desc}` : code || desc;
             if (!assetsList.includes(val)) assetsList.push(val);
-          }
-        }
-        try {
-          const eqRes = await fetch(`/api/${hname}/forms/equipment_master`, { cache: "no-store" });
-          if (eqRes.ok) {
-            const eqData = await eqRes.json();
-            for (const row of (eqData.rows ?? []) as Record<string, unknown>[]) {
-              const code = String(row.code ?? row.equipment_code ?? "").trim();
-              const desc = String(row.description ?? row.equipment_name ?? row.name ?? "").trim();
-              if (!code && !desc) continue;
-              const val = code && desc ? `${code} - ${desc}` : code || desc;
-              if (!assetsList.includes(val)) assetsList.push(val);
-            }
           }
         } catch { /* ignore */ }
         setAssetOptions(assetsList);
@@ -425,37 +263,38 @@ export default function InfrastructurePage() {
 
   // Synchronize floors array when building floorsCount changes or on initial mount
   useEffect(() => {
-    setBuildings((prevBuildings) =>
-      prevBuildings.map((b) => {
-        const existingFloors = b.floors || [];
-        const newFloors: FloorConfig[] = [];
-        for (let i = 0; i < b.floorsCount; i++) {
-          const defaultName = i === 0 ? "Ground Floor" : `Floor ${i}`;
-          const existing = existingFloors.find((f) => f.floorNumber === i);
-          if (existing) {
-            newFloors.push(existing);
-          } else {
-            newFloors.push({
-              id: `${b.id}-fl-${i}`,
-              floorNumber: i,
-              floorName: defaultName,
-              selectedDeptNames: [],
-              departments: [],
-            });
+    const t = window.setTimeout(() => {
+      setBuildings((prevBuildings) =>
+        prevBuildings.map((b) => {
+          const existingFloors = b.floors || [];
+          const newFloors: FloorConfig[] = [];
+          for (let i = 0; i < b.floorsCount; i++) {
+            const defaultName = i === 0 ? "Ground Floor" : `Floor ${i}`;
+            const existing = existingFloors.find((f) => f.floorNumber === i);
+            if (existing) {
+              newFloors.push(existing);
+            } else {
+              newFloors.push({
+                id: `${b.id}-fl-${i}`,
+                floorNumber: i,
+                floorName: defaultName,
+                selectedDeptNames: [],
+                departments: [],
+              });
+            }
           }
-        }
-        return { ...b, floors: newFloors };
-      })
-    );
+          return { ...b, floors: newFloors };
+        })
+      );
+    }, 0);
+    return () => window.clearTimeout(t);
   }, []);
 
   // Load hierarchy for Hierarchy Tab
   const loadHierarchy = useCallback(async () => {
     setIsLoadingHierarchy(true);
     try {
-      const res = await fetch(`/api/${hname}/infrastructure?action=hierarchy`, { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load hierarchy");
-      const data = await res.json();
+      const data = await fetchInfrastructure<HierarchyData>(hname, { action: "hierarchy" });
       setHierarchy(data);
     } catch (err) {
       console.error(err);
@@ -465,34 +304,34 @@ export default function InfrastructurePage() {
   }, [hname]);
 
   // Helper to rehydrate wizard builder state from existing database hierarchy
-  const rehydrateWizardState = useCallback((data: any) => {
+  const rehydrateWizardState = useCallback((data: RehydrateHierarchyPayload | null) => {
     if (!data || !data.buildings || data.buildings.length === 0) return;
 
     try {
       // 1. Rehydrate 'buildings' state (BuildingConfig[])
-      const mappedBuildings: BuildingConfig[] = data.buildings.map((dbB: any) => {
+      const mappedBuildings: BuildingConfig[] = data.buildings.map((dbB) => {
         const dbFloorsForB = (data.floors || []).filter(
-          (f: any) => Number(f.building_id) === Number(dbB.id) || f.building === dbB.building_name
+          (f) => Number(f.building_id) === Number(dbB.id) || f.building === dbB.building_name
         );
 
-        const floors: FloorConfig[] = dbFloorsForB.map((dbF: any) => {
+        const floors: FloorConfig[] = dbFloorsForB.map((dbF) => {
           const dbDeptsForF = (data.floorDepartments || []).filter(
-            (fd: any) => Number(fd.floor_id) === Number(dbF.id)
+            (fd) => Number(fd.floor_id) === Number(dbF.id)
           );
-          const selectedDeptNames = dbDeptsForF.map((fd: any) => fd.department_name);
+          const selectedDeptNames = dbDeptsForF.map((fd) => fd.department_name);
 
-          const departments: DepartmentConfig[] = dbDeptsForF.map((dbFd: any) => {
+          const departments: DepartmentConfig[] = dbDeptsForF.map((dbFd, idx) => {
             const dbWardsForDept = (data.wardInstances || []).filter(
-              (w: any) =>
+              (w) =>
                 Number(w.floor_dept_assignment_id) === Number(dbFd.id) ||
                 (w.building_name === dbB.building_name &&
                   w.floor_name === dbF.floor_name &&
                   w.department_name === dbFd.department_name)
             );
 
-            const wardConfigs = dbWardsForDept.map((dbW: any) => {
+            const wardConfigs = dbWardsForDept.map((dbW) => {
               const roomsForWard = (data.rooms || []).filter(
-                (r: any) =>
+                (r) =>
                   Number(r.ward_instance_id) === Number(dbW.id) ||
                   (r.building_name === dbB.building_name &&
                     r.floor_name === dbF.floor_name &&
@@ -503,8 +342,8 @@ export default function InfrastructurePage() {
               let bedsCount = 0;
               let bedsPerRoomInput = 0;
               if (roomsForWard.length > 0) {
-                const roomIds = roomsForWard.map((r: any) => Number(r.id));
-                const bedsInRooms = (data.beds || []).filter((b: any) => roomIds.includes(Number(b.room_id)));
+                const roomIds = roomsForWard.map((r) => Number(r.id));
+                const bedsInRooms = (data.beds || []).filter((b) => roomIds.includes(Number(b.room_id)));
                 bedsCount = bedsInRooms.length;
                 bedsPerRoomInput = roomsForWard.length > 0 ? Math.ceil(bedsCount / roomsForWard.length) : 0;
               }
@@ -519,6 +358,7 @@ export default function InfrastructurePage() {
             });
 
             return {
+              id: String(dbFd.id ?? idx),
               departmentName: dbFd.department_name,
               wards: wardConfigs,
               rooms: [],
@@ -545,28 +385,28 @@ export default function InfrastructurePage() {
       });
 
       // 2. Rehydrate 'generatedBuildings' state (GeneratedBuilding[])
-      const mappedGenerated: GeneratedBuilding[] = data.buildings.map((dbB: any) => {
+      const mappedGenerated: GeneratedBuilding[] = data.buildings.map((dbB) => {
         const dbFloorsForB = (data.floors || []).filter(
-          (f: any) => Number(f.building_id) === Number(dbB.id) || f.building === dbB.building_name
+          (f) => Number(f.building_id) === Number(dbB.id) || f.building === dbB.building_name
         );
 
-        const floors: GeneratedFloor[] = dbFloorsForB.map((dbF: any) => {
+        const floors: GeneratedFloor[] = dbFloorsForB.map((dbF) => {
           const dbDepts = (data.floorDepartments || []).filter(
-            (fd: any) => Number(fd.floor_id) === Number(dbF.id)
+            (fd) => Number(fd.floor_id) === Number(dbF.id)
           );
 
-          const departments: GeneratedDept[] = dbDepts.map((dbFd: any) => {
+          const departments: GeneratedDept[] = dbDepts.map((dbFd) => {
             const dbWardsForDept = (data.wardInstances || []).filter(
-              (w: any) =>
+              (w) =>
                 Number(w.floor_dept_assignment_id) === Number(dbFd.id) ||
                 (w.building_name === dbB.building_name &&
                   w.floor_name === dbF.floor_name &&
                   w.department_name === dbFd.department_name)
             );
 
-            const wards: GeneratedWard[] = dbWardsForDept.map((dbW: any) => {
+            const wards: GeneratedWard[] = dbWardsForDept.map((dbW) => {
               const roomsForWard = (data.rooms || []).filter(
-                (r: any) =>
+                (r) =>
                   Number(r.ward_instance_id) === Number(dbW.id) ||
                   (r.building_name === dbB.building_name &&
                     r.floor_name === dbF.floor_name &&
@@ -574,11 +414,11 @@ export default function InfrastructurePage() {
                     r.ward_name === dbW.ward_type)
               );
 
-              const rooms: GeneratedRoom[] = roomsForWard.map((dbR: any) => {
-                const bedsInRoom = (data.beds || []).filter((b: any) => Number(b.room_id) === Number(dbR.id));
-                const beds: GeneratedBed[] = bedsInRoom.map((dbBed: any) => ({
+              const rooms: GeneratedRoom[] = roomsForWard.map((dbR) => {
+                const bedsInRoom = (data.beds || []).filter((b) => Number(b.room_id) === Number(dbR.id));
+                const beds: GeneratedBed[] = bedsInRoom.map((dbBed) => ({
                   id: String(dbBed.id),
-                  bedNumber: dbBed.description || dbBed.bed_number,
+                  bedNumber: dbBed.description || dbBed.bed_number || "",
                   bedType: dbBed.bed_type || "Standard",
                   charge: Number(dbBed.charge) || 0,
                   equipment: dbBed.description?.split("(").pop()?.replace(")", "") || "",
@@ -600,8 +440,8 @@ export default function InfrastructurePage() {
               let bedsCount = 0;
               let bedsPerRoomInput = 0;
               if (roomsForWard.length > 0) {
-                const roomIds = roomsForWard.map((r: any) => Number(r.id));
-                const bedsInRooms = (data.beds || []).filter((b: any) => roomIds.includes(Number(b.room_id)));
+                const roomIds = roomsForWard.map((r) => Number(r.id));
+                const bedsInRooms = (data.beds || []).filter((b) => roomIds.includes(Number(b.room_id)));
                 bedsCount = bedsInRooms.length;
                 bedsPerRoomInput = Math.ceil(bedsCount / roomsForWard.length);
               }
@@ -661,13 +501,10 @@ export default function InfrastructurePage() {
   useEffect(() => {
     const checkInitialData = async () => {
       try {
-        const res = await fetch(`/api/${hname}/infrastructure?action=hierarchy`, { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.buildings && data.buildings.length > 0) {
-            rehydrateWizardState(data);
-            setCurrentStep(1);
-          }
+        const data = await fetchInfrastructure<RehydrateHierarchyPayload>(hname, { action: "hierarchy" });
+        if (data && data.buildings && data.buildings.length > 0) {
+          rehydrateWizardState(data);
+          setCurrentStep(1);
         }
       } catch (err) {
         console.error("Initial infrastructure check failed:", err);
@@ -681,7 +518,10 @@ export default function InfrastructurePage() {
   useEffect(() => {
     // Only trigger secondary fetches if initial Mount check has already completed
     if (activeTab === "hierarchy" && hasCheckedInit) {
-      void loadHierarchy();
+      const t = window.setTimeout(() => {
+        void loadHierarchy();
+      }, 0);
+      return () => window.clearTimeout(t);
     }
   }, [activeTab, hasCheckedInit, loadHierarchy]);
 
@@ -934,7 +774,10 @@ export default function InfrastructurePage() {
   // Synchronize when ward options load
   useEffect(() => {
     if (wardOptions.length > 0) {
-      syncGeneratedBuildings();
+      const t = window.setTimeout(() => {
+        syncGeneratedBuildings();
+      }, 0);
+      return () => window.clearTimeout(t);
     }
   }, [wardOptions, syncGeneratedBuildings]);
 
@@ -1943,15 +1786,11 @@ export default function InfrastructurePage() {
     const payload = compileWizardPayload();
 
     try {
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "wizardGenerate", buildings: payload }),
+      const data = await postInfrastructureAction<{ results?: GeneratorResult }>(hname, "wizardGenerate", {
+        buildings: payload,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Infrastructure generation failed.");
 
-      setResult(data.results);
+      setResult(data.results ?? null);
       void loadHierarchy();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Infrastructure generation failed.");
@@ -2297,7 +2136,7 @@ export default function InfrastructurePage() {
 
                       <div className="flex flex-wrap gap-2 min-h-[40px] items-center">
                         {fl.selectedDeptNames.length === 0 ? (
-                          <p className="text-xs text-gray-400 italic">No departments assigned to this floor. Click "Update" to select departments.</p>
+                          <p className="text-xs text-gray-400 italic">No departments assigned to this floor. Click &quot;Update&quot; to select departments.</p>
                         ) : (
                           fl.selectedDeptNames.map((dName) => (
                             <span
@@ -3152,80 +2991,13 @@ export default function InfrastructurePage() {
 
         {/* HIERARCHY TAB */}
         {activeTab === "hierarchy" && (
-          <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/[0.03] space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-3">
-              <h3 className="text-base font-semibold text-gray-800 dark:text-white/90">
-                Live Hospital Hierarchy Tree
-              </h3>
-              <button
-                type="button"
-                onClick={() => void loadHierarchy()}
-                className="text-xs text-brand-600 hover:underline"
-              >
-                Refresh
-              </button>
-            </div>
-
-            {isLoadingHierarchy ? (
-              <p className="text-sm text-gray-500">Loading current hospital hierarchy...</p>
-            ) : !hierarchy || (hierarchy.buildings ?? []).length === 0 ? (
-              <p className="text-sm text-gray-500">
-                No hospital infrastructure generated yet. Use the Interactive Setup Wizard to generate your buildings.
-              </p>
-            ) : (
-              <div className="space-y-4">
-                {(hierarchy.buildings as Array<Record<string, unknown>>).map((b) => {
-                  const bFloors = ((hierarchy.floors ?? []) as Array<Record<string, unknown>>).filter(
-                    (f) => Number(f.building_id) === Number(b.id)
-                  );
-                  return (
-                    <div key={String(b.id)} className="rounded-xl border border-gray-200 p-4 space-y-3 dark:border-gray-800">
-                      <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-brand-600 dark:text-brand-400 uppercase">BLD</span>
-                          <span className="font-bold text-gray-900 dark:text-white">{String(b.building_name)}</span>
-                          {Boolean(b.code) && <span className="text-xs font-mono text-gray-500">({String(b.code)})</span>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            router.push(
-                              `/${hname}/bed-management/infrastructure/delete-building?id=${encodeURIComponent(
-                                String(b.id)
-                              )}&name=${encodeURIComponent(String(b.building_name))}&code=${encodeURIComponent(
-                                String(b.code || "")
-                              )}&isDb=true`
-                            )
-                          }
-                          className="text-xs text-red-600 font-medium hover:underline"
-                        >
-                          Delete Building
-                        </button>
-                      </div>
-
-                      <div className="pl-4 space-y-2 border-l-2 border-gray-200 dark:border-gray-700">
-                        {bFloors.map((f) => {
-                          const fDepts = ((hierarchy.floorDepartments ?? []) as Array<Record<string, unknown>>).filter(
-                            (fd) => Number(fd.floor_id) === Number(f.id)
-                          );
-                          return (
-                            <div key={String(f.id)} className="space-y-1">
-                              <div className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                                {String(f.floor_name)}
-                              </div>
-                              <div className="pl-4 text-xs text-gray-600 dark:text-gray-400">
-                                Departments: {fDepts.length > 0 ? fDepts.map((d) => String(d.department_name)).join(", ") : "None"}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <HierarchyTab
+            hname={hname}
+            hierarchy={hierarchy}
+            isLoadingHierarchy={isLoadingHierarchy}
+            onRefresh={() => void loadHierarchy()}
+            onDeleteBuilding={(url) => router.push(url)}
+          />
         )}
       </div>
     </PageLayout >

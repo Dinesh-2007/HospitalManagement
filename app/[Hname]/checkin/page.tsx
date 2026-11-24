@@ -8,6 +8,7 @@ import { validateDateOfBirth } from "../../../lib/date-validation";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
+import { fetchFormRows, fetchVitals, patientSignIn, patientSignUp, performCheckIn } from "@/lib/api";
 
 function isValidTenDigitPhone(phone: string): boolean {
   if (!phone) return false;
@@ -71,7 +72,26 @@ export default function CheckInPage() {
   const [walkInEnteredOtp, setWalkInEnteredOtp] = useState("");
   const [duplicateWarningAppointment, setDuplicateWarningAppointment] = useState<VitalsRow | null>(null);
   const [pendingWalkInStep, setPendingWalkInStep] = useState<"consultation" | "register" | null>(null);
-  const [walkInRegForm, setWalkInRegForm] = useState<any>({
+  type WalkInRegFormState = {
+    patientName: string;
+    dob: string;
+    gender: string;
+    address: string;
+    country: string;
+    state: string;
+    city: string;
+    zipCode: string;
+    email: string;
+    phoneOffice: string;
+    phoneResi: string;
+    mobile: string;
+    hnNumber: string;
+    profession: string;
+    patientType?: string;
+    patientId?: string;
+    internalId?: string;
+  };
+  const [walkInRegForm, setWalkInRegForm] = useState<WalkInRegFormState>({
     patientName: "",
     dob: "",
     gender: "",
@@ -112,12 +132,12 @@ export default function CheckInPage() {
   const [relationshipOptions, setRelationshipOptions] = useState<string[]>([]);
 
   const [countries] = useState(() => Country.getAllCountries());
-  const [states, setStates] = useState<any[]>([]);
-  const [cities, setCities] = useState<any[]>([]);
+  const [states, setStates] = useState<ReturnType<typeof State.getStatesOfCountry>>([]);
+  const [cities, setCities] = useState<ReturnType<typeof City.getCitiesOfState>>([]);
 
   const handleWalkInCountryChange = (countryName: string) => {
     const found = countries.find((c) => c.name === countryName);
-    setWalkInRegForm((prev: any) => ({ ...prev, country: countryName, state: "", city: "" }));
+    setWalkInRegForm((prev) => ({ ...prev, country: countryName, state: "", city: "" }));
     setStates(found ? State.getStatesOfCountry(found.isoCode) : []);
     setCities([]);
   };
@@ -125,7 +145,7 @@ export default function CheckInPage() {
   const handleWalkInStateChange = (stateName: string) => {
     const foundCountry = countries.find((c) => c.name === walkInRegForm.country);
     const foundState = states.find((s) => s.name === stateName);
-    setWalkInRegForm((prev: any) => ({ ...prev, state: stateName, city: "" }));
+    setWalkInRegForm((prev) => ({ ...prev, state: stateName, city: "" }));
     setCities(
       foundCountry && foundState
         ? City.getCitiesOfState(foundCountry.isoCode, foundState.isoCode)
@@ -142,13 +162,9 @@ export default function CheckInPage() {
     }
     setWalkInSubmitting(true);
     try {
-      const res = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "signin", phone: walkInPhone }),
+      const data = await patientSignIn<Record<string, unknown>>(hname, {
+        phone: walkInPhone,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Failed to check phone number.");
 
       const cleanPhone = walkInPhone.replace(/\D/g, "");
       const existingAppt = rows.find((r) => {
@@ -165,22 +181,22 @@ export default function CheckInPage() {
       if (data.exists && data.row) {
         // Patient exists!
         setWalkInRegForm({
-          patientName: data.row.patient_name || data.row.patientName || "",
+          patientName: String(data.row.patient_name || data.row.patientName || ""),
           dob: data.row.dob ? String(data.row.dob).slice(0, 10) : "",
-          gender: data.row.gender || "",
-          address: data.row.address || "",
-          country: data.row.country || "",
-          state: data.row.state || "",
-          city: data.row.city || "",
-          zipCode: data.row.zip_code || data.row.zipCode || "",
-          email: data.row.email || "",
-          phoneOffice: data.row.phone_office || data.row.phoneOffice || "",
-          phoneResi: data.row.phone_resi || data.row.phoneResi || "",
-          mobile: data.row.mobile || walkInPhone,
-          hnNumber: data.row.hn_number || data.row.hnNumber || "",
-          profession: data.row.profession || "",
-          patientId: data.row.patient_id || "",
-          internalId: data.row.id || "",
+          gender: String(data.row.gender || ""),
+          address: String(data.row.address || ""),
+          country: String(data.row.country || ""),
+          state: String(data.row.state || ""),
+          city: String(data.row.city || ""),
+          zipCode: String(data.row.zip_code || data.row.zipCode || ""),
+          email: String(data.row.email || ""),
+          phoneOffice: String(data.row.phone_office || data.row.phoneOffice || ""),
+          phoneResi: String(data.row.phone_resi || data.row.phoneResi || ""),
+          mobile: String(data.row.mobile || walkInPhone),
+          hnNumber: String(data.row.hn_number || data.row.hnNumber || ""),
+          profession: String(data.row.profession || ""),
+          patientId: String(data.row.patient_id || ""),
+          internalId: String(data.row.id || ""),
         });
         if (existingAppt) {
           setDuplicateWarningAppointment(existingAppt);
@@ -214,8 +230,8 @@ export default function CheckInPage() {
         }
         setWalkInStep("register");
       }
-    } catch (err: any) {
-      setWalkInError(err.message);
+    } catch (err: unknown) {
+      setWalkInError(err instanceof Error ? err.message : "Failed to verify phone number.");
     } finally {
       setWalkInSubmitting(false);
     }
@@ -249,49 +265,40 @@ export default function CheckInPage() {
     setWalkInSubmitting(true);
     try {
       let patientId = walkInRegForm.patientId;
-      let internalId = walkInRegForm.internalId;
+      const internalId = walkInRegForm.internalId;
 
       // If we are registering a new patient first (only if they don't exist in DB yet)
       if (walkInStep === "register" || (!patientId && !internalId)) {
-        const regRes = await fetch(`/api/${encodeURIComponent(hname)}/patient-auth`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "signup",
-            phone: walkInRegForm.mobile,
-            patient: walkInRegForm,
-          }),
+        const regData = await patientSignUp<Record<string, unknown>>(hname, {
+          phone: walkInRegForm.mobile,
+          patient: walkInRegForm,
         });
-        const regData = await regRes.json();
-        if (!regRes.ok) throw new Error(regData.error ?? "Failed to register patient.");
-        patientId = regData.row?.patient_id || regData.patientId;
+        patientId = String(regData.row?.patient_id || regData.patientId || "");
       }
 
       // Now perform walk-in check-in
-      const checkInRes = await fetch(`/api/${encodeURIComponent(hname)}/check-in`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientName: walkInRegForm.patientName,
-          patientPhone: walkInRegForm.mobile,
-          department: walkInDept,
-          doctor: walkInDoctor,
-          isWalkIn: true,
-          patientId: patientId || internalId,
-          appointmentDate: date,
-          appointmentTime: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date()),
-          hasAttendant: walkInHasAttendant === "yes",
-          attendantName: walkInAttendantName,
-          attendantPhone: walkInAttendantPhone,
-          attendantGender: walkInAttendantGender,
-          attendantRelation: walkInAttendantRelation,
-        }),
+      const checkInData = await performCheckIn<{
+        patientId?: string;
+        appointmentNumber?: string;
+        queueId?: string;
+      }>(hname, {
+        patientName: walkInRegForm.patientName,
+        patientPhone: walkInRegForm.mobile,
+        department: walkInDept,
+        doctor: walkInDoctor,
+        isWalkIn: true,
+        patientId: patientId || internalId,
+        appointmentDate: date,
+        appointmentTime: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date()),
+        hasAttendant: walkInHasAttendant === "yes",
+        attendantName: walkInAttendantName,
+        attendantPhone: walkInAttendantPhone,
+        attendantGender: walkInAttendantGender,
+        attendantRelation: walkInAttendantRelation,
       });
-      const checkInData = await checkInRes.json();
-      if (!checkInRes.ok) throw new Error(checkInData.error ?? "Failed to perform check-in.");
 
       setCheckInResult({
-        patientId: checkInData.patientId || patientId,
+        patientId: String(checkInData.patientId || patientId || ""),
         appointmentNumber: checkInData.appointmentNumber ?? "",
         queueId: checkInData.queueId ?? "",
         patientName: walkInRegForm.patientName,
@@ -313,8 +320,8 @@ export default function CheckInPage() {
       setWalkInWantsQrCode("");
 
       await loadPatients();
-    } catch (err: any) {
-      setWalkInError(err.message);
+    } catch (err: unknown) {
+      setWalkInError(err instanceof Error ? err.message : "Failed to verify phone number.");
     } finally {
       setWalkInSubmitting(false);
     }
@@ -326,25 +333,16 @@ export default function CheckInPage() {
     return `${day}-${month}-${year}`;
   }, [date]);
 
-  const buildVitalsUrl = useCallback((selectedDate: string, selectedDoctorName: string) => {
-    const url = new URL(`/api/${encodeURIComponent(hname)}/vitals`, window.location.origin);
-    if (selectedDate) url.searchParams.set("date", selectedDate);
-    if (selectedDoctorName) url.searchParams.set("doctor", selectedDoctorName);
-    return url.toString();
-  }, [hname]);
-
   const loadPatients = useCallback(async () => {
     if (!hname) return;
     setLoading(true);
     try {
-      const response = await fetch(buildVitalsUrl(date, "all"), { cache: "no-store" });
-      const data = (await response.json()) as { rows?: VitalsRow[]; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to load patients.");
-      setRows(data.rows ?? []);
+      const fetchedRows = await fetchVitals<VitalsRow>(hname, { date, doctor: "all" });
+      setRows(fetchedRows);
     } finally {
       setLoading(false);
     }
-  }, [buildVitalsUrl, date, hname]);
+  }, [date, hname]);
 
   useEffect(() => {
     void loadPatients().catch((err) => setError(err instanceof Error ? err.message : "Failed to load patients."));
@@ -371,27 +369,23 @@ export default function CheckInPage() {
     async function loadOptions() {
       if (!hname) return;
       try {
-        const [depRes, docRes, schedRes, relRes] = await Promise.all([
-          fetch(`/api/${encodeURIComponent(hname)}/forms/department_master`, { cache: "no-store" }),
-          fetch(`/api/${encodeURIComponent(hname)}/forms/consultant_doctor_master`, { cache: "no-store" }),
-          fetch(`/api/${encodeURIComponent(hname)}/forms/consultant_doctor_schedule`, { cache: "no-store" }),
-          fetch(`/api/${encodeURIComponent(hname)}/forms/relationship`, { cache: "no-store" }),
+        const [depRows, docRows, schedRows, relRows] = await Promise.all([
+          fetchFormRows<Record<string, unknown>>(hname, "department_master"),
+          fetchFormRows<Record<string, unknown>>(hname, "consultant_doctor_master"),
+          fetchFormRows<Record<string, unknown>>(hname, "consultant_doctor_schedule").catch(() => []),
+          fetchFormRows<Record<string, unknown>>(hname, "relationship").catch(() => []),
         ]);
-        const depData = await depRes.json();
-        const docData = await docRes.json();
-        const schedData = await schedRes.json().catch(() => ({ rows: [] }));
-        const relData = await relRes.json().catch(() => ({ rows: [] }));
 
-        const deps = (depData.rows || []).map((r: any) => String(r.department_type || r.departmentType || r.department_name || r.name || r.code || "")).filter(Boolean);
-        setDepartments(Array.from(new Set(deps)) as string[]);
+        const deps = depRows.map((r) => String(r.department_type || r.departmentType || r.department_name || r.name || r.code || "")).filter(Boolean);
+        setDepartments(Array.from(new Set(deps)));
 
-        const rels = (relData.rows || []).map((r: any) => String(r.name || r.relationship_name || r.code || "").trim()).filter(Boolean);
+        const rels = relRows.map((r) => String(r.name || r.relationship_name || r.code || "").trim()).filter(Boolean);
         setRelationshipOptions(rels);
 
         const todayStr = todayDate;
         const dayName = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: timezone }).format(new Date());
 
-        const readDays = (value: any) => {
+        const readDays = (value: unknown) => {
           if (Array.isArray(value)) return value.map(String).filter(Boolean);
           if (typeof value === "string" && value.trim()) {
             try {
@@ -404,7 +398,7 @@ export default function CheckInPage() {
           return [];
         };
 
-        const schedules = (schedData.rows || []).map((r: any) => ({
+        const schedules = schedRows.map((r) => ({
           doctorName: String(r.consultant_doctor_name || r.consultantDoctorName || ""),
           fromDate: String(r.appointment_from_date || r.appointmentFromDate || "").split("T")[0],
           toDate: String(r.appointment_to_date || r.appointmentToDate || "").split("T")[0],
@@ -412,10 +406,10 @@ export default function CheckInPage() {
         }));
 
         const isDoctorAvailable = (docName: string) => {
-          const docSchedules = schedules.filter((s: any) => s.doctorName.trim().toLowerCase() === docName.trim().toLowerCase());
+          const docSchedules = schedules.filter((s) => s.doctorName.trim().toLowerCase() === docName.trim().toLowerCase());
           if (docSchedules.length === 0) return false;
 
-          return docSchedules.some((s: any) => {
+          return docSchedules.some((s) => {
             if (s.fromDate && s.fromDate !== "undefined" && todayStr < s.fromDate) return false;
             if (s.toDate && s.toDate !== "undefined" && todayStr > s.toDate) return false;
             if (s.days.length > 0 && !s.days.includes(dayName)) return false;
@@ -423,14 +417,14 @@ export default function CheckInPage() {
           });
         };
 
-        const docs = (docData.rows || []).map((r: any) => {
+        const docs = docRows.map((r) => {
           const name = String(r.doctor_consultant_name || r.doctorConsultantName || r.consultant_doctor_name || r.name || "");
           return {
             name,
             department: String(r.clinic || r.department || r.department_type || r.departmentType || ""),
             isAvailableToday: isDoctorAvailable(name)
           };
-        }).filter((r: any) => r.name);
+        }).filter((r) => r.name);
 
         setDoctorsList(docs);
       } catch (err) {
@@ -507,29 +501,24 @@ export default function CheckInPage() {
     setCheckInResult(null);
 
     try {
-      const res = await fetch(`/api/${encodeURIComponent(hname)}/check-in`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientName,
-          patientPhone,
-          department,
-          doctor,
-          appointmentId: id,
-          appointmentDate: text(row, ["appointment_date"]) || date,
-          hasAttendant: attendantDetails?.hasAttendant,
-          attendantName: attendantDetails?.attendantName,
-          attendantPhone: attendantDetails?.attendantPhone,
-          attendantGender: attendantDetails?.attendantGender,
-          attendantRelation: attendantDetails?.attendantRelation,
-        }),
+      const data = await performCheckIn<{
+        patientId?: string;
+        appointmentNumber?: string;
+        queueId?: string;
+        patientName?: string;
+      }>(hname, {
+        patientName,
+        patientPhone,
+        department,
+        doctor,
+        appointmentId: id,
+        appointmentDate: text(row, ["appointment_date"]) || date,
+        hasAttendant: attendantDetails?.hasAttendant,
+        attendantName: attendantDetails?.attendantName,
+        attendantPhone: attendantDetails?.attendantPhone,
+        attendantGender: attendantDetails?.attendantGender,
+        attendantRelation: attendantDetails?.attendantRelation,
       });
-
-      const data = await res.json() as { error?: string; patientId?: string; appointmentNumber?: string; queueId?: string; patientName?: string };
-
-      if (!res.ok) {
-        throw new Error(data.error ?? "Failed to check-in.");
-      }
 
       if (data.patientId) {
         setCheckInResult({
@@ -785,10 +774,10 @@ export default function CheckInPage() {
               Is an attendant accompanying the patient?
               <div className="flex items-center gap-4 mt-2">
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="hasAttendant" value="yes" checked={hasAttendant === "yes"} onChange={(e) => setHasAttendant(e.target.value as any)} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> Yes
+                  <input type="radio" name="hasAttendant" value="yes" checked={hasAttendant === "yes"} onChange={(e) => setHasAttendant(e.target.value as "yes" | "no" | "")} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> Yes
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="hasAttendant" value="no" checked={hasAttendant === "no"} onChange={(e) => setHasAttendant(e.target.value as any)} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> No
+                  <input type="radio" name="hasAttendant" value="no" checked={hasAttendant === "no"} onChange={(e) => setHasAttendant(e.target.value as "yes" | "no" | "")} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> No
                 </label>
               </div>
             </div>
@@ -963,7 +952,7 @@ export default function CheckInPage() {
                       type="text"
                       required
                       value={walkInRegForm.patientName}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, patientName: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, patientName: e.target.value }))}
                       placeholder="Full name"
                       className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
                     />
@@ -988,7 +977,7 @@ export default function CheckInPage() {
                             type="date"
                             max="9999-12-31"
                             value={walkInRegForm.dob}
-                            onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, dob: e.target.value }))}
+                            onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, dob: e.target.value }))}
                             className={`h-11 w-full rounded-lg border px-4 text-sm ${hasError ? "border-red-500 focus:border-red-500 focus:ring-1 focus:ring-red-500" : "border-gray-300 focus:border-brand-300 focus:ring-1 focus:ring-brand-500"}`}
                           />
                           {hasError && <p className="mt-1.5 text-xs text-red-500">{dobError}</p>}
@@ -1000,7 +989,7 @@ export default function CheckInPage() {
                     <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Gender</label>
                     <select
                       value={walkInRegForm.gender}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, gender: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, gender: e.target.value }))}
                       className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
                     >
                       <option value="">Select Gender</option>
@@ -1013,7 +1002,7 @@ export default function CheckInPage() {
                     <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Address</label>
                     <textarea
                       value={walkInRegForm.address}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, address: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, address: e.target.value }))}
                       rows={2}
                       placeholder="Full address"
                       className="w-full rounded-lg border border-gray-300 p-3 text-sm"
@@ -1051,7 +1040,7 @@ export default function CheckInPage() {
                     <select
                       disabled={!walkInRegForm.state}
                       value={walkInRegForm.city}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, city: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, city: e.target.value }))}
                       className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm disabled:bg-gray-50 disabled:text-gray-400"
                     >
                       <option value="">Select City</option>
@@ -1065,7 +1054,7 @@ export default function CheckInPage() {
                     <input
                       type="text"
                       value={walkInRegForm.zipCode}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, zipCode: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, zipCode: e.target.value }))}
                       placeholder="ZIP / Postal code"
                       className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
                     />
@@ -1075,7 +1064,7 @@ export default function CheckInPage() {
                     <input
                       type="email"
                       value={walkInRegForm.email}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, email: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, email: e.target.value }))}
                       placeholder="email@example.com"
                       className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
                     />
@@ -1085,7 +1074,7 @@ export default function CheckInPage() {
                     <input
                       type="text"
                       value={walkInRegForm.profession}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, profession: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, profession: e.target.value }))}
                       placeholder="Occupation"
                       className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
                     />
@@ -1094,14 +1083,14 @@ export default function CheckInPage() {
                     <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone (Office)</label>
                     <PhoneInputField
                       value={walkInRegForm.phoneOffice}
-                      onChange={(val) => setWalkInRegForm((prev: any) => ({ ...prev, phoneOffice: val }))}
+                      onChange={(val) => setWalkInRegForm((prev) => ({ ...prev, phoneOffice: val }))}
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone (Resi)</label>
                     <PhoneInputField
                       value={walkInRegForm.phoneResi}
-                      onChange={(val) => setWalkInRegForm((prev: any) => ({ ...prev, phoneResi: val }))}
+                      onChange={(val) => setWalkInRegForm((prev) => ({ ...prev, phoneResi: val }))}
                     />
                   </div>
                   <div>
@@ -1109,7 +1098,7 @@ export default function CheckInPage() {
                     <input
                       type="text"
                       value={walkInRegForm.hnNumber}
-                      onChange={(e) => setWalkInRegForm((prev: any) => ({ ...prev, hnNumber: e.target.value }))}
+                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, hnNumber: e.target.value }))}
                       placeholder="HN Number"
                       className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
                     />
@@ -1219,10 +1208,10 @@ export default function CheckInPage() {
                       Is an attendant accompanying the patient?
                       <div className="flex items-center gap-4 mt-2">
                         <label className="flex items-center gap-2 cursor-pointer">
-                          <input type="radio" name="walkInHasAttendant" value="yes" checked={walkInHasAttendant === "yes"} onChange={(e) => setWalkInHasAttendant(e.target.value as any)} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> Yes
+                          <input type="radio" name="walkInHasAttendant" value="yes" checked={walkInHasAttendant === "yes"} onChange={(e) => setWalkInHasAttendant(e.target.value as "yes" | "no" | "")} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> Yes
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer">
-                          <input type="radio" name="walkInHasAttendant" value="no" checked={walkInHasAttendant === "no"} onChange={(e) => setWalkInHasAttendant(e.target.value as any)} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> No
+                          <input type="radio" name="walkInHasAttendant" value="no" checked={walkInHasAttendant === "no"} onChange={(e) => setWalkInHasAttendant(e.target.value as "yes" | "no" | "")} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> No
                         </label>
                       </div>
                     </div>

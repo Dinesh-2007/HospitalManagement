@@ -1,8 +1,8 @@
 "use client";
-"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import { apiRequest, tenantApiUrl } from "@/lib/api";
 import { tableNameFromCardTitle } from "../../lib/master-form-table";
 import { PatientProfileLayout } from "../patient-profile-layout";
 
@@ -178,9 +178,10 @@ function formatDisplayDateTime(value: string) {
 }
 
 async function loadRows(hname: string, url: string) {
-  const response = await fetch(`/api/${encodeURIComponent(hname)}${url}`, { cache: "no-store" });
-  const data = (await response.json()) as { rows?: RawRow[]; error?: string };
-  if (!response.ok) throw new Error(data.error ?? "Request failed.");
+  const data = await apiRequest<{ rows?: RawRow[] }>(
+    tenantApiUrl(hname, url),
+    { cache: "no-store" },
+  );
   return data.rows ?? [];
 }
 

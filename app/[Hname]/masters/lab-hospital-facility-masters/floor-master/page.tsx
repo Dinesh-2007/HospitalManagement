@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function FloorMasterPage() {
   const params = useParams();
@@ -17,18 +18,8 @@ export default function FloorMasterPage() {
       if (!hname) return;
 
       try {
-        const response = await fetch(
-          `/api/${hname}/forms/building_master`,
-          { method: "GET", cache: "no-store" }
-        );
-
-        if (!response.ok) return;
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "building_master");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const name = String(row.building_name ?? "").trim();

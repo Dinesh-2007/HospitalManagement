@@ -1,237 +1,47 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useParams, useSearchParams } from "next/navigation";
 import { getCurrentUser, getCurrentUserRole } from "../../actions/user";
 import { DatePicker } from "../../../components/date-picker";
 import { CalenderIcon, ChevronLeftIcon, ArrowRightIcon } from "../../../components/icons";
 import PatientProfilePage from "../../../components/profile/page";
-import { tableNameFromCardTitle } from "../../../lib/master-form-table";
 import { withSalutation } from "../../../lib/salutation";
-
-type RawRow = Record<string, unknown>;
-type ScheduleRow = {
-  appointmentFromDate: string;
-  appointmentToDate: string;
-  availableTimeFrom: string;
-  availableTimeTo: string;
-  daysAvailable: string[];
-  consultantDoctorName: string;
-  timeSlotMinutes: number;
-};
-type AppointmentRow = {
-  id?: number;
-  appointment_id_display?: string | null;
-  appointment_date?: string;
-  appointment_time?: string | null;
-  appointment_end_time?: string | null;
-  patient_id?: string | null;
-  patient_name?: string | null;
-  patient_phone?: string | null;
-  doctor?: string | null;
-  department?: string | null;
-  status?: string | null;
-  reason?: string | null;
-  patient_gender?: string | null;
-  patient_dob?: string | null;
-  record_status?: string | null;
-  transferred_from_doctor?: string | null;
-  transferred_to_doctor?: string | null;
-  updated_at?: string | null;
-};
-type DoctorProfileRow = {
-  username?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
-  department?: string | null;
-};
-type TransferDoctorRow = {
-  doctor: string;
-  department: string;
-  availableTiming: string;
-  availableSlots: Array<{ start: string; end: string }>;
-  nextSlot: { start: string; end: string } | null;
-};
-type DoctorMasterRow = {
-  name: string;
-  department: string;
-};
-
-const DOCTOR_TABLE = tableNameFromCardTitle("Consultant / Doctor Master");
-const SCHEDULE_TABLE = tableNameFromCardTitle("Consultant / Doctor Schedule");
-const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const weekDayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-function readText(row: RawRow, keys: string[]) {
-  for (const key of keys) {
-    const value = row[key];
-    if (value !== null && value !== undefined && String(value).trim()) {
-      return String(value).trim();
-    }
-  }
-  return "";
-}
-
-function readDaysAvailable(row: RawRow) {
-  const value = row.daysAvailable ?? row.days_available;
-  if (Array.isArray(value)) return value.map(String).filter(Boolean);
-  if (typeof value === "string" && value.trim()) {
-    try {
-      const parsed = JSON.parse(value);
-      if (Array.isArray(parsed)) return parsed.map(String).filter(Boolean);
-    } catch {
-      return value.replace(/[\[\]"]/g, "").split(",").map((item) => item.trim()).filter(Boolean);
-    }
-  }
-  return [];
-}
-
-function normalizeScheduleRow(row: RawRow): ScheduleRow {
-  return {
-    appointmentFromDate: readText(row, ["appointment_from_date", "appointmentFromDate"]),
-    appointmentToDate: readText(row, ["appointment_to_date", "appointmentToDate"]),
-    availableTimeFrom: readText(row, ["available_time_from", "availableTimeFrom"]),
-    availableTimeTo: readText(row, ["available_time_to", "availableTimeTo"]),
-    daysAvailable: readDaysAvailable(row),
-    consultantDoctorName: readText(row, ["consultant_doctor_name", "consultantDoctorName"]),
-    timeSlotMinutes: Number(readText(row, ["time_slot_minutes", "timeSlotMinutes"])) || 10,
-  };
-}
-
-function normalizeAppointmentRow(row: RawRow): AppointmentRow {
-  return {
-    id: row.id ? Number(row.id) : undefined,
-    appointment_id_display: readText(row, ["appointment_id_display", "appointmentIdDisplay"]) || null,
-    appointment_date: normalizeDateKey(readText(row, ["appointment_date", "appointmentDate"])),
-    appointment_time: readText(row, ["appointment_time", "appointmentTime"]) || null,
-    appointment_end_time: readText(row, ["appointment_end_time", "appointmentEndTime"]) || null,
-    patient_id: readText(row, ["patient_id", "patientId"]) || null,
-    patient_name: readText(row, ["patient_name", "patientName"]) || null,
-    patient_phone: readText(row, ["patient_phone", "patientPhone"]) || null,
-    doctor: readText(row, ["doctor"]) || null,
-    department: readText(row, ["department"]) || null,
-    status: readText(row, ["status"]) || null,
-    reason: readText(row, ["reason"]) || null,
-    patient_gender: readText(row, ["patient_gender", "gender"]) || null,
-    patient_dob: readText(row, ["patient_dob", "dob"]) || null,
-    record_status: readText(row, ["record_status", "recordStatus"]) || null,
-    transferred_from_doctor: readText(row, ["transferred_from_doctor", "transferredFromDoctor"]) || null,
-    transferred_to_doctor: readText(row, ["transferred_to_doctor", "transferredToDoctor"]) || null,
-    updated_at: readText(row, ["updated_at", "updatedAt"]) || null,
-  };
-}
-
-function normalizeDoctorProfileRow(row: RawRow | null): DoctorProfileRow | null {
-  if (!row) return null;
-  return {
-    username: readText(row, ["username"]) || null,
-    first_name: readText(row, ["first_name", "firstName"]) || null,
-    last_name: readText(row, ["last_name", "lastName"]) || null,
-    department: readText(row, ["department"]) || null,
-  };
-}
-
-function normalizeMatchKey(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function buildWeek(date: Date) {
-  const start = new Date(date);
-  start.setDate(date.getDate() - date.getDay());
-  start.setHours(0, 0, 0, 0);
-  return Array.from({ length: 7 }, (_, index) => {
-    const current = new Date(start);
-    current.setDate(start.getDate() + index);
-    return current;
-  });
-}
-
-function toKey(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function parseKey(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  if (!year || !month || !day) return null;
-  return new Date(year, month - 1, day);
-}
-
-function formatWeekRange(start: Date, end: Date) {
-  return `${new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short" }).format(start)} - ${new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(end)}`;
-}
-
-function formatDisplayDate(value: string) {
-  const normalized = normalizeDateKey(value);
-  if (!normalized) return value;
-  const [year, month, day] = normalized.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "2-digit", month: "short", year: "numeric" }).format(date);
-}
-
-function formatDisplayTime(value: string) {
-  const [hoursText, minutesText = "00"] = value.split(":");
-  const date = new Date();
-  date.setHours(Number(hoursText), Number(minutesText), 0, 0);
-  return new Intl.DateTimeFormat("en-IN", { hour: "2-digit", minute: "2-digit" }).format(date).replace(/\s/g, "");
-}
-
-function formatTimeRange(start: string, end?: string | null) {
-  const endText = end ? formatDisplayTime(end) : "";
-  return endText ? `${formatDisplayTime(start)} - ${endText}` : formatDisplayTime(start);
-}
-
-function calculateAge(value?: string | null) {
-  const normalized = normalizeDateKey(value);
-  const date = normalized ? parseKey(normalized) : null;
-  if (!date) return "-";
-  const today = new Date();
-  let age = today.getFullYear() - date.getFullYear();
-  const monthDiff = today.getMonth() - date.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < date.getDate())) age -= 1;
-  return age >= 0 ? String(age) : "-";
-}
-
-function formatDisplayDateTime(value?: string | null) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function normalizeDateKey(value: string | null | undefined) {
-  const text = String(value ?? "").trim();
-  if (!text) return "";
-  const match = text.match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : text;
-}
-
-async function loadRows(hname: string, url: string) {
-  const response = await fetch(`/api/${encodeURIComponent(hname)}${url}`, { cache: "no-store" });
-  const data = (await response.json()) as { rows?: RawRow[]; error?: string };
-  if (!response.ok) throw new Error(data.error ?? "Request failed.");
-  return data.rows ?? [];
-}
-
-async function loadDoctorProfile(hname: string, username: string) {
-  const response = await fetch(
-    `/api/${encodeURIComponent(hname)}/doctor-profile?username=${encodeURIComponent(username)}`,
-    { cache: "no-store" },
-  );
-  const data = (await response.json().catch(() => ({}))) as { row?: RawRow | null; error?: string };
-  if (!response.ok) throw new Error(data.error ?? "Failed to load doctor profile.");
-  return normalizeDoctorProfileRow(data.row ?? null);
-}
-
-function sameDay(left: Date | null, right: Date) {
-  return left ? toKey(left) === toKey(right) : false;
-}
+import {
+  cancelAppointment as cancelAppointmentApi,
+  fetchAppointments,
+  transferAppointment as transferAppointmentApi,
+} from "@/lib/api";
+import {
+  type AppointmentRow,
+  buildWeek,
+  calculateAge,
+  DOCTOR_TABLE,
+  type DoctorMasterRow,
+  type DoctorProfileRow,
+  formatDisplayDate,
+  formatDisplayDateTime,
+  formatDisplayTime,
+  formatTimeRange,
+  formatWeekRange,
+  loadDoctorProfile,
+  loadRows,
+  normalizeAppointmentRow,
+  normalizeDateKey,
+  normalizeMatchKey,
+  normalizeScheduleRow,
+  parseKey,
+  type RawRow,
+  readText,
+  sameDay,
+  SCHEDULE_TABLE,
+  type ScheduleRow,
+  toKey,
+  type TransferDoctorRow,
+  weekDayNames,
+  weekDays,
+} from "./utils";
 
 export default function DoctorSchedulePage() {
   const params = useParams();
@@ -271,7 +81,11 @@ export default function DoctorSchedulePage() {
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
   const [openActionDropdownId, setOpenActionDropdownId] = useState<number | string | null>(null);
   const [dropdownCoords, setDropdownCoords] = useState<{ top: number; left: number } | null>(null);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const [blockingLoading, setBlockingLoading] = useState<string | null>(null);
   const [transferSuccessData, setTransferSuccessData] = useState<{
     appointmentNumber?: string;
@@ -284,7 +98,6 @@ export default function DoctorSchedulePage() {
   } | null>(null);
 
   useEffect(() => {
-    setMounted(true);
     function handleOutsideClick(e: MouseEvent) {
       const target = e.target as HTMLElement;
       if (target.closest(".actions-dropdown-trigger") || target.closest(".actions-dropdown-menu")) {
@@ -618,18 +431,12 @@ export default function DoctorSchedulePage() {
     setErrorMessage("");
     setMessage("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          appointmentId: transferTarget.id,
-          transferToDoctor: doctorName,
-          transferredByName: doctorLabel,
-          transferredByUsername: currentUser,
-        }),
+      const data = await transferAppointmentApi<RawRow>(hname, {
+        appointmentId: transferTarget.id,
+        transferToDoctor: doctorName,
+        transferredByName: doctorLabel,
+        transferredByUsername: currentUser,
       });
-      const data = (await response.json().catch(() => ({}))) as { row?: RawRow; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to transfer appointment.");
       const updated = normalizeAppointmentRow(data.row ?? {});
       setWeekAppointments((current) => current.map((row) => (row.id === updated.id ? updated : row)));
       if (showRecords) void loadRecords(recordsDate, recordsStatus, recordsSearch, recordsPage);
@@ -658,7 +465,7 @@ export default function DoctorSchedulePage() {
     setIsLoadingRecords(true);
     setErrorMessage("");
     try {
-      const query = new URLSearchParams({
+      const data = await fetchAppointments<RawRow>(hname, {
         recordsDate: date,
         doctorNames: matchedDoctorNames.join(","),
         status,
@@ -666,9 +473,6 @@ export default function DoctorSchedulePage() {
         page: String(page),
         pageSize: String(recordsPageSize),
       });
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments?${query.toString()}`, { cache: "no-store" });
-      const data = (await response.json().catch(() => ({}))) as { rows?: RawRow[]; total?: number; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to load records.");
       setRecords((data.rows ?? []).map(normalizeAppointmentRow));
       setRecordsTotal(Number(data.total ?? 0));
     } catch (error) {
@@ -698,18 +502,12 @@ export default function DoctorSchedulePage() {
     setErrorMessage("");
     setMessage("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          appointmentId: cancelTarget.id,
-          cancelledByRole: "doctor",
-          cancelledByName: doctorLabel,
-          cancelledByUsername: currentUser,
-        }),
+      await cancelAppointmentApi(hname, {
+        appointmentId: cancelTarget.id,
+        cancelledByRole: "doctor",
+        cancelledByName: doctorLabel,
+        cancelledByUsername: currentUser,
       });
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to cancel appointment.");
 
       setWeekAppointments((current) => current.filter((row) => row.id !== cancelTarget.id));
       if (showRecords) void loadRecords(recordsDate, recordsStatus, recordsSearch, recordsPage);
@@ -736,20 +534,14 @@ export default function DoctorSchedulePage() {
     setErrorMessage("");
     setMessage("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/appointments`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cancelAllDate: selectedDateKey,
-          doctorNames: matchedDoctorNames.join(","),
-          cancelledByRole: "doctor",
-          cancelledByName: doctorLabel,
-          cancelledByUsername: currentUser,
-          cancellationReason: "Bulk cancel all appointments on date",
-        }),
+      await cancelAppointmentApi(hname, {
+        cancelAllDate: selectedDateKey,
+        doctorNames: matchedDoctorNames.join(","),
+        cancelledByRole: "doctor",
+        cancelledByName: doctorLabel,
+        cancelledByUsername: currentUser,
+        cancellationReason: "Bulk cancel all appointments on date",
       });
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Failed to cancel all appointments.");
 
       setWeekAppointments((current) =>
         current.filter(

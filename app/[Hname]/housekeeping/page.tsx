@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { getCurrentUser } from "../../../app/actions/user";
+import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
 
 type TaskRow = {
   id: number;
@@ -48,11 +49,11 @@ export default function HousekeepingPage() {
     setIsLoading(true);
     setError(null);
     try {
-      let url = `/api/${hname}/infrastructure?action=housekeeping&status=${filterStatus}`;
-      if (filterWard) url += `&ward=${encodeURIComponent(filterWard)}`;
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load housekeeping tasks.");
-      const data = await res.json();
+      const data = await fetchInfrastructure<{ rows?: TaskRow[] }>(hname, {
+        action: "housekeeping",
+        status: filterStatus,
+        ward: filterWard || undefined,
+      });
       setTasks(data.rows ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load tasks.");
@@ -62,20 +63,17 @@ export default function HousekeepingPage() {
   }, [hname, filterStatus, filterWard]);
 
   useEffect(() => {
-    void loadTasks();
+    const timeoutId = window.setTimeout(() => {
+      void loadTasks();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
   }, [loadTasks]);
 
   const handleClaim = async (taskId: number) => {
     setError(null);
     setActionSuccess(null);
     try {
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "hkClaim", taskId }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to claim task.");
+      await postInfrastructureAction(hname, "hkClaim", { taskId });
       setActionSuccess(`Task #${taskId} claimed successfully.`);
       void loadTasks();
     } catch (err) {
@@ -87,13 +85,7 @@ export default function HousekeepingPage() {
     setError(null);
     setActionSuccess(null);
     try {
-      const res = await fetch(`/api/${hname}/infrastructure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "hkComplete", taskId }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to complete task.");
+      await postInfrastructureAction(hname, "hkComplete", { taskId });
       setActionSuccess(`Bed "${bedName}" cleaned and returned to Available status.`);
       void loadTasks();
     } catch (err) {

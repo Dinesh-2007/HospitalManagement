@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useHospitalTimezone } from "./context/HospitalTimezoneContext";
 import { useHospitalCurrency } from "./context/HospitalCurrencyContext";
+import {
+  createInvoice,
+  fetchInvoices,
+  fetchPendingBillings,
+  updateInvoicePayment,
+} from "@/lib/api";
 
 type InvoiceRecord = {
   id: number;
@@ -99,31 +105,34 @@ export function DischargeBillingDashboard() {
   const [transactionId, setTransactionId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg("");
     try {
-      const pendingRes = await fetch(`/api/${encodeURIComponent(hname)}/billing?action=pending`);
-      const pendingData = await pendingRes.json();
-      if (!pendingRes.ok) throw new Error(pendingData.error || "Failed to load pending lists");
+      const [pendingData, invData] = await Promise.all([
+        fetchPendingBillings<Record<string, unknown>, Record<string, unknown>, PendingDischarge>(hname),
+        fetchInvoices<InvoiceRecord>(hname, searchQuery || undefined),
+      ]);
       setPendingDischarges(pendingData.pendingDischarges || []);
-
-      const invRes = await fetch(`/api/${encodeURIComponent(hname)}/billing${searchQuery ? `?search=${encodeURIComponent(searchQuery)}` : ""}`);
-      const invData = await invRes.json();
-      if (!invRes.ok) throw new Error(invData.error || "Failed to load invoices");
-      const disInvoices = (invData.invoices || []).filter((i: InvoiceRecord) => i.billing_type === "Discharge");
+      const disInvoices = (invData.invoices || []).filter(
+        (i) => i.billing_type === "Discharge",
+      );
       setInvoices(disInvoices);
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setErrorMsg(err.message || "Failed to load data.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to load data.");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [hname, searchQuery]);
 
   useEffect(() => {
-    if (hname) void loadData();
-  }, [hname]);
+    if (!hname) return;
+    const timeoutId = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [hname, loadData]);
 
   // Filtered invoices by selected date
   const filteredInvoices = useMemo(() => {
@@ -163,45 +172,44 @@ export function DischargeBillingDashboard() {
     const token = activeCheckout.patient_id || `ALLOC-${activeCheckout.id}`;
 
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/billing`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientName: activeCheckout.patient_name,
-          patientPhone: activeCheckout.patient_phone,
-          patientId: activeCheckout.patient_id,
-          tokenNumber: token,
-          billingType: "Discharge",
-          subtotal,
-          taxAmount: 0,
-          discountAmount: 0,
-          registrationFee: 0,
-          payableAmount: payable,
-          paymentStatus: status,
-          paymentMethod: status === "Paid" ? paymentMethod : null,
-          transactionId: status === "Paid" ? (transactionId || `TXN-${Date.now().toString().slice(-6)}`) : null,
-          remarks: billingRemarks,
-          details: {
-            bedName: activeCheckout.bed_name,
-            roomName: activeCheckout.room_name,
-            wardName: activeCheckout.ward_name,
-            allocatedAt: activeCheckout.allocated_at,
-            dischargedAt: activeCheckout.discharged_at,
-          },
-        }),
+      const data = await createInvoice<InvoiceRecord>(hname, {
+        patientName: activeCheckout.patient_name,
+        patientPhone: activeCheckout.patient_phone,
+        patientId: activeCheckout.patient_id,
+        tokenNumber: token,
+        billingType: "Discharge",
+        subtotal,
+        taxAmount: 0,
+        discountAmount: 0,
+        registrationFee: 0,
+        payableAmount: payable,
+        paymentStatus: status,
+        paymentMethod: status === "Paid" ? paymentMethod : null,
+        transactionId:
+          status === "Paid"
+            ? transactionId || `TXN-${Date.now().toString().slice(-6)}`
+            : null,
+        remarks: billingRemarks,
+        details: {
+          bedName: activeCheckout.bed_name,
+          roomName: activeCheckout.room_name,
+          wardName: activeCheckout.ward_name,
+          allocatedAt: activeCheckout.allocated_at,
+          dischargedAt: activeCheckout.discharged_at,
+        },
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Failed to create discharge invoice");
 
       setSuccessMsg(
         status === "Paid"
           ? `Discharge room invoice ${data.invoice.invoice_number} paid successfully.`
-          : `Discharge room invoice ${data.invoice.invoice_number} saved as Draft.`
+          : `Discharge room invoice ${data.invoice.invoice_number} saved as Draft.`,
       );
       setActiveCheckout(null);
       await loadData();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to save invoice.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to save invoice.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -214,25 +222,22 @@ export function DischargeBillingDashboard() {
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const response = await fetch(`/api/${encodeURIComponent(hname)}/billing`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: payingDraft.id,
-          paymentStatus: "Paid",
-          paymentMethod,
-          transactionId: transactionId || `TXN-${Date.now().toString().slice(-6)}`,
-        }),
+      const data = await updateInvoicePayment<InvoiceRecord>(hname, {
+        id: payingDraft.id,
+        paymentStatus: "Paid",
+        paymentMethod,
+        transactionId:
+          transactionId || `TXN-${Date.now().toString().slice(-6)}`,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Payment failed");
 
-      setSuccessMsg(`Draft invoice ${data.invoice.invoice_number} checkout successfully.`);
+      setSuccessMsg(
+        `Draft invoice ${data.invoice.invoice_number} checkout successfully.`,
+      );
       setPayingDraft(null);
       setSelectedInvoiceId(null);
       await loadData();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Checkout failed.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Checkout failed.");
     } finally {
       setIsSubmitting(false);
     }
@@ -382,11 +387,11 @@ export function DischargeBillingDashboard() {
                 <div>
                   <span className="block text-xs font-semibold text-gray-500 mb-1.5">Payment Method</span>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {["Cash", "Card", "UPI", "Insurance"].map((m) => (
+                    {(["Cash", "Card", "UPI", "Insurance"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
-                        onClick={() => setPaymentMethod(m as any)}
+                        onClick={() => setPaymentMethod(m)}
                         className={`py-2 rounded-lg border text-xs font-semibold transition ${
                           paymentMethod === m 
                             ? "border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-950/20 dark:text-brand-400"
@@ -635,11 +640,11 @@ export function DischargeBillingDashboard() {
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">Select Gateway Channel</label>
                 <div className="grid grid-cols-2 gap-2">
-                  {["Cash", "Card", "UPI", "Insurance"].map((m) => (
+                  {(["Cash", "Card", "UPI", "Insurance"] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
-                      onClick={() => setPaymentMethod(m as any)}
+                      onClick={() => setPaymentMethod(m)}
                       className={`flex justify-center items-center py-2.5 rounded-xl border text-sm font-semibold transition ${
                         paymentMethod === m 
                           ? "border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-950/20 dark:text-brand-400"

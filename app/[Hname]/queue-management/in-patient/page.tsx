@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { fetchFormRows } from "@/lib/api";
 
 type ConsultationRow = {
   id: number;
@@ -55,13 +56,10 @@ export default function InPatientQueuePage() {
       setIsLoading(true);
       setError("");
       try {
-        const res = await fetch(
-          `/api/${encodeURIComponent(hname)}/forms/doctor_consultation_entry`,
-          { cache: "no-store" }
+        const allRows = await fetchFormRows<ConsultationRow>(
+          hname,
+          "doctor_consultation_entry",
         );
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to load.");
-        const allRows: ConsultationRow[] = data.rows || [];
         // Filter to IP only
         const ipRows = allRows.filter(
           (r) => text(r as Record<string, unknown>, ["patientType", "patient_type"]) === "IP"

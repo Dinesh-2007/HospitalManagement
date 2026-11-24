@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function LedgerMasterPage() {
   const params = useParams();
@@ -20,20 +21,8 @@ export default function LedgerMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/ledger_type`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "ledger_type");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();
@@ -62,20 +51,8 @@ export default function LedgerMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/account_type`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "account_type");
+        const options = rows
           .map((row) => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();

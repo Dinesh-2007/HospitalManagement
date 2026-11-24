@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function BedPage() {
   const params = useParams();
@@ -20,14 +21,13 @@ export default function BedPage() {
       }
 
       try {
-        const [wardRes, bedTypeRes] = await Promise.all([
-          fetch(`/api/${hname}/forms/ward_master`, { method: "GET", cache: "no-store" }),
-          fetch(`/api/${hname}/forms/bed_type_master`, { method: "GET", cache: "no-store" })
+        const [wardRows, bedTypeRows] = await Promise.all([
+          fetchFormRows<Record<string, unknown>>(hname, "ward_master").catch(() => null),
+          fetchFormRows<Record<string, unknown>>(hname, "bed_type_master").catch(() => null),
         ]);
 
-        if (wardRes.ok) {
-          const data = (await wardRes.json()) as { rows?: Array<Record<string, unknown>> };
-          const options = (data.rows ?? []).map(row => {
+        if (wardRows) {
+          const options = wardRows.map(row => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();
             if (!code) return "";
@@ -36,9 +36,8 @@ export default function BedPage() {
           setWardOptions(options);
         }
 
-        if (bedTypeRes.ok) {
-          const data = (await bedTypeRes.json()) as { rows?: Array<Record<string, unknown>> };
-          const options = (data.rows ?? []).map(row => {
+        if (bedTypeRows) {
+          const options = bedTypeRows.map(row => {
             const code = String(row.code ?? "").trim();
             const description = String(row.description ?? "").trim();
             if (!code) return "";

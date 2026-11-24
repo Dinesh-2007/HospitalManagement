@@ -1,0 +1,73 @@
+# API & Server Action Reference
+
+All backend HTTP endpoints live under `app/api/`, delegate business logic to `lib/services/`, normalize errors through `handleApiError` (`lib/api/response.ts`), and have typed frontend wrappers under `lib/api/` (barrel export: `@/lib/api`).
+
+## 1. Tenant Route Handlers (`app/api/[Hname]/*`)
+
+| Endpoint | Methods | Auth Guard | Service Module | Frontend Client (`lib/api/*`) |
+| --- | --- | --- | --- | --- |
+| `/api/[Hname]/appointments` | `GET`, `POST`, `PATCH`, `PUT`, `DELETE` | `GET`/`POST`: public (for public booking page); `PATCH`: `requireStaffAuth`; `PUT`/`DELETE`: `requireStaffOrPatientAuth` | `lib/services/appointments.service.ts` | `lib/api/appointments.ts` (`fetchAppointments`, `createAppointment`, `updateAppointment`, `transferAppointment`, `cancelAppointment`) |
+| `/api/[Hname]/billing` | `GET` (`history`, `check-followup`, `pending`, list), `POST`, `PUT` | `requireStaffAuth` (all methods) | `lib/services/billing.service.ts` | `lib/api/billing.ts` (`fetchPendingBillings`, `fetchBillingHistory`, `fetchInvoices`, `checkFollowUp`, `createInvoice`, `updateInvoicePayment`) |
+| `/api/[Hname]/check-in` | `POST` | `requireStaffAuth` | `lib/services/checkin.service.ts` | `lib/api/clinical.ts` (`performCheckIn`) |
+| `/api/[Hname]/currency` | `GET` | Public (`Cache-Control: public, max-age=300`) | `lib/currency.ts` | `lib/api/settings.ts` (`fetchHospitalCurrency`) |
+| `/api/[Hname]/timezone` | `GET` | Public (`Cache-Control: public, max-age=300`) | `lib/timezone.ts` | `lib/api/settings.ts` (`fetchHospitalTimezone`) |
+| `/api/[Hname]/dispense` | `GET`, `POST` | `requireStaffAuth` | `lib/services/dispense.service.ts` | `lib/api/pharmacy.ts` (`lookupDispensePatient`, `createDispenseRecord`) |
+| `/api/[Hname]/doctor-profile` | `GET`, `POST` | `GET`: public (used on public booking profile modal); `POST`: `requireStaffAuth` | `lib/services/doctor-profile.service.ts` | `lib/api/clinical.ts` (`fetchDoctorProfile`, `saveDoctorProfile`) |
+| `/api/[Hname]/forms/[table]` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: allowlisted `PUBLIC_READONLY_MASTER_TABLES` are public; `patient_registration` uses `requireStaffOrPatientAuth`; all other tables & mutations use `requireStaffAuth` | `lib/services/forms.service.ts` | `lib/api/forms.ts` (`fetchFormRows`, `createFormRow`, `updateFormRow`, `deleteFormRow`) |
+| `/api/[Hname]/infrastructure` | `GET`, `POST` | `requireStaffAuth` | `lib/services/infrastructure.service.ts` (`queries`, `builder`, `operations`, `shared`) | `lib/api/infrastructure.ts` (`fetchInfrastructure`, `postInfrastructureAction`) |
+| `/api/[Hname]/manage-users` | `GET`, `POST`, `PUT`, `DELETE` | `requireStaffAuth` + `isTenantAdmin` (403 otherwise) | `lib/services/users.service.ts` | `lib/api/users.ts` (`fetchUsersApi`, `createUserApi`, `updateUserApi`, `deleteUserApi`) |
+| `/api/[Hname]/patient-auth` | `POST` (`signin` / `signup`), `GET`, `PUT`, `DELETE` | `POST`: public (sets HMAC `patient_auth_<hname>` cookie on match/create); `GET`/`PUT`/`DELETE`: `requireStaffOrPatientAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`patientSignIn`, `patientSignUp`, `fetchFamilyMembers`, `updatePatient`, `deletePatient`) |
+| `/api/[Hname]/patient-records` | `GET` | `requireStaffAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`fetchPatientRecords`) |
+| `/api/[Hname]/patient-search` | `GET` | `requireStaffAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`searchPatients`) |
+| `/api/[Hname]/vitals` | `GET`, `POST` | `requireStaffAuth` | `lib/services/vitals.service.ts` | `lib/api/clinical.ts` (`fetchVitals`, `saveVitals`) |
+
+### `PUBLIC_READONLY_MASTER_TABLES` (`lib/services/forms.service.ts`)
+Unauthenticated `GET /api/[Hname]/forms/[table]` is only allowed for:
+- `department_master`
+- `consultant_doctor_master`
+- `consultant_doctor_schedule`
+- `relationship`
+- `service_master`
+- `holiday_master`
+- `holiday_type`
+
+All other table names return `401 Unauthorized` unless authenticated.
+
+---
+
+## 2. Global Proxy Endpoints (`app/api/icd-*`)
+
+| Endpoint | Methods | Purpose | Service Module | Frontend Client (`lib/api/*`) |
+| --- | --- | --- | --- | --- |
+| `/api/icd-token` | `GET` | Fetches and caches OAuth2 bearer token from WHO ICD-11 API | `lib/services/icd.service.ts` (`getIcdAccessToken`) | Server-side only |
+| `/api/icd-proxy/[...path]` | `GET` | Proxies authenticated ICD-11 search & `codeinfo` requests server-side | `lib/services/icd.service.ts` (`proxyIcdRequest`) | `lib/api/icd.ts` (`searchIcd11`, `lookupIcdCode`, `fetchIcdEntity`) |
+
+---
+
+## 3. Next.js Server Actions (`app/actions/*`)
+
+| File | Exported Actions | Auth / Purpose |
+| --- | --- | --- |
+| `app/actions/auth.ts` | `loginAction(formData)`, `logoutAction(hname)` | Authenticates staff credentials via `authenticateStaffUser`, sets signed `auth_<hname>` cookie, redirects to `/{Hname}/masters`; `logoutAction` deletes staff cookie |
+| `app/actions/tenant.ts` | `createAccountAction(formData)` | Creates hospital record in Main DB, provisions tenant DB + schemas + default Admin user via `createHospitalTenant`, redirects to `/{siteName}` |
+| `app/actions/user.ts` | `getCurrentUser(hname)`, `getCurrentUserRole(hname)` | Verifies `auth_<hname>` token via `getStaffSession` and queries tenant `users.role` with transient DB retry |
+| `app/actions/user-settings.ts` | `changePasswordAction(hname, formData)` | Verifies `getStaffSession` and updates current user password via `changeOwnPassword` |
+| `app/actions/manage-users.ts` | `checkIsAdmin`, `fetchUsers`, `addUser`, `removeUser`, `changeUserPassword`, `updateUserRole` | Admin-only wrappers verifying `getStaffSession` + `isTenantAdmin` before calling `lib/services/users.service.ts` |
+
+---
+
+## 4. Runtime Validation, Pagination & Client Deduplication
+
+- **Zod Request Validation (`lib/validation/schemas.ts`, `lib/validation/parse.ts`)**: All mutating API handlers (`POST`, `PUT`, `PATCH`, `DELETE`) under `app/api/[Hname]/*` parse payloads through `parseBody(schema, raw)`, throwing `ValidationError` (`400`) on malformed inputs.
+- **Server Pagination Bounds (`parsePagination`)**: List endpoints (`forms/[table]`, `billing`, `appointments`) accept bounded `limit`/`offset`/`page`/`pageSize` parameters (`defaultLimit: 100` or `200`, capped at `maxLimit: 500`), and `/billing` accepts `fromDate`/`toDate` (`YYYY-MM-DD`) filters.
+- **Frontend API Client (`lib/api/client.ts`)**: `apiRequest()` deduplicates concurrent identical `GET` requests (automatically clearing in-flight entries when settled) and supports `NEXT_PUBLIC_API_BASE_URL`.
+
+## 5. Standardized Error Classes (`lib/api/response.ts`)
+
+Services throw typed errors caught by `handleApiError(error, logContext, fallbackMessage, defaultStatus?)`:
+- `ValidationError` -> HTTP `400`
+- `UnauthorizedError` -> HTTP `401`
+- `ForbiddenError` -> HTTP `403`
+- `NotFoundError` -> HTTP `404`
+- `ConflictError` -> HTTP `409`
+- PostgreSQL unique violations (`code === "23505"`) -> sanitized message rather than leaking raw SQL details.

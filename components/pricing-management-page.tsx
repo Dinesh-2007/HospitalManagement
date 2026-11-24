@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import { createFormRow, fetchFormRows } from "@/lib/api";
 
 type PricingManagementPageProps = {
   initialHname?: string | null;
@@ -393,24 +394,10 @@ export function PricingManagementPage({
       setSavedFormsError("");
 
       try {
-        const response = await fetch(
-          `/api/${encodeURIComponent(resolvedHname)}/forms/pricing`,
-          {
-            method: "GET",
-            cache: "no-store",
-          },
-        );
-
-        if (!response.ok) {
-          throw new Error("Unable to load saved pricing forms.");
-        }
-
-        const data = (await response.json()) as {
-          rows?: ItemMasterRow[];
-        };
+        const rows = await fetchFormRows<ItemMasterRow>(resolvedHname, "pricing");
 
         if (active) {
-          setSavedForms(data.rows ?? []);
+          setSavedForms(rows);
         }
       } catch (error) {
         if (active) {
@@ -445,23 +432,12 @@ export function PricingManagementPage({
       setErrorMessage("");
 
       try {
-        const response = await fetch(
-          `/api/${encodeURIComponent(resolvedHname)}/forms/item_master_medicine`,
-          {
-            method: "GET",
-            cache: "no-store",
-          },
+        const rows = await fetchFormRows<ItemMasterRow>(
+          resolvedHname,
+          "item_master_medicine",
         );
 
-        if (!response.ok) {
-          throw new Error("Unable to load item master records.");
-        }
-
-        const data = (await response.json()) as {
-          rows?: ItemMasterRow[];
-        };
-
-        setItemRows(data.rows ?? []);
+        setItemRows(rows);
       } catch (error) {
         console.error("Failed to load item master rows", error);
         setErrorMessage("Unable to load item master products right now.");
@@ -671,45 +647,26 @@ export function PricingManagementPage({
       const responses = await Promise.all(
         checkedPricingRows.map(async (row) => {
           const amounts = calculateAmounts(row, marginType);
-          const response = await fetch(
-            `/api/${encodeURIComponent(resolvedHname)}/forms/pricing`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                cardTitle: "Pricing",
-                fields: PRICING_FIELDS,
-                values: {
-                  productCode: row.productCode,
-                  productName: row.productName,
-                  productType: row.productType,
-                  baseCost: formatMoney(parseDecimal(row.baseCost)),
-                  marginType,
-                  marginValue: formatMoney(parseDecimal(row.marginValue)),
-                  taxPercent: formatMoney(parseDecimal(row.taxPercent)),
-                  marginAmount: formatMoney(amounts.marginAmount),
-                  taxAmount: formatMoney(amounts.taxAmount),
-                  unitPrice: formatMoney(amounts.unitPrice),
-                  landedPrice: formatMoney(amounts.landedPrice),
-                  sellingPrice: formatMoney(amounts.sellingPrice),
-                  effectiveDate,
-                  expiresAt,
-                },
-              }),
+          return createFormRow(resolvedHname, "pricing", {
+            cardTitle: "Pricing",
+            fields: PRICING_FIELDS,
+            values: {
+              productCode: row.productCode,
+              productName: row.productName,
+              productType: row.productType,
+              baseCost: formatMoney(parseDecimal(row.baseCost)),
+              marginType,
+              marginValue: formatMoney(parseDecimal(row.marginValue)),
+              taxPercent: formatMoney(parseDecimal(row.taxPercent)),
+              marginAmount: formatMoney(amounts.marginAmount),
+              taxAmount: formatMoney(amounts.taxAmount),
+              unitPrice: formatMoney(amounts.unitPrice),
+              landedPrice: formatMoney(amounts.landedPrice),
+              sellingPrice: formatMoney(amounts.sellingPrice),
+              effectiveDate,
+              expiresAt,
             },
-          );
-
-          if (!response.ok) {
-            const payload = (await response.json().catch(() => null)) as
-              | { error?: string }
-              | null;
-
-            throw new Error(payload?.error || "Failed to save pricing rows.");
-          }
-
-          return response;
+          });
         }),
       );
 
@@ -743,26 +700,8 @@ export function PricingManagementPage({
     setSavedFormsError("");
 
     try {
-      const response = await fetch(
-        `/api/${encodeURIComponent(resolvedHname)}/forms/pricing`,
-        {
-          method: "GET",
-          cache: "no-store",
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error("Unable to load saved pricing forms.");
-      }
-
-      const data = (await response.json()) as {
-        rows?: ItemMasterRow[];
-        error?: string;
-      };
-
-      if (data.error) {
-        throw new Error(data.error);
-      }
+      const rows = await fetchFormRows<ItemMasterRow>(resolvedHname, "pricing");
+      const data = { rows };
 
       setSavedForms(data.rows ?? []);
     } catch (error) {

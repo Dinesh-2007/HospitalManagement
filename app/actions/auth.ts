@@ -1,45 +1,39 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { getTenantDB } from "../../lib/db";
 import { redirect } from "next/navigation";
-import bcrypt from "bcrypt";
+import {
+  createStaffSessionToken,
+  getAuthCookieName,
+  getSessionCookieOptions,
+} from "@/lib/auth/session";
+import { authenticateStaffUser } from "@/lib/services/users.service";
 
 export async function loginAction(formData: FormData) {
-  const hname = String(formData.get("hname") ?? "").trim();
-  const username = String(formData.get("username") ?? "").trim();
-  const password = String(formData.get("password") ?? "").trim();
+  const hname = String(formData.get("hname") ?? "");
+  const username = String(formData.get("username") ?? "");
+  const password = String(formData.get("password") ?? "");
 
-  if (!hname || !username || !password) {
-    throw new Error("Missing credentials");
-  }
+  const user = await authenticateStaffUser(hname, username, password);
+  const trimmedHname = hname.trim();
 
-  const pool = await getTenantDB(hname);
+  const token = await createStaffSessionToken({
+    username: user.username,
+    hname: trimmedHname,
+    role: user.role,
+  });
 
-  const res = await pool.query(
-    `SELECT * FROM users WHERE username = $1`,
-    [username]
+  const cookieStore = await cookies();
+  cookieStore.set(
+    getAuthCookieName(trimmedHname),
+    token,
+    getSessionCookieOptions(),
   );
 
-  if (res.rowCount === 0) {
-    throw new Error("Invalid username or password");
-  }
-
-  const user = res.rows[0];
-  const isMatch = await bcrypt.compare(password, user.password);
-
-  if (!isMatch) {
-    throw new Error("Invalid username or password");
-  }
-
-  // Set auth cookie
-  const cookieStore = await cookies();
-  cookieStore.set(`auth_${hname.replace(/[^a-zA-Z0-9]/g, '_')}`, username, { path: "/", httpOnly: true });
-
-  redirect(`/${encodeURIComponent(hname)}/masters`);
+  redirect(`/${encodeURIComponent(trimmedHname)}/masters`);
 }
 
 export async function logoutAction(hname: string) {
   const cookieStore = await cookies();
-  cookieStore.delete(`auth_${hname.replace(/[^a-zA-Z0-9]/g, '_')}`);
+  cookieStore.delete(getAuthCookieName(hname));
 }

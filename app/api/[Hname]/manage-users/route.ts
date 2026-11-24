@@ -1,12 +1,32 @@
 import { NextResponse } from "next/server";
+import { requireStaffAuth } from "@/lib/auth/session";
+import { handleApiError } from "@/lib/api/response";
 import {
-  addUser,
-  changeUserPassword,
-  checkIsAdmin,
-  fetchUsers,
-  removeUser,
-  updateUserRole,
-} from "../../../actions/manage-users";
+  createUser,
+  deleteUser,
+  isTenantAdmin,
+  listUsers,
+  updateUserPasswordById,
+  updateUserRoleById,
+} from "@/lib/services/users.service";
+import { parseBody } from "@/lib/validation/parse";
+import {
+  manageUsersCreateSchema,
+  manageUsersDeleteSchema,
+  manageUsersUpdateSchema,
+} from "@/lib/validation/schemas";
+
+async function requireAdmin(hname: string) {
+  const auth = await requireStaffAuth(hname);
+  if ("response" in auth) return auth;
+  const admin = await isTenantAdmin(hname, auth.session.username);
+  if (!admin) {
+    return {
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 403 }),
+    };
+  }
+  return auth;
+}
 
 export async function GET(
   _request: Request,
@@ -15,18 +35,13 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
+    const auth = await requireAdmin(hname);
+    if ("response" in auth) return auth.response;
 
-    if (!(await checkIsAdmin(hname))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
-    }
-
-    const rows = await fetchUsers(hname);
+    const rows = await listUsers(hname);
     return NextResponse.json({ rows });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to load users." },
-      { status: 400 },
-    );
+    return handleApiError(error, "manage-users GET", "Failed to load users.", 400);
   }
 }
 
@@ -37,18 +52,19 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const body = (await request.json()) as Record<string, unknown>;
-    const formData = new FormData();
-    formData.set("username", String(body.username ?? ""));
-    formData.set("password", String(body.password ?? ""));
-    formData.set("role", String(body.role ?? ""));
-    await addUser(hname, formData);
+    const auth = await requireAdmin(hname);
+    if ("response" in auth) return auth.response;
+
+    const body = parseBody(manageUsersCreateSchema, await request.json());
+    await createUser(
+      hname,
+      body.username,
+      body.password,
+      body.role,
+    );
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to save user." },
-      { status: 400 },
-    );
+    return handleApiError(error, "manage-users POST", "Failed to save user.", 400);
   }
 }
 
@@ -59,32 +75,20 @@ export async function PUT(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const body = (await request.json()) as Record<string, unknown>;
+    const auth = await requireAdmin(hname);
+    if ("response" in auth) return auth.response;
 
-    if (!(await checkIsAdmin(hname))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
-    }
-
+    const body = parseBody(manageUsersUpdateSchema, await request.json());
     const password = String(body.password ?? "").trim();
 
     if (password) {
-      const passwordFormData = new FormData();
-      passwordFormData.set("id", String(body.id ?? ""));
-      passwordFormData.set("password", password);
-      await changeUserPassword(hname, passwordFormData);
+      await updateUserPasswordById(hname, body.id, password);
     }
-
-    const roleFormData = new FormData();
-    roleFormData.set("id", String(body.id ?? ""));
-    roleFormData.set("role", String(body.role ?? ""));
-    await updateUserRole(hname, roleFormData);
+    await updateUserRoleById(hname, body.id, body.role);
 
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to update user." },
-      { status: 400 },
-    );
+    return handleApiError(error, "manage-users PUT", "Failed to update user.", 400);
   }
 }
 
@@ -95,15 +99,13 @@ export async function DELETE(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const body = (await request.json()) as Record<string, unknown>;
-    const formData = new FormData();
-    formData.set("id", String(body.id ?? ""));
-    await removeUser(hname, formData);
+    const auth = await requireAdmin(hname);
+    if ("response" in auth) return auth.response;
+
+    const body = parseBody(manageUsersDeleteSchema, await request.json());
+    await deleteUser(hname, body.id);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to delete user." },
-      { status: 400 },
-    );
+    return handleApiError(error, "manage-users DELETE", "Failed to delete user.", 400);
   }
 }

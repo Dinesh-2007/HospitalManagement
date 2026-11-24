@@ -1,0 +1,510 @@
+import { getTenantDB } from "@/lib/db";
+import { ensureTenantSchema } from "@/lib/db/schema";
+import { isColumnGenerated } from "@/lib/db/helpers";
+import { quoteIdentifier } from "@/lib/master-form-table";
+import { splitPhoneNumber } from "@/lib/phone";
+import {
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+} from "@/lib/api/response";
+
+const TABLE_NAME = "patient_registration";
+const CONSULTATION_TABLE = "doctor_consultation_entry";
+const APPOINTMENTS_TABLE = "appointments";
+
+function normalizePhone(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "").trim();
+}
+
+function normalizeText(value: unknown): string {
+  return String(value ?? "").trim();
+}
+
+export async function signInPatient(
+  hname: string,
+  input: { phone?: string; name?: string },
+) {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const parsed = splitPhoneNumber(input.phone);
+  const phone = parsed.phoneNumber;
+  const countryCode = parsed.countryCode;
+  const name = normalizeText(input.name);
+
+  if (!input.phone && !name) {
+    throw new ValidationError("Phone number is required.");
+  }
+
+  const result = input.phone
+    ? await pool.query(
+        `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+         WHERE (mobile = $1 AND (mobile_country_code = $2 OR mobile_country_code IS NULL OR mobile_country_code = '' OR $2 = ''))
+            OR (mobile_country_code || mobile) = $3
+            OR mobile = $3
+         LIMIT 1`,
+        [phone, countryCode, input.phone],
+      )
+    : await pool.query(
+        `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+         WHERE LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) = LOWER($1)
+         LIMIT 1`,
+        [name],
+      );
+
+  return {
+    exists: (result.rowCount ?? 0) > 0,
+    row: result.rows[0] ?? null,
+    patientId: result.rows[0]?.id ?? null,
+  };
+}
+
+export async function signUpPatient(
+  hname: string,
+  input: { phone?: string; name?: string; patient?: Record<string, unknown> },
+) {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const parsed = splitPhoneNumber(input.phone);
+  const phone = parsed.phoneNumber;
+  const countryCode = parsed.countryCode;
+  const name = normalizeText(input.name);
+
+  if (!input.phone && !name) {
+    throw new ValidationError("Phone number is required.");
+  }
+
+  const existing = await pool.query(
+    `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+     WHERE (mobile = $1 AND (mobile_country_code = $2 OR mobile_country_code IS NULL OR mobile_country_code = '' OR $2 = ''))
+        OR (mobile_country_code || mobile) = $3
+        OR mobile = $3
+     LIMIT 1`,
+    [phone, countryCode, input.phone],
+  );
+
+  if ((existing.rowCount ?? 0) > 0) {
+    throw new ConflictError("Phone number already exists.");
+  }
+
+  const patient = input.patient ?? {};
+  const resolvedPatientId = normalizeText(
+    patient.patientId || patient.patient_id,
+  );
+  const firstName = normalizeText(patient.firstName ?? patient.patientName);
+  const lastName = normalizeText(patient.lastName);
+  const fullName = `${firstName} ${lastName}`.trim();
+  const patientNameIsGenerated = await isColumnGenerated(
+    pool,
+    TABLE_NAME,
+    "patient_name",
+  );
+
+  const columns = [
+    "patient_id",
+    "first_name",
+    "last_name",
+    ...(patientNameIsGenerated ? [] : ["patient_name"]),
+    "dob",
+    "gender",
+    "address",
+    "country",
+    "state",
+    "city",
+    "zip_code",
+    "email",
+    "phone_office",
+    "phone_resi",
+    "mobile",
+    "mobile_country_code",
+    "hn_number",
+    "number_of_visits",
+    "last_visit_date_time",
+    "last_visit_doctor_name",
+    "profession",
+    "patient_type",
+    "preferred_payment_type",
+    "mediclaim_policy_available",
+    "policy_details",
+    "linked_patient_id",
+    "relationship_ship_linked_patient",
+    "active_from",
+    "inactive_from",
+    "inactive_reason",
+  ];
+
+  const params: unknown[] = [
+    resolvedPatientId || null,
+    firstName,
+    lastName,
+    ...(patientNameIsGenerated ? [] : [fullName]),
+    normalizeText(patient.dob) || null,
+    normalizeText(patient.gender),
+    normalizeText(patient.address),
+    normalizeText(patient.country),
+    normalizeText(patient.state),
+    normalizeText(patient.city),
+    normalizeText(patient.zipCode),
+    normalizeText(patient.email),
+    normalizeText(patient.phoneOffice),
+    normalizeText(patient.phoneResi),
+    phone,
+    countryCode,
+    normalizeText(patient.hnNumber),
+    patient.numberOfVisits ? Number(patient.numberOfVisits) : null,
+    normalizeText(patient.lastVisitDateTime) || null,
+    normalizeText(patient.lastVisitDoctorName),
+    normalizeText(patient.profession),
+    normalizeText(patient.patientType),
+    normalizeText(patient.preferredPaymentType),
+    normalizeText(patient.mediclaimPolicyAvailable),
+    normalizeText(patient.policyDetails),
+    normalizeText(patient.linkedPatientId),
+    normalizeText(patient.relationshipShipLinkedPatient),
+    normalizeText(patient.activeFrom) || null,
+    normalizeText(patient.inactiveFrom) || null,
+    normalizeText(patient.inactiveReason),
+  ];
+
+  const placeholders = params.map((_, idx) => `$${idx + 1}`).join(",");
+  const inserted = await pool.query(
+    `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+     VALUES (${placeholders})
+     RETURNING *`,
+    params,
+  );
+
+  return {
+    exists: true,
+    row: inserted.rows[0],
+    patientId: inserted.rows[0]?.id ?? null,
+  };
+}
+
+export async function listFamilyMembers(
+  hname: string,
+  parentPhoneRaw: string | null,
+  parentNameRaw: string | null,
+) {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const parentPhone = normalizePhone(parentPhoneRaw);
+  const parentName = normalizeText(parentNameRaw);
+
+  if (!parentPhone && !parentName) {
+    return [];
+  }
+
+  const result = parentPhone
+    ? await pool.query(
+        `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE linked_patient_id = $1 ORDER BY created_at DESC`,
+        [parentPhone],
+      )
+    : await pool.query(
+        `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE LOWER(linked_patient_id) = LOWER($1) ORDER BY created_at DESC`,
+        [parentName],
+      );
+
+  return result.rows ?? [];
+}
+
+export async function updatePatientProfile(
+  hname: string,
+  input: {
+    phone?: string;
+    name?: string;
+    id?: number;
+    patient?: Record<string, unknown>;
+  },
+) {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const phone = normalizePhone(input.phone);
+  const name = normalizeText(input.name);
+  const id = Number(input.id);
+  const patient = input.patient ?? {};
+
+  if (!phone && !name && !Number.isInteger(id)) {
+    throw new ValidationError("Phone number is required.");
+  }
+
+  const existing = Number.isInteger(id)
+    ? await pool.query(
+        `SELECT id, patient_id FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
+        [id],
+      )
+    : phone
+      ? await pool.query(
+          `SELECT id, patient_id FROM ${quoteIdentifier(TABLE_NAME)} WHERE mobile = $1 LIMIT 1`,
+          [phone],
+        )
+      : await pool.query(
+          `SELECT id, patient_id FROM ${quoteIdentifier(TABLE_NAME)}
+           WHERE LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) = LOWER($1)
+           LIMIT 1`,
+          [name],
+        );
+
+  if ((existing.rowCount ?? 0) === 0) {
+    throw new NotFoundError("Patient not found.");
+  }
+
+  let resolvedPatientId = normalizeText(patient.patientId || patient.patient_id);
+  if (!resolvedPatientId) {
+    resolvedPatientId = String(existing.rows[0]?.patient_id ?? "").trim();
+  }
+
+  const firstName = normalizeText(patient.firstName ?? patient.patientName);
+  const lastName = normalizeText(patient.lastName);
+  const fullName = `${firstName} ${lastName}`.trim();
+  const patientNameIsGenerated = await isColumnGenerated(
+    pool,
+    TABLE_NAME,
+    "patient_name",
+  );
+
+  const assignments = [
+    "patient_id = $1",
+    "first_name = $2",
+    "last_name = $3",
+    "dob = $4",
+    "gender = $5",
+    "address = $6",
+    "country = $7",
+    "state = $8",
+    "city = $9",
+    "zip_code = $10",
+    "email = $11",
+    "phone_office = $12",
+    "phone_resi = $13",
+    "hn_number = $14",
+    "number_of_visits = $15",
+    "last_visit_date_time = $16",
+    "last_visit_doctor_name = $17",
+    "profession = $18",
+    "patient_type = $19",
+    "preferred_payment_type = $20",
+    "mediclaim_policy_available = $21",
+    "policy_details = $22",
+    "linked_patient_id = $23",
+    "relationship_ship_linked_patient = $24",
+    "active_from = $25",
+    "inactive_from = $26",
+    "inactive_reason = $27",
+    ...(patientNameIsGenerated ? [] : ["patient_name = $29"]),
+  ];
+
+  const whereExpr = Number.isInteger(id)
+    ? "id = $28"
+    : phone
+      ? "mobile = $28"
+      : "LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) = LOWER($28)";
+
+  const values: unknown[] = [
+    resolvedPatientId || null,
+    firstName,
+    lastName,
+    normalizeText(patient.dob) || null,
+    normalizeText(patient.gender),
+    normalizeText(patient.address),
+    normalizeText(patient.country),
+    normalizeText(patient.state),
+    normalizeText(patient.city),
+    normalizeText(patient.zipCode),
+    normalizeText(patient.email),
+    normalizeText(patient.phoneOffice),
+    normalizeText(patient.phoneResi),
+    normalizeText(patient.hnNumber),
+    patient.numberOfVisits ? Number(patient.numberOfVisits) : null,
+    normalizeText(patient.lastVisitDateTime) || null,
+    normalizeText(patient.lastVisitDoctorName),
+    normalizeText(patient.profession),
+    normalizeText(patient.patientType),
+    normalizeText(patient.preferredPaymentType),
+    normalizeText(patient.mediclaimPolicyAvailable),
+    normalizeText(patient.policyDetails),
+    normalizeText(patient.linkedPatientId),
+    normalizeText(patient.relationshipShipLinkedPatient),
+    normalizeText(patient.activeFrom) || null,
+    normalizeText(patient.inactiveFrom) || null,
+    normalizeText(patient.inactiveReason),
+    Number.isInteger(id) ? id : phone || name,
+    ...(patientNameIsGenerated ? [] : [fullName]),
+  ];
+
+  const updated = await pool.query(
+    `UPDATE ${quoteIdentifier(TABLE_NAME)}
+     SET ${assignments.join(", ")}, updated_at = NOW()
+     WHERE ${whereExpr}
+     RETURNING *`,
+    values,
+  );
+
+  return {
+    exists: true,
+    row: updated.rows[0] ?? null,
+    patientId: updated.rows[0]?.id ?? null,
+  };
+}
+
+export async function deletePatientById(
+  hname: string,
+  id: number,
+): Promise<void> {
+  if (!Number.isInteger(id)) {
+    throw new ValidationError("Record id is required.");
+  }
+
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const result = await pool.query(
+    `DELETE FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 RETURNING id`,
+    [id],
+  );
+
+  if ((result.rowCount ?? 0) === 0) {
+    throw new NotFoundError("Patient not found.");
+  }
+}
+
+export async function searchPatients(hname: string, queryText: string) {
+  const q = queryText.trim();
+  if (!q) {
+    return [];
+  }
+
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const result = await pool.query(
+    `SELECT patient_id, first_name, last_name, patient_name, mobile, phone_office, phone_resi, dob, patient_type
+     FROM ${quoteIdentifier(TABLE_NAME)}
+     WHERE
+       LOWER(COALESCE(patient_id, '')) LIKE LOWER($1)
+        OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') LIKE '%' || regexp_replace($2, '\\D', '', 'g') || '%'
+        OR regexp_replace($2, '\\D', '', 'g') LIKE '%' || regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')
+       OR LOWER(COALESCE(first_name, '')) LIKE LOWER($3)
+       OR LOWER(COALESCE(last_name, '')) LIKE LOWER($3)
+       OR LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) LIKE LOWER($3)
+       OR LOWER(COALESCE(patient_name, '')) LIKE LOWER($3)
+     ORDER BY patient_id
+     LIMIT 20`,
+    [`${q}%`, `${q}%`, `%${q}%`],
+  );
+
+  return result.rows;
+}
+
+export async function getPatientRecords(
+  hname: string,
+  filters: {
+    page?: number;
+    pageSize?: number;
+    doctor?: string;
+    department?: string;
+    search?: string;
+    patientName?: string;
+  },
+) {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const page = Math.max(1, Number(filters.page ?? 1));
+  const pageSize = Math.max(1, Math.min(100, Number(filters.pageSize ?? 10)));
+  const doctor = filters.doctor ?? "";
+  const department = filters.department ?? "";
+  const search = filters.search ?? "";
+  const patientNameFilter = filters.patientName ?? "";
+  const offset = (page - 1) * pageSize;
+
+  if (patientNameFilter) {
+    const sql = `
+      SELECT
+        a.id as app_id,
+        a.appointment_date,
+        a.appointment_time,
+        a.doctor as app_doctor,
+        a.department as app_department,
+        a.status as app_status,
+        a.patient_name as app_patient_name,
+        a.patient_id as app_patient_id,
+        c.id as consultation_id,
+        c.status as consultation_status,
+        v.id as vitals_id,
+        v.height_cm,
+        v.weight_kg,
+        v.temperature,
+        v.pulse_rate,
+        v.respiratory_rate,
+        v.systolic_bp,
+        v.diastolic_bp,
+        v.spo2,
+        v.blood_sugar,
+        v.bmi,
+        v.remarks as vitals_remarks,
+        EXISTS(SELECT 1 FROM ${quoteIdentifier("pharmacy_dispensing")} ph WHERE ph.token_number = a.id::text) as has_pharmacy,
+        c.*
+      FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+      LEFT JOIN ${quoteIdentifier(CONSULTATION_TABLE)} c ON a.id = (CASE WHEN c.token_number ~ '^[0-9]+$' THEN CAST(c.token_number AS BIGINT) ELSE NULL END)
+      LEFT JOIN ${quoteIdentifier("vitals")} v ON (v.appointment_id = a.id OR (v.appointment_id IS NULL AND v.patient_id = a.patient_id))
+      WHERE a.patient_name = $1
+      ORDER BY a.appointment_date DESC, a.appointment_time DESC
+    `;
+    const result = await pool.query(sql, [patientNameFilter]);
+    return { rows: result.rows };
+  }
+
+  const values: unknown[] = [];
+  let whereClause = "WHERE 1=1";
+
+  if (doctor) {
+    values.push(doctor);
+    whereClause += ` AND a.doctor = $${values.length}`;
+  }
+  if (department) {
+    values.push(department);
+    whereClause += ` AND a.department = $${values.length}`;
+  }
+  if (search) {
+    values.push(`%${search.toLowerCase()}%`);
+    whereClause += ` AND (LOWER(a.patient_name) LIKE $${values.length} OR LOWER(COALESCE(a.patient_id, '')) LIKE $${values.length})`;
+  }
+
+  const countResult = await pool.query<{ total: string }>(
+    `SELECT COUNT(DISTINCT a.patient_name) as total
+     FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+     ${whereClause}`,
+    values,
+  );
+  const totalCount = Number(countResult.rows[0]?.total ?? 0);
+
+  const mainResult = await pool.query(
+    `SELECT
+       a.patient_name,
+       MAX(a.patient_id) as patient_id,
+       MAX(a.patient_phone) as patient_phone,
+       COUNT(a.id) as total_visits,
+       MAX(a.appointment_date) as last_visit,
+       MAX(a.department) as department,
+       MAX(a.status) as last_appointment_status,
+       MAX(a.patient_type) as patient_type
+     FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+     ${whereClause}
+     GROUP BY a.patient_name
+     ORDER BY last_visit DESC, a.patient_name ASC
+     LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+    [...values, pageSize, offset],
+  );
+
+  return {
+    rows: mainResult.rows,
+    totalCount,
+    page,
+    pageSize,
+  };
+}

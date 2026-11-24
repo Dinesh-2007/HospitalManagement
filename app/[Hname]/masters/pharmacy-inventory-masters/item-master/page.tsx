@@ -6,6 +6,7 @@ import {
   MastersFormPage,
   type MastersFormField,
 } from "../../../../../components/masters-form-page";
+import { fetchFormRows } from "@/lib/api";
 
 export default function ItemMasterPage() {
   const params = useParams();
@@ -21,20 +22,8 @@ export default function ItemMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/item_category_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "item_category_master");
+        const options = rows
           .map((row) => String(row.group_name ?? row.groupName ?? "").trim())
           .filter(Boolean);
 
@@ -54,20 +43,8 @@ export default function ItemMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/uom_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "uom_master");
+        const options = rows
           .map((row) => {
             const code = String(row.uom_code ?? row.uomCode ?? "").trim();
             const description = String(
@@ -98,20 +75,8 @@ export default function ItemMasterPage() {
       }
 
       try {
-        const response = await fetch(`/api/${hname}/forms/manufacturer_master`, {
-          method: "GET",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data = (await response.json()) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-
-        const options = (data.rows ?? [])
+        const rows = await fetchFormRows<Record<string, unknown>>(hname, "manufacturer_master");
+        const options = rows
           .map((row) => {
             const code = String(
               row.manufacturer_code ?? row.manufacturerCode ?? "",

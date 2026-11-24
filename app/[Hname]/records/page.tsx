@@ -6,6 +6,7 @@ import { getCurrentUserRole } from "../../actions/user";
 import { DatePicker } from "../../../components/date-picker";
 import { tableNameFromCardTitle } from "../../../lib/master-form-table";
 import { useHospitalCurrency } from "../../../components/context/HospitalCurrencyContext";
+import { apiRequest, fetchBillingHistory, fetchPatientRecords as fetchPatientRecordsApi, tenantApiUrl } from "@/lib/api";
 
 type RawRow = Record<string, unknown>;
 type ConsultationRow = {
@@ -143,9 +144,10 @@ function StepTracer({ row }: { row: ConsultationRow }) {
 }
 
 async function loadRows(hname: string, path: string): Promise<RawRow[]> {
-    const res = await fetch(`/api/${encodeURIComponent(hname)}${path}`, { cache: "no-store" });
-    const data = (await res.json()) as { rows?: RawRow[]; error?: string };
-    if (!res.ok) throw new Error(data.error ?? "Failed to load.");
+    const data = await apiRequest<{ rows?: RawRow[] }>(
+        tenantApiUrl(hname, path),
+        { cache: "no-store" },
+    );
     return data.rows ?? [];
 }
 
@@ -223,12 +225,44 @@ interface DetailPanelProps {
     onClose: () => void;
 }
 
+interface PharmacyRecordRow {
+    medicine_lines?: string;
+    billing_amount?: number | string;
+    payment_status?: string;
+    created_at?: string;
+}
+
+interface BillingInvoiceRow {
+    id?: number | string;
+    invoice_number?: string;
+    billing_type?: string;
+    category?: string;
+    subtotal?: number | string;
+    tax_amount?: number | string;
+    discount_amount?: number | string;
+    payable_amount?: number | string;
+    total_amount?: number | string;
+    payment_status?: string;
+    payment_method?: string;
+    transaction_id?: string;
+    created_at?: string;
+}
+
+interface PatientSummaryRow {
+    patient_name: string;
+    patient_phone?: string;
+    patient_id?: string;
+    patient_type?: string;
+    total_visits?: number | string;
+    last_visit?: string;
+}
+
 function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
     const [tab, setTab] = useState<DetailTab>("Patient Details");
     const [vitalsData, setVitalsData] = useState<VitalsRow | null>(null);
     const [historyRows, setHistoryRows] = useState<AppointmentRow[]>([]);
-    const [pharmacyRecords, setPharmacyRecords] = useState<any[]>([]);
-    const [billingRecords, setBillingRecords] = useState<any[]>([]);
+    const [pharmacyRecords, setPharmacyRecords] = useState<PharmacyRecordRow[]>([]);
+    const [billingRecords, setBillingRecords] = useState<BillingInvoiceRow[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const { formatCurrency } = useHospitalCurrency();
 
@@ -245,7 +279,10 @@ function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
             const [histRes, pharmRes, billingRes] = await Promise.all([
                 patientIdentifier ? loadRows(hname, `/appointments?patientId=${encodeURIComponent(patientIdentifier)}`) : Promise.resolve([]),
                 appointmentId ? loadRows(hname, `/forms/pharmacy_dispensing?token_number=${encodeURIComponent(appointmentId)}`) : Promise.resolve([]),
-                fetch(`/api/${encodeURIComponent(hname)}/billing?action=history&patientName=${encodeURIComponent(row.patientDetails || "")}&patientPhone=${encodeURIComponent(String(phone))}`).then(r => r.json().catch(() => ({})))
+                fetchBillingHistory<BillingInvoiceRow>(hname, {
+                    patientName: row.patientDetails || "",
+                    patientPhone: String(phone),
+                }).catch(() => ({ invoices: [] }))
             ]);
 
             setHistoryRows(histRes as AppointmentRow[]);
@@ -259,12 +296,14 @@ function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
     }, [hname, appointmentId, patientIdentifier, row]);
 
     useEffect(() => {
-        if (row.vitals) {
-            setVitalsData(row.vitals);
-        }
-    }, [row.vitals]);
-
-    useEffect(() => { void fetchDetails(); }, [fetchDetails]);
+        const t = window.setTimeout(() => {
+            if (row.vitals) {
+                setVitalsData(row.vitals);
+            }
+            void fetchDetails();
+        }, 0);
+        return () => window.clearTimeout(t);
+    }, [row.vitals, fetchDetails]);
 
     // Prevent body scroll when panel is open
     useEffect(() => {
@@ -364,7 +403,7 @@ function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
                                     <InfoField label="Appointment / Token" value={(() => {
                                         if (!row.tokenNumber) return undefined;
                                         const isWalkInPatient = String(row.patientType).toLowerCase() === "walk-in" || String(row.patientType).toLowerCase() === "walk in" || String(row.patientType).toLowerCase() === "walk-id";
-                                        const d = row.updatedAt || row.createdAt || (row as any).appointment_date;
+                                        const d = row.updatedAt || row.createdAt || (row as ConsultationRow & { appointment_date?: string }).appointment_date;
                                         const dateCompact = d ? String(d).slice(0, 10).replace(/-/g, "") : "";
                                         return isWalkInPatient
                                             ? (dateCompact ? `WK-${dateCompact}-${String(row.tokenNumber).padStart(4, "0")}` : `WK-${String(row.tokenNumber).padStart(4, "0")}`)
@@ -425,15 +464,16 @@ function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
                                                         try {
                                                             const parsed = JSON.parse(row.screeningImaging || "[]");
                                                             if (Array.isArray(parsed)) {
-                                                                const mapped = parsed.map((item: any): { name: string; notes: string; fileName?: string; fileData?: string } | null => {
+                                                                const mapped = parsed.map((item: unknown): { name: string; notes: string; fileName?: string; fileData?: string } | null => {
                                                                     if (typeof item === "string") {
                                                                         return { name: item, notes: "", fileName: "", fileData: "" };
                                                                     } else if (item && typeof item === "object") {
+                                                                        const rec = item as Record<string, unknown>;
                                                                         return {
-                                                                            name: String(item.name || item.type || ""),
-                                                                            notes: String(item.notes || ""),
-                                                                            fileName: item.fileName ? String(item.fileName) : "",
-                                                                            fileData: item.fileData ? String(item.fileData) : ""
+                                                                            name: String(rec.name || rec.type || ""),
+                                                                            notes: String(rec.notes || ""),
+                                                                            fileName: rec.fileName ? String(rec.fileName) : "",
+                                                                            fileData: rec.fileData ? String(rec.fileData) : ""
                                                                         };
                                                                     }
                                                                     return null;
@@ -542,7 +582,7 @@ function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
                                                             <tr key={i} className="hover:bg-gray-50/50 transition">
                                                                 <td className="px-4 py-3">
                                                                     <div className="space-y-1">
-                                                                        {medicines.map((m: any, j: number) => (
+                                                                        {(medicines as Array<{ medicineName?: string; receivedQty?: number | string }>).map((m, j: number) => (
                                                                             <div key={j} className="text-gray-700 dark:text-gray-300">
                                                                                 • {m.medicineName} (Qty: {m.receivedQty})
                                                                             </div>
@@ -703,7 +743,7 @@ export default function RecordsPage() {
     const [pageSize, setPageSize] = useState(10);
     const [totalCount, setTotalCount] = useState(0);
 
-    const [rows, setRows] = useState<any[]>([]); // Unique Patients
+    const [rows, setRows] = useState<PatientSummaryRow[]>([]); // Unique Patients
     const [visitRows, setVisitRows] = useState<ConsultationRow[]>([]); // Visits for a patient
     const [isLoadingRows, setIsLoadingRows] = useState(false);
     const [isLoadingVisits, setIsLoadingVisits] = useState(false);
@@ -749,11 +789,13 @@ export default function RecordsPage() {
             setIsLoadingRows(true);
             setErrorMessage("");
             try {
-                const url = `/patient-records?page=${page}&pageSize=${pageSize}&department=${encodeURIComponent(selectedDept)}&doctor=${encodeURIComponent(selectedDoctor)}`;
-                const res = await fetch(`/api/${encodeURIComponent(hname)}${url}`, { cache: "no-store" });
-                const data = await res.json();
+                const data = await fetchPatientRecordsApi<PatientSummaryRow>(hname, {
+                    page,
+                    pageSize,
+                    department: selectedDept,
+                    doctor: selectedDoctor,
+                });
                 if (cancelled) return;
-                if (!res.ok) throw new Error(data.error || "Failed to load patient records.");
 
                 setRows(data.rows || []);
                 setTotalCount(data.totalCount || 0);
@@ -773,9 +815,7 @@ export default function RecordsPage() {
         setSelectedPatientName(pName);
         setViewMode("visits");
         try {
-            const res = await fetch(`/api/${encodeURIComponent(hname)}/patient-records?patientName=${encodeURIComponent(pName)}`, { cache: "no-store" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Failed to load visits.");
+            const data = await fetchPatientRecordsApi<RawRow>(hname, { patientName: pName });
             setVisitRows(data.rows.map(normalizeRow));
         } catch (err) {
             setErrorMessage(err instanceof Error ? err.message : "Failed to load visits.");
@@ -980,7 +1020,7 @@ export default function RecordsPage() {
                                         </thead>
                                         <tbody className="divide-y divide-gray-100">
                                             {visitRows.map((row, i) => {
-                                                const d = row.updatedAt || row.createdAt || (row as any).appointment_date;
+                                                const d = row.updatedAt || row.createdAt || (row as ConsultationRow & { appointment_date?: string }).appointment_date;
                                                 return (
                                                     <tr
                                                         key={`${row.id || "v"}-${i}`}
