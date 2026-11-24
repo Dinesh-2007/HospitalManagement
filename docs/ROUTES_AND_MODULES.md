@@ -48,12 +48,12 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 - `/bed-management/reports` (`reports/page.tsx`) — Bed occupancy, transfer audit & revenue reports
 
 ### Dynamic Masters (`app/[Hname]/masters/`)
-All master screens are driven by `lib/navigation.ts` (`mastersData`) and rendered via `components/masters-form-page.tsx`:
+Most master screens are driven by `lib/navigation.ts` (`mastersData`) and rendered via `components/masters-form-page.tsx`, while `consultant-doctor-schedule` uses a custom schedule CRUD page:
 - `app/[Hname]/masters/page.tsx` & `[subgroup]/page.tsx` — Category/subgroup index cards.
 - **Accounts & Finance**: `account-type`, `bank-master`, `credit-card-type-master`, `currency`, `ledger-master`, `ledger-type`, `pay-mode`, `payment-terms`, `reason`, `sub-ledger-master`.
 - **Administrative & General**: `holiday-master`, `holiday-type`, `medical-certificate`, `reason`, `relationship`.
 - **Clinical**: `allergy`, `disease`, `medicine-usage`, `patient-details`, `patient-type`, `symptoms`.
-- **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule`, `department-master`.
+- **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule` (custom schedule CRUD page with date-range day auto-detection, time window/slot calculation, and live schedule summary backed by `@/lib/api` form helpers for `consultant_doctor_schedule` and `consultant_doctor_master`), `department-master`.
 - **Lab & Hospital Facility**: `bed`, `bed-type`, `building-master`, `equipment-master`, `floor-master`, `lab`, `medicine-usage`, `operation-theater`, `room-master`, `room-purpose`, `room-type`, `ward`.
 - **Pharmacy & Inventory**: `assets`, `hospital-master`, `item-category`, `item-master`, `item-uom`, `manufacturer`, `medical-certificate`, `medicine-usage`, `service`, `warehouse-master`.
 

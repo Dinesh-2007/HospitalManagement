@@ -26,6 +26,7 @@ This document summarizes the cleanup, security hardening, bug fixes, and archite
 - **Legacy Generated Column Compatibility**: Added `isColumnGenerated` (`lib/db/helpers.ts`) so `patient_registration` writes handle legacy tenant DBs where `patient_name` is `GENERATED ALWAYS` as well as newer schemas.
 - **Navigation & Dead Routes**: Fixed broken links in `lib/navigation.ts` and removed 12 duplicate stub non-`[Hname]` app route trees, unused components/SVGs (`PageBreadCrumb.tsx`, `patient-profile-menu.tsx`, `lib/db.js`), root scratch files, and a bogus `"tsc": "^2.0.4"` package dependency that shadowed TypeScript's `tsc`.
 - **Next.js 16 & React 19 Compliance**: Migrated deprecated `middleware.ts` to `proxy.ts`, ensured async `params` handling, and fixed all TypeScript (`tsc --noEmit`) and ESLint (`react-hooks/set-state-in-effect`, `static-components`, `immutability`, `refs`, `no-explicit-any`) errors across the codebase.
+- **Merged Feature Adaptation (`1e3036b`)**: Preserved the custom `consultant-doctor-schedule` CRUD UI (date-range day auto-detection, time-window & slot-per-day summary calculations, schedule table/edit/delete) while adapting all data calls to `@/lib/api` (`fetchFormRows`, `createFormRow`, `updateFormRow`, `deleteFormRow`), fixing tenant-scoped navigation links and React 19 hook rules.
 
 ---
 
