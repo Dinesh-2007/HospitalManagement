@@ -26,8 +26,8 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 
 | Function | Purpose |
 | --- | --- |
-| `ensureMainSchema(pool)` | Initializes Main DB (`hospitals` table + timezone/currency/country columns). Cached on `globalThis.__hsmsMainSchemaPromise`. |
-| `ensureTenantSchema(pool, hospitalName)` | Initializes all static tenant schemas (`users`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`) once per process per tenant key. |
+| `ensureMainSchema(pool)` | Initializes Main DB (`hospitals`, `super_admins`, `tenant_settings`, `tenant_feature_gates`, `page_groups`). Cached on `globalThis.__hsmsMainSchemaPromise`. |
+| `ensureTenantSchema(pool, hospitalName)` | Initializes all static tenant schemas (`users`, `rbac`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`) once per process per tenant key. |
 | `ensureDynamicMasterTable(pool, tenantKey, tableName, fields)` | Creates/evolves dynamic master & entry tables from field schemas, cached by `${tenantKey}:${tableName}:${fieldSignature}`. |
 
 ---
@@ -35,6 +35,10 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 ## 3. Main Database Schema (`lib/db/schema/main.ts`)
 
 - **`hospitals`**: `id`, `hospital_name`, `admin_mail`, `creator_name`, `site_name` (`UNIQUE`), `phone_number`, `country`, `timezone` (default `'Asia/Kolkata'`), `currency_code` (default `'INR'`), `currency_name` (default `'Indian Rupee'`), `currency_symbol` (default `'₹'`), `created_at`.
+- **`super_admins`**: `id`, `username` (`UNIQUE`), `password_hash`, `created_at`.
+- **`tenant_settings`**: `site_name` (`PRIMARY KEY REFERENCES hospitals(site_name) ON DELETE CASCADE`), `is_enabled` (default `TRUE`), `max_users`, `notes`, `updated_at`.
+- **`tenant_feature_gates`**: `id`, `site_name` (`REFERENCES hospitals(site_name) ON DELETE CASCADE`), `page_key` (`UNIQUE(site_name, page_key)`), indexed on `idx_tenant_feature_gates_site_name`.
+- **`page_groups`**: `id`, `name` (`UNIQUE`), `description`, `page_keys` (`TEXT[]`), `created_at`.
 
 ---
 
@@ -43,6 +47,7 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 | Schema Module | Tables / Sequences | Key Notes |
 | --- | --- | --- |
 | `lib/db/schema/users.ts` | `users` (`id`, `username` UNIQUE, `password` bcrypt hash, `role`, `created_at`) | Default admin seeded during tenant creation |
+| `lib/db/schema/rbac.ts` | `roles`, `role_page_permissions`, `user_page_overrides`, `users.role_id` | Stores custom tenant roles, per-role page keys, and per-user additive overrides; indexes on `role_id` and `user_id` |
 | `lib/db/schema/patients.ts` | `patient_registration` (`patient_id` UNIQUE, `first_name`, `last_name`, `patient_name`, `dob`, `gender`, `mobile` UNIQUE, `mobile_country_code`, `linked_patient_id`, `relationship_ship_linked_patient`, demographics, visit counters) | `linked_patient_id` links dependent family members |
 | `lib/db/schema/appointments.ts` | `appointments`, `appointment_transfer_history`, `patient_notifications`, `appointment_audit_logs` | Partial unique index `appointments_unique_slot_idx` on `(appointment_date, department, doctor, appointment_time)` for active statuses (`Scheduled`, `Rescheduled`, `Checked In`, `Vitals`, `Conslt`, `Lab`, `Pharmacy`, `Completed`) |
 | `lib/db/schema/clinical.ts` | `vitals`, `doctor_profile`, `patient_care_plan_execution`, `doctor_consultation_entry` (extra columns `rno`, `care_plans`, `billing_status` when created) | Drops legacy unique constraint on `vitals.patient_id` so patients have per-visit vitals |

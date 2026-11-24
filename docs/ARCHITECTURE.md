@@ -41,19 +41,30 @@ PostgreSQL (Main DB + one Tenant DB per hospital)
 
 ---
 
-## 3. Authentication & Request Interception (`proxy.ts` + `lib/auth/session.ts`)
+## 3. Authentication, RBAC & SuperAdmin Gates (`proxy.ts`, `lib/auth/session.ts`, `lib/auth/jwt.ts`)
 
-Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async function proxy(request)`). HSMS uses **Web Crypto (`globalThis.crypto.subtle`) HMAC-SHA256 signed tokens** stored in `HttpOnly`, `SameSite=Lax` cookies (`secure` when `NODE_ENV === "production"`), making tokens verifiable in both Next.js Proxy and Node Route Handlers/Server Actions.
+Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async function proxy(request)`). HSMS uses **Web Crypto (`globalThis.crypto.subtle`) HMAC-SHA256 signed tokens** stored in `HttpOnly`, `SameSite=Lax` cookies (`secure` when `NODE_ENV === "production"`), verifiable in both Proxy and Node handlers. Signing helpers live in `lib/auth/crypto.ts` (reading `AUTH_SECRET`, with `RBAC_JWT_SECRET` fallback).
 
 ### Cookie Types
 - **Staff session cookie**: `auth_<sanitized_hname>` (`kind: "staff"`, payload `{ kind, username, hname, role, exp }`, 7-day TTL). Issued by `loginAction` (`app/actions/auth.ts`).
+- **User permissions JWT cookie**: `perms_<sanitized_hname>` (`PermissionPayload`: `{ sub, pages, iat, exp }`, `["*"]` for admins or union of role permissions + user overrides). Verified in `proxy.ts` via `verifyPermissionJWT`.
+- **Tenant feature gates JWT cookie**: `tgates_<sanitized_hname>` (`PermissionPayload`: `pages = ["*"]` for unrestricted tenants, or SuperAdmin-configured allowed page keys).
+- **SuperAdmin session cookie**: `super_admin_session` (HMAC JWT with `pages: ["__super_admin__"]`, 24-hour JWT expiry, 8-hour cookie maxAge). Issued by `POST /api/super-admin/auth`.
 - **Patient session cookie**: `patient_auth_<sanitized_hname>` (`kind: "patient"`, payload `{ kind, patientId, phone, name, hname, exp }`, 7-day TTL). Issued on sign-in/sign-up by `POST /api/[Hname]/patient-auth`.
 
-### Tenant Scope & Route Protection (`proxy.ts`)
-- **Global public routes**: `/`, `/create-account`, `/_next/*`, static files, `/api/*` (API routes perform their own token verification).
-- **Public tenant routes (`PUBLIC_TENANT_ROUTES`)**: `/{Hname}/book-appointment`, `/{Hname}/patient-login`, `/{Hname}/patient-dashboard`, `/{Hname}/patient-book-appointment`.
+### Tenant Scope, Feature Gates & RBAC Enforcement (`proxy.ts`)
+- **Global public routes**: `/`, `/create-account`, `/SuperAdmin/login`, `/_next/*`, static files, `/api/*` (API routes verify auth guards via `lib/auth/session.ts` & `lib/auth/admin.ts`).
+- **SuperAdmin routes (`/SuperAdmin/*`)**: Require valid `super_admin_session`; unauthenticated requests redirect to `/SuperAdmin/login`.
+- **Public tenant routes (`PUBLIC_TENANT_ROUTES`)**: `/{Hname}/book-appointment`, `/{Hname}/patient-login`, `/{Hname}/patient-dashboard`, `/{Hname}/patient-book-appointment`, `/{Hname}/access-denied`, `/{Hname}/feature-unavailable`.
 - **Patient portal routes (`PATIENT_PORTAL_ROUTES`)**: `/{Hname}/patient-appointments`, `/{Hname}/patient-profile`, `/{Hname}/manage-family`. Require either a valid **staff** cookie OR a valid **patient** cookie matching `hname`; otherwise redirect to `/{Hname}/patient-login`.
-- **All other `/{Hname}/*` routes**: Require a valid HMAC-verified **staff** cookie whose `payload.hname` matches the URL tenant (`hname`), preventing cross-tenant cookie reuse. Unauthenticated or invalid tokens redirect to `/{Hname}`.
+- **Staff tenant routes (`/{Hname}/*`)**:
+  1. Verify `auth_<hname>` (`verifySessionToken`) and `perms_<hname>` (`verifyPermissionJWT`); missing/expired tokens redirect to `/{Hname}`.
+  2. For non-core-admin routes (everything except `/manage-users` and `/settings`), enforce `tgates_<hname>` (`isPathPermitted`); licensed gaps redirect to `/{Hname}/feature-unavailable?path=...`.
+  3. Enforce user-level RBAC: `/manage-users` and `/settings` require `permPayload.pages.includes("*")`; other routes require `isPathPermitted(permPayload, subPath)` or redirect to `/{Hname}/access-denied?path=...`.
+
+### Client RBAC Filtering (`RBACContext` + `PAGE_REGISTRY`)
+- `lib/page-registry.ts` defines the canonical list of tenant page keys (`PAGE_REGISTRY`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
+- `components/context/RBACContext.tsx` loads `/api/[Hname]/my-permissions` via `fetchMyPermissions` and exposes `canAccess(pageKey)` to `components/sidebar.tsx` (filtering navigation entries), `app/[Hname]/settings/page.tsx`, and `app/[Hname]/manage-users/page.tsx`.
 
 ---
 

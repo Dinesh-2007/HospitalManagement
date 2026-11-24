@@ -1,5 +1,12 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  fromBase64Url,
+  getSigningSecret,
+  importHmacKey,
+  toBase64Url,
+} from "@/lib/auth/crypto";
+import { SUPER_ADMIN_COOKIE, verifySuperAdminJWT } from "@/lib/auth/jwt";
 
 export type SessionKind = "staff" | "patient";
 
@@ -23,68 +30,6 @@ export type PatientSessionPayload = {
 export type SessionPayload = StaffSessionPayload | PatientSessionPayload;
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
-const DEV_FALLBACK_SECRET = "hsms-dev-insecure-fallback-secret-change-me";
-
-declare global {
-  var __hsmsEphemeralSecret: string | undefined;
-  var __hsmsSecretWarned: boolean | undefined;
-}
-
-function getSigningSecret(): string {
-  const configured = process.env.AUTH_SECRET?.trim();
-  if (configured) {
-    return configured;
-  }
-
-  if (process.env.NODE_ENV === "production") {
-    if (!globalThis.__hsmsSecretWarned) {
-      globalThis.__hsmsSecretWarned = true;
-      console.error(
-        "[SECURITY] AUTH_SECRET environment variable is not set in production. Generating an ephemeral per-process secret; sessions will not survive restarts or multiple workers.",
-      );
-    }
-    if (!globalThis.__hsmsEphemeralSecret) {
-      const randomBytes = new Uint8Array(32);
-      globalThis.crypto.getRandomValues(randomBytes);
-      globalThis.__hsmsEphemeralSecret = Array.from(randomBytes, (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-    }
-    return globalThis.__hsmsEphemeralSecret;
-  }
-
-  return DEV_FALLBACK_SECRET;
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function fromBase64Url(input: string): Uint8Array {
-  const padded = input.replace(/-/g, "+").replace(/_/g, "/") +
-    "=".repeat((4 - (input.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-async function importHmacKey(secret: string): Promise<CryptoKey> {
-  const encoder = new TextEncoder();
-  return globalThis.crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
-}
 
 export function getAuthCookieName(hname: string): string {
   return `auth_${hname.replace(/[^a-zA-Z0-9]/g, "_")}`;
@@ -259,4 +204,22 @@ export async function requireStaffOrPatientAuth(
       { status: 401 },
     ),
   };
+}
+
+export async function getSuperAdminSession(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SUPER_ADMIN_COOKIE)?.value;
+  return verifySuperAdminJWT(token);
+}
+
+export async function requireSuperAdminAuth(): Promise<
+  { username: string } | { response: NextResponse }
+> {
+  const username = await getSuperAdminSession();
+  if (!username) {
+    return {
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  return { username };
 }

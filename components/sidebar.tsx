@@ -5,7 +5,6 @@ import { usePathname, useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NavigationSection } from "../lib/navigation";
 import { navigation } from "../lib/navigation";
-import { getCurrentUser, getCurrentUserRole } from "../app/actions/user";
 import {
   BoxCubeIcon,
   BoxIcon,
@@ -16,9 +15,11 @@ import {
   FolderIcon,
   GridIcon,
   GroupIcon,
+  SettingsIcon,
   UserCircleIcon,
 } from "./icons";
 import { useSidebar } from "./context/SidebarContext";
+import { useRBAC } from "./context/RBACContext";
 
 type OpenMap = Record<string, boolean>;
 
@@ -72,6 +73,10 @@ function getSectionIcon(title: string) {
       return <BoxCubeIcon />;
     case "Schedule":
       return <CalenderIcon />;
+    case "Manage Users":
+      return <GroupIcon />;
+    case "Settings":
+      return <SettingsIcon />;
     default:
       return <FolderIcon />;
   }
@@ -104,7 +109,6 @@ function SidebarItem({
   const isOpen = Boolean(openMap[nodeKey]);
   const icon = level === 0 ? getSectionIcon(node.title) : null;
 
-  // Build local href optionally injecting the [Hname] directory
   let localHref = node.href ?? "#";
   if (hname && hname !== "HSMS" && localHref.startsWith("/") && localHref !== "/") {
     localHref = `/${encodeURIComponent(hname)}${localHref}`;
@@ -178,6 +182,26 @@ function SidebarItem({
   );
 }
 
+function filterSectionsByAccess(
+  sections: NavigationSection[],
+  canAccess: (key: string) => boolean,
+  isAdmin: boolean,
+): NavigationSection[] {
+  const result: NavigationSection[] = [];
+  for (const section of sections) {
+    if (section.isAdminOnly && !isAdmin) continue;
+    if (section.items?.length) {
+      const visibleChildren = filterSectionsByAccess(section.items, canAccess, isAdmin);
+      if (visibleChildren.length > 0) {
+        result.push({ ...section, items: visibleChildren });
+      }
+    } else if (!section.href || canAccess(section.href)) {
+      result.push(section);
+    }
+  }
+  return result;
+}
+
 export function Sidebar() {
   const pathname = usePathname();
   const params = useParams();
@@ -189,26 +213,12 @@ export function Sidebar() {
       : pathname;
   const { isExpanded, isHovered, isMobileOpen, setIsHovered } = useSidebar();
   const isCompact = !isExpanded && !isHovered && !isMobileOpen;
+  const { isAdmin, canAccess } = useRBAC();
 
-  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (hname !== "HSMS") {
-      getCurrentUserRole(hname)
-        .then((role) => setCurrentUserRole(role ? role.toLowerCase() : null))
-        .catch(console.error);
-    }
-  }, [hname]);
-
-  const filteredNavigation = useMemo(() => {
-    return navigation.filter(nav => {
-      // Hide Manage Users for non-admin
-      if (nav.title === "Manage Users" && currentUserRole !== "admin") {
-        return false;
-      }
-      return true;
-    });
-  }, [currentUserRole]);
+  const filteredNavigation = useMemo(
+    () => filterSectionsByAccess(navigation, canAccess, isAdmin),
+    [canAccess, isAdmin],
+  );
 
   const initialOpen = useMemo(
     () => collectOpenKeys(filteredNavigation, normalizedPathname),

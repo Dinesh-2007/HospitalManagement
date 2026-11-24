@@ -15,11 +15,24 @@ All backend HTTP endpoints live under `app/api/`, delegate business logic to `li
 | `/api/[Hname]/doctor-profile` | `GET`, `POST` | `GET`: public (used on public booking profile modal); `POST`: `requireStaffAuth` | `lib/services/doctor-profile.service.ts` | `lib/api/clinical.ts` (`fetchDoctorProfile`, `saveDoctorProfile`) |
 | `/api/[Hname]/forms/[table]` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: allowlisted `PUBLIC_READONLY_MASTER_TABLES` are public; `patient_registration` uses `requireStaffOrPatientAuth`; all other tables & mutations use `requireStaffAuth` | `lib/services/forms.service.ts` | `lib/api/forms.ts` (`fetchFormRows`, `createFormRow`, `updateFormRow`, `deleteFormRow`) |
 | `/api/[Hname]/infrastructure` | `GET`, `POST` | `requireStaffAuth` | `lib/services/infrastructure.service.ts` (`queries`, `builder`, `operations`, `shared`) | `lib/api/infrastructure.ts` (`fetchInfrastructure`, `postInfrastructureAction`) |
-| `/api/[Hname]/manage-users` | `GET`, `POST`, `PUT`, `DELETE` | `requireStaffAuth` + `isTenantAdmin` (403 otherwise) | `lib/services/users.service.ts` | `lib/api/users.ts` (`fetchUsersApi`, `createUserApi`, `updateUserApi`, `deleteUserApi`) |
+| `/api/[Hname]/manage-users` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` (`requireStaffAuth` + `isTenantAdmin`, 403 otherwise) | `lib/services/users.service.ts` | `lib/api/users.ts` (`fetchUsersApi`, `createUserApi`, `updateUserApi`, `deleteUserApi`) |
+| `/api/[Hname]/my-permissions` | `GET` | `requireStaffAuth` | `lib/services/rbac.service.ts` + `lib/services/super-admin.service.ts` | `lib/api/rbac.ts` (`fetchMyPermissions`) |
+| `/api/[Hname]/roles` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchRolesApi`, `createRoleApi`, `updateRoleApi`, `deleteRoleApi`) |
+| `/api/[Hname]/roles/[roleId]/permissions` | `GET`, `PUT` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchRolePermissionsApi`, `saveRolePermissionsApi`) |
+| `/api/[Hname]/user-overrides` | `GET`, `PUT` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchUserOverridesApi`, `saveUserOverridesApi`) |
 | `/api/[Hname]/patient-auth` | `POST` (`signin` / `signup`), `GET`, `PUT`, `DELETE` | `POST`: public (sets HMAC `patient_auth_<hname>` cookie on match/create); `GET`/`PUT`/`DELETE`: `requireStaffOrPatientAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`patientSignIn`, `patientSignUp`, `fetchFamilyMembers`, `updatePatient`, `deletePatient`) |
 | `/api/[Hname]/patient-records` | `GET` | `requireStaffAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`fetchPatientRecords`) |
 | `/api/[Hname]/patient-search` | `GET` | `requireStaffAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`searchPatients`) |
 | `/api/[Hname]/vitals` | `GET`, `POST` | `requireStaffAuth` | `lib/services/vitals.service.ts` | `lib/api/clinical.ts` (`fetchVitals`, `saveVitals`) |
+
+### SuperAdmin Endpoints (`app/api/super-admin/*`)
+| Endpoint | Methods | Auth Guard | Service Module | Frontend Client (`lib/api/*`) |
+| --- | --- | --- | --- | --- |
+| `/api/super-admin/auth` | `GET`, `POST`, `DELETE` | `POST`: credential check (bootstraps first SuperAdmin when count is 0, sets `super_admin_session` cookie); `DELETE`: clears cookie; `GET`: session status | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`superAdminLoginApi`, `superAdminLogoutApi`) |
+| `/api/super-admin/tenants` | `GET`, `POST` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`fetchSuperAdminTenantsApi`, `createSuperAdminTenantApi`) |
+| `/api/super-admin/tenants/[siteName]/features` | `GET`, `PUT` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`fetchTenantFeaturesApi`, `saveTenantFeaturesApi`) |
+| `/api/super-admin/tenants/[siteName]/settings` | `GET`, `PUT` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`saveTenantSettingsApi`) |
+| `/api/super-admin/page-groups` | `GET`, `POST`, `PUT`, `DELETE` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`fetchPageGroupsApi`, `createPageGroupApi`, `updatePageGroupApi`, `deletePageGroupApi`) |
 
 ### `PUBLIC_READONLY_MASTER_TABLES` (`lib/services/forms.service.ts`)
 Unauthenticated `GET /api/[Hname]/forms/[table]` is only allowed for:

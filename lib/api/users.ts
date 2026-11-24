@@ -10,7 +10,7 @@ export async function fetchUsersApi<T = Record<string, unknown>>(hname: string) 
 
 export async function createUserApi(
   hname: string,
-  body: { username: string; password: string; role: string },
+  body: { username: string; password: string; role: string; role_id?: number | null },
 ) {
   return apiRequest<{ ok: boolean }>(tenantApiUrl(hname, "/manage-users"), {
     method: "POST",
@@ -20,7 +20,7 @@ export async function createUserApi(
 
 export async function updateUserApi(
   hname: string,
-  body: { id: number; role: string; password?: string },
+  body: { id: number; role: string; role_id?: number | null; password?: string },
 ) {
   return apiRequest<{ ok: boolean }>(tenantApiUrl(hname, "/manage-users"), {
     method: "PUT",

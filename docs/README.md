@@ -20,14 +20,15 @@ Each hospital tenant runs under its own URL prefix `/{Hname}` and connects to an
 
 | Task | Primary Files to Touch |
 | --- | --- |
-| Change route protection or public vs. authenticated tenant routes | `proxy.ts`, `lib/auth/session.ts` |
-| Change staff login, password hashing, or session cookies | `app/actions/auth.ts`, `lib/services/users.service.ts`, `lib/auth/session.ts` |
+| Change route protection, RBAC, or SuperAdmin gates | `proxy.ts`, `lib/auth/session.ts`, `lib/auth/jwt.ts`, `lib/page-registry.ts` |
+| Change staff login, permission JWTs, or session cookies | `app/actions/auth.ts`, `lib/services/users.service.ts`, `lib/services/rbac.service.ts`, `lib/auth/session.ts`, `lib/auth/jwt.ts` |
+| Manage SuperAdmin SaaS tenants, feature gates & page groups | `app/SuperAdmin/*`, `app/api/super-admin/*`, `lib/services/super-admin.service.ts`, `lib/api/super-admin.ts` |
 | Add or alter a PostgreSQL table/column | `lib/db/schema/*.ts`, exported via `lib/db/schema/index.ts` |
 | Change DB connection pool or transaction handling | `lib/db/pool.ts` (re-exported by `lib/db.ts`) |
 | Add/change backend business logic (appointments, billing, check-in, etc.) | `lib/services/<domain>.service.ts` |
-| Expose a new HTTP endpoint or change HTTP status/validation | `app/api/[Hname]/<endpoint>/route.ts` + `lib/api/response.ts` |
+| Expose a new HTTP endpoint or change HTTP status/validation | `app/api/**`, `lib/validation/schemas.ts`, `lib/api/response.ts` |
 | Change frontend `fetch` base URL or client API calls | `lib/api/client.ts` (`NEXT_PUBLIC_API_BASE_URL`) & `lib/api/<domain>.ts` |
-| Add a new dynamic master form or change sidebar navigation | `lib/navigation.ts`, `lib/master-form-table.ts`, `components/masters-form-page.tsx` |
+| Add a new dynamic master form or change sidebar navigation | `lib/navigation.ts`, `lib/page-registry.ts`, `lib/master-form-table.ts`, `components/masters-form-page.tsx` |
 | Change hospital currency or timezone formatting | `lib/currency.ts`, `lib/timezone.ts`, `components/context/HospitalCurrencyContext.tsx`, `components/context/HospitalTimezoneContext.tsx` |
 | Modify bed/ward hierarchy or inpatient allocation/discharge | `lib/infrastructure.ts`, `lib/services/infrastructure/*.ts`, `app/[Hname]/bed-management/*` |
 

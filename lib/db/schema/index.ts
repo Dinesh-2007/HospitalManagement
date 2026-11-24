@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { getSafeDbName } from "@/lib/db/pool";
 import { ensureMainSchema as runMainSchema } from "@/lib/db/schema/main";
 import { ensureUsersSchema } from "@/lib/db/schema/users";
+import { ensureRbacSchema } from "@/lib/db/schema/rbac";
 import { ensurePatientsSchema } from "@/lib/db/schema/patients";
 import { ensureAppointmentsSchema } from "@/lib/db/schema/appointments";
 import { ensureClinicalSchema } from "@/lib/db/schema/clinical";
@@ -45,6 +46,7 @@ export async function ensureTenantSchema(
 
   const promise = (async () => {
     await ensureUsersSchema(pool);
+    await ensureRbacSchema(pool);
     await ensurePatientsSchema(pool);
     await ensureAppointmentsSchema(pool);
     await ensureClinicalSchema(pool);

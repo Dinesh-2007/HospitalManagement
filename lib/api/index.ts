@@ -9,3 +9,5 @@ export * from "./pharmacy";
 export * from "./users";
 export * from "./settings";
 export * from "./icd";
+export * from "./rbac";
+export * from "./super-admin";

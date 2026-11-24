@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import { requireTenantAdminAuth } from "@/lib/auth/admin";
 import { handleApiError } from "@/lib/api/response";
 import {
   createUser,
   deleteUser,
-  isTenantAdmin,
   listUsers,
   updateUserPasswordById,
   updateUserRoleById,
@@ -16,18 +15,6 @@ import {
   manageUsersUpdateSchema,
 } from "@/lib/validation/schemas";
 
-async function requireAdmin(hname: string) {
-  const auth = await requireStaffAuth(hname);
-  if ("response" in auth) return auth;
-  const admin = await isTenantAdmin(hname, auth.session.username);
-  if (!admin) {
-    return {
-      response: NextResponse.json({ error: "Unauthorized" }, { status: 403 }),
-    };
-  }
-  return auth;
-}
-
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ Hname: string }> },
@@ -35,7 +22,7 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireAdmin(hname);
+    const auth = await requireTenantAdminAuth(hname);
     if ("response" in auth) return auth.response;
 
     const rows = await listUsers(hname);
@@ -52,7 +39,7 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireAdmin(hname);
+    const auth = await requireTenantAdminAuth(hname);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(manageUsersCreateSchema, await request.json());
@@ -61,6 +48,7 @@ export async function POST(
       body.username,
       body.password,
       body.role,
+      body.role_id ?? null,
     );
     return NextResponse.json({ ok: true });
   } catch (error) {
@@ -75,7 +63,7 @@ export async function PUT(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireAdmin(hname);
+    const auth = await requireTenantAdminAuth(hname);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(manageUsersUpdateSchema, await request.json());
@@ -84,7 +72,7 @@ export async function PUT(
     if (password) {
       await updateUserPasswordById(hname, body.id, password);
     }
-    await updateUserRoleById(hname, body.id, body.role);
+    await updateUserRoleById(hname, body.id, body.role, body.role_id ?? null);
 
     return NextResponse.json({ ok: true });
   } catch (error) {
@@ -99,7 +87,7 @@ export async function DELETE(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireAdmin(hname);
+    const auth = await requireTenantAdminAuth(hname);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(manageUsersDeleteSchema, await request.json());

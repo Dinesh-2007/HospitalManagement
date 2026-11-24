@@ -23,4 +23,47 @@ export async function ensureMainSchema(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS currency_code VARCHAR(10) NOT NULL DEFAULT 'INR'`);
   await pool.query(`ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS currency_name VARCHAR(255) NOT NULL DEFAULT 'Indian Rupee'`);
   await pool.query(`ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS currency_symbol VARCHAR(10) NOT NULL DEFAULT '₹'`);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS super_admins (
+      id SERIAL PRIMARY KEY,
+      username VARCHAR(255) UNIQUE NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tenant_settings (
+      site_name VARCHAR(255) PRIMARY KEY REFERENCES hospitals(site_name) ON DELETE CASCADE,
+      is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      max_users INTEGER,
+      notes TEXT,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tenant_feature_gates (
+      id SERIAL PRIMARY KEY,
+      site_name VARCHAR(255) NOT NULL REFERENCES hospitals(site_name) ON DELETE CASCADE,
+      page_key VARCHAR(500) NOT NULL,
+      UNIQUE(site_name, page_key)
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS page_groups (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(255) UNIQUE NOT NULL,
+      description TEXT,
+      page_keys TEXT[] NOT NULL DEFAULT '{}',
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_tenant_feature_gates_site_name
+      ON tenant_feature_gates(site_name)
+  `);
 }

@@ -23,11 +23,14 @@ export async function fetchUsers(hname: string) {
 
 export async function addUser(hname: string, formData: FormData) {
   if (!(await checkIsAdmin(hname))) throw new Error("Unauthorized");
+  const rawRoleId = formData.get("role_id");
+  const roleId = rawRoleId && String(rawRoleId).trim() ? Number(rawRoleId) : null;
   await createUser(
     hname,
     String(formData.get("username") ?? ""),
     String(formData.get("password") ?? ""),
     String(formData.get("role") ?? "User"),
+    roleId,
   );
 }
 
@@ -50,5 +53,12 @@ export async function changeUserPassword(hname: string, formData: FormData) {
 export async function updateUserRole(hname: string, formData: FormData) {
   if (!(await checkIsAdmin(hname))) throw new Error("Unauthorized");
   const id = parseInt(String(formData.get("id") ?? ""), 10);
-  await updateUserRoleById(hname, id, String(formData.get("role") ?? ""));
+  const rawRoleId = formData.get("role_id");
+  const roleId = rawRoleId && String(rawRoleId).trim() ? Number(rawRoleId) : null;
+  await updateUserRoleById(
+    hname,
+    id,
+    String(formData.get("role") ?? ""),
+    roleId,
+  );
 }

@@ -2,7 +2,12 @@ import bcrypt from "bcrypt";
 import { getTenantDB } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
 import {
+  getTenantSettings,
+  isTenantEnabled,
+} from "@/lib/services/super-admin.service";
+import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   UnauthorizedError,
   ValidationError,
@@ -19,6 +24,11 @@ export async function authenticateStaffUser(
 
   if (!trimmedHname || !trimmedUsername || !trimmedPassword) {
     throw new ValidationError("Missing credentials");
+  }
+
+  const enabled = await isTenantEnabled(trimmedHname);
+  if (!enabled) {
+    throw new ForbiddenError("This account has been suspended. Please contact support.");
   }
 
   const pool = await getTenantDB(trimmedHname);
@@ -62,9 +72,12 @@ export async function isTenantAdmin(
 export async function listUsers(hname: string) {
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
-  const res = await pool.query(
-    "SELECT id, username, role, created_at FROM users ORDER BY id ASC",
-  );
+  const res = await pool.query(`
+    SELECT u.id, u.username, u.role, u.role_id, r.name AS role_name, u.created_at
+    FROM users u
+    LEFT JOIN roles r ON r.id = u.role_id
+    ORDER BY u.id ASC
+  `);
   return res.rows;
 }
 
@@ -73,6 +86,7 @@ export async function createUser(
   username: string,
   password: string,
   role = "User",
+  roleId: number | null = null,
 ): Promise<void> {
   const cleanUser = username.trim();
   const cleanPass = password.trim();
@@ -82,16 +96,29 @@ export async function createUser(
     throw new ValidationError("Missing fields");
   }
 
-  const salt = await bcrypt.genSalt(10);
-  const hashedPassword = await bcrypt.hash(cleanPass, salt);
-
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
+  const { max_users } = await getTenantSettings(hname);
+  if (max_users !== null && cleanRole.toLowerCase() !== "admin") {
+    const countRes = await pool.query<{ count: string }>(
+      "SELECT COUNT(*) FROM users WHERE LOWER(role) != 'admin'",
+    );
+    const currentCount = parseInt(countRes.rows[0]?.count ?? "0", 10);
+    if (currentCount >= max_users) {
+      throw new ValidationError(
+        `User limit reached (max ${max_users}). Contact your administrator to increase the limit.`,
+      );
+    }
+  }
+
+  const salt = await bcrypt.genSalt(10);
+  const hashedPassword = await bcrypt.hash(cleanPass, salt);
+
   try {
     await pool.query(
-      "INSERT INTO users (username, password, role) VALUES ($1, $2, $3)",
-      [cleanUser, hashedPassword, cleanRole],
+      "INSERT INTO users (username, password, role, role_id) VALUES ($1, $2, $3, $4)",
+      [cleanUser, hashedPassword, cleanRole, roleId],
     );
   } catch (error) {
     if (
@@ -149,6 +176,7 @@ export async function updateUserRoleById(
   hname: string,
   id: number,
   role: string,
+  roleId: number | null = null,
 ): Promise<void> {
   const cleanRole = role.trim();
   if (!Number.isInteger(id) || !cleanRole) {
@@ -157,7 +185,11 @@ export async function updateUserRoleById(
 
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
-  await pool.query("UPDATE users SET role = $1 WHERE id = $2", [cleanRole, id]);
+  await pool.query("UPDATE users SET role = $1, role_id = $2 WHERE id = $3", [
+    cleanRole,
+    roleId,
+    id,
+  ]);
 }
 
 export async function changeOwnPassword(

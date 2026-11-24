@@ -6,6 +6,10 @@
 | --- | --- | --- |
 | `/` | `app/page.tsx` | Platform landing page |
 | `/create-account` | `app/create-account/page.tsx` | Provision new hospital tenant (`components/create-account-form.tsx` + `createAccountAction`) |
+| `/SuperAdmin` | `app/SuperAdmin/page.tsx` | Redirects to `/SuperAdmin/tenants` (`app/SuperAdmin/layout.tsx`) |
+| `/SuperAdmin/login` | `app/SuperAdmin/login/page.tsx` | SuperAdmin sign-in (auto-provisions initial account when `super_admins` is empty) |
+| `/SuperAdmin/tenants` | `app/SuperAdmin/tenants/page.tsx` | Tenant SaaS directory, create tenant modal, enable/disable toggle, max user limits & feature gate checklist (`components/super-admin/SuperAdminShell.tsx`) |
+| `/SuperAdmin/page-groups` | `app/SuperAdmin/page-groups/page.tsx` | Create/edit reusable page-permission bundles for fast tenant assignment |
 | `/{Hname}` | `app/[Hname]/page.tsx` | Tenant staff login page |
 
 Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvider` -> `DashboardShell` (`components/dashboard-shell.tsx`).
@@ -25,7 +29,10 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 | `/pharmacy-dispensing` | `app/[Hname]/pharmacy-dispensing/page.tsx`, `utils.ts`, `_components/medicine-picker-modal.tsx` | Pharmacy dispensing from prescriptions + standalone walk-in pharmacy billing |
 | `/records` | `app/[Hname]/records/page.tsx` | Consolidated patient & visit history browser (vitals, consultations, pharmacy, billing) |
 | `/housekeeping` | `app/[Hname]/housekeeping/page.tsx` | Room & bed housekeeping cleaning status management |
-| `/manage-users` | `app/[Hname]/manage-users/page.tsx` | Admin staff user management & role assignment |
+| `/manage-users` | `app/[Hname]/manage-users/page.tsx` | Admin staff user management, role assignment & per-user page overrides |
+| `/settings` | `app/[Hname]/settings/page.tsx` | Admin role creation & role-to-page permission configuration |
+| `/access-denied` | `app/[Hname]/access-denied/page.tsx` | Shown when user lacks RBAC access to a route |
+| `/feature-unavailable` | `app/[Hname]/feature-unavailable/page.tsx` | Shown when a module is restricted by SuperAdmin tenant feature gates |
 | `/pricing` | `app/[Hname]/pricing/page.tsx` | Hospital pricing & item/service rate management (`components/pricing-management-page.tsx`) |
 | `/discount-schema` | `app/[Hname]/discount-schema/page.tsx` | Discount schema rules (`components/discount-schema-page.tsx`) |
 | `/patient-history` | `app/[Hname]/patient-history/page.tsx` | Legacy/patient history route |
@@ -66,16 +73,18 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 ## 3. Shared UI Components (`components/`) & Utilities (`lib/`)
 
 ### Shared Components & Contexts
-- `components/context/`: `HospitalCurrencyContext.tsx`, `HospitalTimezoneContext.tsx`, `SidebarContext.tsx`, `ThemeContext.tsx`.
+- `components/context/`: `HospitalCurrencyContext.tsx`, `HospitalTimezoneContext.tsx`, `RBACContext.tsx`, `SidebarContext.tsx`, `ThemeContext.tsx`.
+- `components/super-admin/`: `SuperAdminShell.tsx`.
 - `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out).
-- `components/sidebar.tsx` + `components/left-sidebar.css`: Navigation sidebar built from `lib/navigation.ts`.
+- `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`.
 - `components/page-layout.tsx`, `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
 - `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `input-field.tsx`, `label.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.
-- `components/icons/`: React SVG icon components exported via `components/icons/index.tsx`.
+- `components/icons/`: React SVG icon components exported via `components/icons/index.tsx` (includes `SettingsIcon`).
 - `components/profile/page.tsx`: Doctor personal & professional profile editor.
 
 ### Core Utilities (`lib/`)
 - `lib/navigation.ts`: Sidebar & masters route definitions.
+- `lib/page-registry.ts`: Canonical RBAC/SuperAdmin page key registry (`PAGE_REGISTRY`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
 - `lib/master-form-table.ts`: `ensureSafeIdentifier`, `quoteIdentifier`, `tableNameFromCardTitle`, `columnNameFromFieldId`.
 - `lib/infrastructure.ts`: `TABLE_NAMES`, status helpers, room/bed ID generators.
 - `lib/currency.ts` & `lib/timezone.ts`: Server-side hospital settings lookup from Main DB (`hospitals`).

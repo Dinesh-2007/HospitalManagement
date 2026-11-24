@@ -14,6 +14,7 @@ export const manageUsersCreateSchema = z
     username: nonEmptyString("Username"),
     password: nonEmptyString("Password"),
     role: z.string().trim().min(1).default("User"),
+    role_id: z.coerce.number().int().positive().nullable().optional(),
   })
   .loose();
 
@@ -22,6 +23,7 @@ export const manageUsersUpdateSchema = z
     id: positiveInt,
     password: z.string().optional(),
     role: z.string().trim().min(1).default("User"),
+    role_id: z.coerce.number().int().positive().nullable().optional(),
   })
   .loose();
 
@@ -246,5 +248,101 @@ export const appointmentCancelSchema = z
 export const infrastructurePostSchema = z
   .object({
     action: nonEmptyString("action"),
+  })
+  .loose();
+
+export const roleCreateSchema = z
+  .object({
+    name: nonEmptyString("Role name"),
+    description: z.string().optional().default(""),
+  })
+  .loose();
+
+export const roleUpdateSchema = z
+  .object({
+    id: positiveInt,
+    name: nonEmptyString("Role name"),
+    description: z.string().optional().default(""),
+  })
+  .loose();
+
+export const roleDeleteSchema = z
+  .object({
+    id: positiveInt,
+  })
+  .loose();
+
+export const rolePermissionsUpdateSchema = z
+  .object({
+    pageKeys: z.array(z.string()),
+  })
+  .loose();
+
+export const userOverridesUpdateSchema = z
+  .object({
+    userId: positiveInt,
+    pageKeys: z.array(z.string()),
+  })
+  .loose();
+
+export const superAdminAuthSchema = z
+  .object({
+    username: nonEmptyString("Username"),
+    password: nonEmptyString("Password"),
+  })
+  .loose();
+
+export const superAdminPageGroupCreateSchema = z
+  .object({
+    name: nonEmptyString("Group name"),
+    description: z.string().optional().default(""),
+    pageKeys: z.array(z.string()).optional().default([]),
+  })
+  .loose();
+
+export const superAdminPageGroupUpdateSchema = z
+  .object({
+    id: positiveInt,
+    name: nonEmptyString("Group name"),
+    description: z.string().optional().default(""),
+    pageKeys: z.array(z.string()).optional().default([]),
+  })
+  .loose();
+
+export const superAdminPageGroupDeleteSchema = z
+  .object({
+    id: positiveInt,
+  })
+  .loose();
+
+export const superAdminTenantCreateSchema = z
+  .object({
+    hospitalName: nonEmptyString("Hospital name"),
+    adminMail: nonEmptyString("Admin email"),
+    password: nonEmptyString("Password"),
+    creatorName: optionalString,
+    siteName: nonEmptyString("Site name"),
+    phoneNumber: optionalString,
+    country: optionalString,
+    timezone: optionalString,
+    currencyCode: optionalString,
+    currencyName: optionalString,
+    currencySymbol: optionalString,
+    maxUsers: z.coerce.number().int().positive().nullable().optional(),
+    notes: optionalNullableString,
+  })
+  .loose();
+
+export const superAdminTenantFeaturesUpdateSchema = z
+  .object({
+    pageKeys: z.array(z.string()),
+  })
+  .loose();
+
+export const superAdminTenantSettingsUpdateSchema = z
+  .object({
+    is_enabled: z.boolean().optional(),
+    max_users: z.coerce.number().int().positive().nullable().optional(),
+    notes: optionalNullableString,
   })
   .loose();

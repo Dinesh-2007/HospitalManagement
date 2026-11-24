@@ -1,0 +1,146 @@
+import { apiRequest } from "@/lib/api/client";
+
+export type SuperAdminTenant = {
+  id: number;
+  hospital_name: string;
+  admin_mail: string;
+  creator_name: string;
+  site_name: string;
+  phone_number: string;
+  country: string | null;
+  timezone: string;
+  currency_code: string;
+  currency_name: string;
+  currency_symbol: string;
+  created_at: string;
+  is_enabled: boolean;
+  max_users: number | null;
+  notes: string | null;
+  feature_gate_count?: number;
+};
+
+export type SuperAdminPageGroup = {
+  id: number;
+  name: string;
+  description: string | null;
+  page_keys: string[];
+  created_at: string;
+};
+
+export async function superAdminLoginApi(
+  username: string,
+  password: string,
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>("/api/super-admin/auth", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function superAdminLogoutApi(): Promise<void> {
+  await apiRequest<{ ok: boolean }>("/api/super-admin/auth", {
+    method: "DELETE",
+  });
+}
+
+export async function fetchSuperAdminTenantsApi(): Promise<SuperAdminTenant[]> {
+  const data = await apiRequest<{ tenants?: SuperAdminTenant[] }>(
+    "/api/super-admin/tenants",
+    { cache: "no-store" },
+  );
+  return data.tenants ?? [];
+}
+
+export async function createSuperAdminTenantApi(body: {
+  hospitalName: string;
+  adminMail: string;
+  password: string;
+  creatorName?: string;
+  siteName: string;
+  phoneNumber?: string;
+  country?: string;
+  timezone?: string;
+  currencyCode?: string;
+  currencyName?: string;
+  currencySymbol?: string;
+  maxUsers?: number | null;
+  notes?: string | null;
+}): Promise<{ ok: boolean; siteName: string }> {
+  return apiRequest<{ ok: boolean; siteName: string }>(
+    "/api/super-admin/tenants",
+    { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+export async function fetchTenantFeaturesApi(
+  siteName: string,
+): Promise<string[]> {
+  const data = await apiRequest<{ pageKeys?: string[] }>(
+    `/api/super-admin/tenants/${encodeURIComponent(siteName)}/features`,
+    { cache: "no-store" },
+  );
+  return data.pageKeys ?? [];
+}
+
+export async function saveTenantFeaturesApi(
+  siteName: string,
+  pageKeys: string[],
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>(
+    `/api/super-admin/tenants/${encodeURIComponent(siteName)}/features`,
+    { method: "PUT", body: JSON.stringify({ pageKeys }) },
+  );
+}
+
+export async function saveTenantSettingsApi(
+  siteName: string,
+  body: {
+    is_enabled?: boolean;
+    max_users?: number | null;
+    notes?: string | null;
+  },
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>(
+    `/api/super-admin/tenants/${encodeURIComponent(siteName)}/settings`,
+    { method: "PUT", body: JSON.stringify(body) },
+  );
+}
+
+export async function fetchPageGroupsApi(): Promise<SuperAdminPageGroup[]> {
+  const data = await apiRequest<{ groups?: SuperAdminPageGroup[] }>(
+    "/api/super-admin/page-groups",
+    { cache: "no-store" },
+  );
+  return data.groups ?? [];
+}
+
+export async function createPageGroupApi(body: {
+  name: string;
+  description: string;
+  pageKeys: string[];
+}): Promise<SuperAdminPageGroup | undefined> {
+  const data = await apiRequest<{ group?: SuperAdminPageGroup }>(
+    "/api/super-admin/page-groups",
+    { method: "POST", body: JSON.stringify(body) },
+  );
+  return data.group;
+}
+
+export async function updatePageGroupApi(body: {
+  id: number;
+  name: string;
+  description: string;
+  pageKeys: string[];
+}): Promise<void> {
+  await apiRequest<{ ok: boolean }>("/api/super-admin/page-groups", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deletePageGroupApi(id: number): Promise<void> {
+  await apiRequest<{ ok: boolean }>("/api/super-admin/page-groups", {
+    method: "DELETE",
+    body: JSON.stringify({ id }),
+  });
+}
