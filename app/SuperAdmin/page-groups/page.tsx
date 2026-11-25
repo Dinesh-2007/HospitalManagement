@@ -106,6 +106,7 @@ export default function PageGroupsPage() {
 
   const refreshGroups = useCallback(async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const list = await fetchPageGroupsApi();
       setGroups(list);
@@ -312,7 +313,7 @@ export default function PageGroupsPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={isSubmitting || !formName}
+                  disabled={isSubmitting || !formName.trim()}
                   onClick={() => void saveGroup()}
                   className="rounded-xl bg-violet-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
                 >
@@ -364,9 +365,11 @@ export default function PageGroupsPage() {
                       </p>
                     )}
                   </div>
-                  <div className="ml-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                  <div className="ml-2 flex items-center gap-1 sm:opacity-0 sm:transition sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                     <button
                       type="button"
+                      title="Edit page group"
+                      aria-label={`Edit ${group.name}`}
                       onClick={() => openEdit(group)}
                       className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
                     >
@@ -376,6 +379,8 @@ export default function PageGroupsPage() {
                     </button>
                     <button
                       type="button"
+                      title="Delete page group"
+                      aria-label={`Delete ${group.name}`}
                       onClick={() => void deleteGroup(group.id)}
                       className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-400"
                     >

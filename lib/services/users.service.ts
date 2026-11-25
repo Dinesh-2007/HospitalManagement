@@ -1,5 +1,5 @@
 import bcrypt from "bcrypt";
-import { getTenantDB } from "@/lib/db";
+import { getTenantDB, withTransaction } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
 import {
   getTenantSettings,
@@ -95,12 +95,15 @@ export async function createUser(
   if (!cleanUser || !cleanPass) {
     throw new ValidationError("Missing fields");
   }
+  if (cleanRole.toLowerCase() === "admin") {
+    throw new ValidationError("'admin' is a reserved role name");
+  }
 
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
   const { max_users } = await getTenantSettings(hname);
-  if (max_users !== null && cleanRole.toLowerCase() !== "admin") {
+  if (max_users !== null) {
     const countRes = await pool.query<{ count: string }>(
       "SELECT COUNT(*) FROM users WHERE LOWER(role) != 'admin'",
     );
@@ -121,19 +124,22 @@ export async function createUser(
       [cleanUser, hashedPassword, cleanRole, roleId],
     );
   } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error as { code?: string }).code === "23505"
-    ) {
+    const pgCode =
+      error instanceof Error && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    if (pgCode === "23505") {
       throw new ConflictError("Username already exists");
+    }
+    if (pgCode === "23503") {
+      throw new ValidationError("Selected role does not exist.");
     }
     throw error;
   }
 }
 
 export async function deleteUser(hname: string, id: number): Promise<void> {
-  if (!Number.isInteger(id)) {
+  if (!Number.isInteger(id) || id <= 0) {
     throw new ValidationError("Invalid id");
   }
 
@@ -144,6 +150,9 @@ export async function deleteUser(hname: string, id: number): Promise<void> {
     "SELECT username, role FROM users WHERE id = $1",
     [id],
   );
+  if (userRes.rowCount === 0) {
+    throw new NotFoundError("User not found");
+  }
   if (userRes.rows[0]?.role?.toLowerCase() === "admin") {
     throw new ValidationError("Cannot remove admin user");
   }
@@ -157,7 +166,7 @@ export async function updateUserPasswordById(
   password: string,
 ): Promise<void> {
   const cleanPass = password.trim();
-  if (!Number.isInteger(id) || !cleanPass) {
+  if (!Number.isInteger(id) || id <= 0 || !cleanPass) {
     throw new ValidationError("Missing fields");
   }
 
@@ -166,10 +175,13 @@ export async function updateUserPasswordById(
 
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
-  await pool.query("UPDATE users SET password = $1 WHERE id = $2", [
+  const res = await pool.query("UPDATE users SET password = $1 WHERE id = $2", [
     hashedPassword,
     id,
   ]);
+  if (res.rowCount === 0) {
+    throw new NotFoundError("User not found");
+  }
 }
 
 export async function updateUserRoleById(
@@ -179,17 +191,121 @@ export async function updateUserRoleById(
   roleId: number | null = null,
 ): Promise<void> {
   const cleanRole = role.trim();
-  if (!Number.isInteger(id) || !cleanRole) {
+  if (!Number.isInteger(id) || id <= 0 || !cleanRole) {
     throw new ValidationError("Missing fields");
   }
 
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
-  await pool.query("UPDATE users SET role = $1, role_id = $2 WHERE id = $3", [
-    cleanRole,
-    roleId,
-    id,
-  ]);
+
+  const existing = await pool.query<{ role: string | null }>(
+    "SELECT role FROM users WHERE id = $1 LIMIT 1",
+    [id],
+  );
+  if (existing.rowCount === 0) {
+    throw new NotFoundError("User not found");
+  }
+  const currentIsAdmin = existing.rows[0]?.role?.toLowerCase() === "admin";
+  if (currentIsAdmin && cleanRole.toLowerCase() !== "admin") {
+    throw new ValidationError("Cannot change role of an admin user");
+  }
+  if (!currentIsAdmin && cleanRole.toLowerCase() === "admin") {
+    throw new ValidationError("'admin' is a reserved role name");
+  }
+
+  try {
+    await pool.query("UPDATE users SET role = $1, role_id = $2 WHERE id = $3", [
+      cleanRole,
+      currentIsAdmin ? null : roleId,
+      id,
+    ]);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error as { code?: string }).code === "23503"
+    ) {
+      throw new ValidationError("Selected role does not exist.");
+    }
+    throw error;
+  }
+}
+
+export async function updateUserById(
+  hname: string,
+  id: number,
+  input: {
+    password?: string;
+    role?: string;
+    roleId?: number | null;
+  },
+): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ValidationError("Invalid id");
+  }
+
+  const cleanPass = input.password?.trim() ?? "";
+  const cleanRole = input.role?.trim();
+
+  if (!cleanPass && cleanRole === undefined && input.roleId === undefined) {
+    throw new ValidationError("No update fields provided");
+  }
+
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const hashedPassword = cleanPass
+    ? await bcrypt.hash(cleanPass, await bcrypt.genSalt(10))
+    : null;
+
+  await withTransaction(pool, async (client) => {
+    const existing = await client.query<{ role: string | null }>(
+      "SELECT role FROM users WHERE id = $1 LIMIT 1",
+      [id],
+    );
+    if (existing.rowCount === 0) {
+      throw new NotFoundError("User not found");
+    }
+
+    const currentIsAdmin = existing.rows[0]?.role?.toLowerCase() === "admin";
+
+    if (hashedPassword) {
+      await client.query("UPDATE users SET password = $1 WHERE id = $2", [
+        hashedPassword,
+        id,
+      ]);
+    }
+
+    if (cleanRole !== undefined) {
+      if (!cleanRole) {
+        throw new ValidationError("Role is required");
+      }
+      if (currentIsAdmin && cleanRole.toLowerCase() !== "admin") {
+        throw new ValidationError("Cannot change role of an admin user");
+      }
+      if (!currentIsAdmin && cleanRole.toLowerCase() === "admin") {
+        throw new ValidationError("'admin' is a reserved role name");
+      }
+
+      if (!currentIsAdmin) {
+        try {
+          await client.query(
+            "UPDATE users SET role = $1, role_id = $2 WHERE id = $3",
+            [cleanRole, input.roleId ?? null, id],
+          );
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            (error as { code?: string }).code === "23503"
+          ) {
+            throw new ValidationError("Selected role does not exist.");
+          }
+          throw error;
+        }
+      }
+    }
+  });
 }
 
 export async function changeOwnPassword(

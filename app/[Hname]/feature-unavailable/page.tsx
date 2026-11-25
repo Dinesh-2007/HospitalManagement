@@ -2,13 +2,29 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useMemo } from "react";
+import { useRBAC } from "@/components/context/RBACContext";
+import { PAGE_REGISTRY } from "@/lib/page-registry";
 
 function FeatureUnavailableContent() {
   const params = useParams();
   const searchParams = useSearchParams();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : "";
   const deniedPath = searchParams?.get("path") ?? "";
+  const { isAdmin, isLoading, canAccess } = useRBAC();
+
+  const dashboardHref = useMemo(() => {
+    if (!hname) return "/";
+    const prefix = `/${encodeURIComponent(hname)}`;
+    if (isLoading) return `${prefix}/masters`;
+    if (canAccess("/masters")) return `${prefix}/masters`;
+    for (const page of PAGE_REGISTRY) {
+      if (page.isAdminOnly) continue;
+      if (canAccess(page.key)) return `${prefix}${page.key}`;
+    }
+    if (isAdmin) return `${prefix}/settings`;
+    return prefix;
+  }, [hname, isLoading, isAdmin, canAccess]);
 
   return (
     <div className="flex min-h-[70vh] flex-col items-center justify-center px-4 text-center">
@@ -50,7 +66,7 @@ function FeatureUnavailableContent() {
 
       <div className="flex flex-wrap items-center justify-center gap-3">
         <Link
-          href={hname ? `/${encodeURIComponent(hname)}/masters` : "/"}
+          href={dashboardHref}
           className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-600"
         >
           Go to Dashboard

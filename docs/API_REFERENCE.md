@@ -15,8 +15,8 @@ All backend HTTP endpoints live under `app/api/`, delegate business logic to `li
 | `/api/[Hname]/doctor-profile` | `GET`, `POST` | `GET`: public (used on public booking profile modal); `POST`: `requireStaffAuth` | `lib/services/doctor-profile.service.ts` | `lib/api/clinical.ts` (`fetchDoctorProfile`, `saveDoctorProfile`) |
 | `/api/[Hname]/forms/[table]` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: allowlisted `PUBLIC_READONLY_MASTER_TABLES` are public; `patient_registration` uses `requireStaffOrPatientAuth`; all other tables & mutations use `requireStaffAuth` | `lib/services/forms.service.ts` | `lib/api/forms.ts` (`fetchFormRows`, `createFormRow`, `updateFormRow`, `deleteFormRow`) |
 | `/api/[Hname]/infrastructure` | `GET`, `POST` | `requireStaffAuth` | `lib/services/infrastructure.service.ts` (`queries`, `builder`, `operations`, `shared`) | `lib/api/infrastructure.ts` (`fetchInfrastructure`, `postInfrastructureAction`) |
-| `/api/[Hname]/manage-users` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` (`requireStaffAuth` + `isTenantAdmin`, 403 otherwise) | `lib/services/users.service.ts` | `lib/api/users.ts` (`fetchUsersApi`, `createUserApi`, `updateUserApi`, `deleteUserApi`) |
-| `/api/[Hname]/my-permissions` | `GET` | `requireStaffAuth` | `lib/services/rbac.service.ts` + `lib/services/super-admin.service.ts` | `lib/api/rbac.ts` (`fetchMyPermissions`) |
+| `/api/[Hname]/manage-users` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` (`requireStaffAuth` + `isTenantAdmin`, 403 otherwise) | `lib/services/users.service.ts` (`updateUserById` atomic updates) | `lib/api/users.ts` (`fetchUsersApi`, `createUserApi`, `updateUserApi`, `deleteUserApi`) |
+| `/api/[Hname]/my-permissions` | `GET` | `requireStaffAuth` (also refreshes `perms_*` & `tgates_*` cookies) | `lib/services/rbac.service.ts` + `lib/services/super-admin.service.ts` | `lib/api/rbac.ts` (`fetchMyPermissions`) |
 | `/api/[Hname]/roles` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchRolesApi`, `createRoleApi`, `updateRoleApi`, `deleteRoleApi`) |
 | `/api/[Hname]/roles/[roleId]/permissions` | `GET`, `PUT` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchRolePermissionsApi`, `saveRolePermissionsApi`) |
 | `/api/[Hname]/user-overrides` | `GET`, `PUT` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchUserOverridesApi`, `saveUserOverridesApi`) |
@@ -28,7 +28,7 @@ All backend HTTP endpoints live under `app/api/`, delegate business logic to `li
 ### SuperAdmin Endpoints (`app/api/super-admin/*`)
 | Endpoint | Methods | Auth Guard | Service Module | Frontend Client (`lib/api/*`) |
 | --- | --- | --- | --- | --- |
-| `/api/super-admin/auth` | `GET`, `POST`, `DELETE` | `POST`: credential check (bootstraps first SuperAdmin when count is 0, sets `super_admin_session` cookie); `DELETE`: clears cookie; `GET`: session status | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`superAdminLoginApi`, `superAdminLogoutApi`) |
+| `/api/super-admin/auth` | `GET`, `POST`, `DELETE` | `POST`: credential check (advisory-locked first SuperAdmin bootstrap with 8+ char password, sets `super_admin_session` cookie); `DELETE`: clears cookie; `GET`: session & `firstTime` status | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`superAdminLoginApi`, `fetchSuperAdminAuthStatusApi`, `superAdminLogoutApi`) |
 | `/api/super-admin/tenants` | `GET`, `POST` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`fetchSuperAdminTenantsApi`, `createSuperAdminTenantApi`) |
 | `/api/super-admin/tenants/[siteName]/features` | `GET`, `PUT` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`fetchTenantFeaturesApi`, `saveTenantFeaturesApi`) |
 | `/api/super-admin/tenants/[siteName]/settings` | `GET`, `PUT` | `requireSuperAdminAuth` | `lib/services/super-admin.service.ts` | `lib/api/super-admin.ts` (`saveTenantSettingsApi`) |
@@ -61,7 +61,7 @@ All other table names return `401 Unauthorized` unless authenticated.
 
 | File | Exported Actions | Auth / Purpose |
 | --- | --- | --- |
-| `app/actions/auth.ts` | `loginAction(formData)`, `logoutAction(hname)` | Authenticates staff credentials via `authenticateStaffUser`, sets signed `auth_<hname>` cookie, redirects to `/{Hname}/masters`; `logoutAction` deletes staff cookie |
+| `app/actions/auth.ts` | `loginAction(formData)`, `logoutAction(hname)`, `refreshPermissionsAction(hname)` | Authenticates staff credentials via `authenticateStaffUser`, sets signed `auth_<hname>`, `perms_<hname>`, and `tgates_<hname>` cookies, redirects to the first accessible landing page; `refreshPermissionsAction` re-syncs permission & gate cookies for the authenticated session |
 | `app/actions/tenant.ts` | `createAccountAction(formData)` | Creates hospital record in Main DB, provisions tenant DB + schemas + default Admin user via `createHospitalTenant`, redirects to `/{siteName}` |
 | `app/actions/user.ts` | `getCurrentUser(hname)`, `getCurrentUserRole(hname)` | Verifies `auth_<hname>` token via `getStaffSession` and queries tenant `users.role` with transient DB retry |
 | `app/actions/user-settings.ts` | `changePasswordAction(hname, formData)` | Verifies `getStaffSession` and updates current user password via `changeOwnPassword` |

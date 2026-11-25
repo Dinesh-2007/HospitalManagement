@@ -7,6 +7,10 @@ const optionalString = z.string().optional();
 const optionalNullableString = z.string().nullable().optional();
 const optionalId = z.union([z.number(), z.string()]).optional();
 const positiveInt = z.coerce.number().int().positive("A valid positive id is required.");
+const nullablePositiveInt = z.preprocess(
+  (val) => (val === "" ? null : val),
+  z.coerce.number().int().positive().nullable().optional(),
+);
 const numericInput = z.union([z.number(), z.string()]).optional();
 
 export const manageUsersCreateSchema = z
@@ -14,7 +18,7 @@ export const manageUsersCreateSchema = z
     username: nonEmptyString("Username"),
     password: nonEmptyString("Password"),
     role: z.string().trim().min(1).default("User"),
-    role_id: z.coerce.number().int().positive().nullable().optional(),
+    role_id: nullablePositiveInt,
   })
   .loose();
 
@@ -22,8 +26,8 @@ export const manageUsersUpdateSchema = z
   .object({
     id: positiveInt,
     password: z.string().optional(),
-    role: z.string().trim().min(1).default("User"),
-    role_id: z.coerce.number().int().positive().nullable().optional(),
+    role: z.string().trim().min(1).optional(),
+    role_id: nullablePositiveInt,
   })
   .loose();
 
@@ -328,8 +332,9 @@ export const superAdminTenantCreateSchema = z
     currencyCode: optionalString,
     currencyName: optionalString,
     currencySymbol: optionalString,
-    maxUsers: z.coerce.number().int().positive().nullable().optional(),
+    maxUsers: nullablePositiveInt,
     notes: optionalNullableString,
+    featureKeys: z.array(z.string()).optional(),
   })
   .loose();
 
@@ -342,7 +347,7 @@ export const superAdminTenantFeaturesUpdateSchema = z
 export const superAdminTenantSettingsUpdateSchema = z
   .object({
     is_enabled: z.boolean().optional(),
-    max_users: z.coerce.number().int().positive().nullable().optional(),
+    max_users: nullablePositiveInt,
     notes: optionalNullableString,
   })
   .loose();

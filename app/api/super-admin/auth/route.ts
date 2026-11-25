@@ -38,17 +38,22 @@ export async function DELETE() {
 
 export async function GET() {
   try {
-    const username = await getSuperAdminSession();
+    const [username, count] = await Promise.all([
+      getSuperAdminSession(),
+      getSuperAdminCount(),
+    ]);
     if (!username) {
-      return NextResponse.json({ authenticated: false });
+      return NextResponse.json({
+        authenticated: false,
+        firstTime: count === 0,
+      });
     }
-    const count = await getSuperAdminCount();
     return NextResponse.json({
       authenticated: true,
       username,
       firstTime: count === 0,
     });
   } catch {
-    return NextResponse.json({ authenticated: false });
+    return NextResponse.json({ authenticated: false, firstTime: false });
   }
 }

@@ -102,29 +102,29 @@ function FeatureChecklist({
         </label>
       </div>
 
+      {pageGroups.length > 0 && (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <div className="mb-2 text-xs font-medium text-slate-400">
+            Quick-apply page groups:
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pageGroups.map((group) => (
+              <button
+                key={group.id}
+                type="button"
+                onClick={() => applyPageGroup(group)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-300 transition hover:bg-violet-500/20"
+              >
+                + {group.name}
+                <span className="text-violet-500">({group.page_keys.length})</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {selected.size > 0 && (
         <>
-          {pageGroups.length > 0 && (
-            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <div className="mb-2 text-xs font-medium text-slate-400">
-                Quick-apply page groups:
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {pageGroups.map((group) => (
-                  <button
-                    key={group.id}
-                    type="button"
-                    onClick={() => applyPageGroup(group)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-300 transition hover:bg-violet-500/20"
-                  >
-                    + {group.name}
-                    <span className="text-violet-500">({group.page_keys.length})</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
           <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
             {PAGE_GROUPS.filter((g) => assignablePages[g]).map((group) => {
               const subgroups = assignablePages[group];
@@ -245,7 +245,18 @@ function CreateTenantModal({
     setIsSubmitting(true);
     setError(null);
     try {
-      const data = await createSuperAdminTenantApi({
+      let parsedMaxUsers: number | null = null;
+      if (form.maxUsers.trim()) {
+        const num = Number(form.maxUsers);
+        if (!Number.isInteger(num) || num <= 0) {
+          setError("Max Users must be a positive whole number.");
+          setIsSubmitting(false);
+          return;
+        }
+        parsedMaxUsers = num;
+      }
+
+      await createSuperAdminTenantApi({
         hospitalName: form.hospitalName,
         adminMail: form.adminMail,
         password: form.password,
@@ -253,13 +264,10 @@ function CreateTenantModal({
         phoneNumber: form.phoneNumber,
         country: form.country || undefined,
         timezone: form.timezone,
-        maxUsers: form.maxUsers ? parseInt(form.maxUsers, 10) : null,
-        notes: form.notes || null,
+        maxUsers: parsedMaxUsers,
+        notes: form.notes.trim() || null,
+        featureKeys: featureKeys.size > 0 ? [...featureKeys] : undefined,
       });
-
-      if (featureKeys.size > 0 && data.siteName) {
-        await saveTenantFeaturesApi(data.siteName, [...featureKeys]);
-      }
 
       onCreated();
       onClose();
@@ -367,10 +375,12 @@ function TenantFeaturesPanel({
   tenant,
   pageGroups,
   onClose,
+  onSaved,
 }: {
   tenant: SuperAdminTenant;
   pageGroups: SuperAdminPageGroup[];
   onClose: () => void;
+  onSaved: () => void;
 }) {
   const [featureKeys, setFeatureKeys] = useState<Set<string>>(new Set());
   const [maxUsers, setMaxUsers] = useState<string>(tenant.max_users?.toString() ?? "");
@@ -402,15 +412,26 @@ function TenantFeaturesPanel({
     setError(null);
     setMessage(null);
     try {
+      let parsedMaxUsers: number | null = null;
+      if (maxUsers.trim()) {
+        const num = Number(maxUsers);
+        if (!Number.isInteger(num) || num <= 0) {
+          setError("Max Users must be a positive whole number.");
+          setIsSaving(false);
+          return;
+        }
+        parsedMaxUsers = num;
+      }
+
       await Promise.all([
         saveTenantFeaturesApi(tenant.site_name, [...featureKeys]),
         saveTenantSettingsApi(tenant.site_name, {
-          is_enabled: tenant.is_enabled,
-          max_users: maxUsers ? parseInt(maxUsers, 10) : null,
-          notes: notes || null,
+          max_users: parsedMaxUsers,
+          notes: notes.trim() || null,
         }),
       ]);
       setMessage("Saved successfully.");
+      onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save");
     } finally {
@@ -507,8 +528,9 @@ export default function TenantsPage() {
   const [togglingTenant, setTogglingTenant] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const refreshData = useCallback(async () => {
-    setIsLoading(true);
+  const refreshData = useCallback(async (silent = false) => {
+    if (!silent) setIsLoading(true);
+    setError(null);
     try {
       const [tenantList, groupList] = await Promise.all([
         fetchSuperAdminTenantsApi(),
@@ -519,7 +541,7 @@ export default function TenantsPage() {
     } catch {
       setError("Failed to load tenants.");
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, []);
 
@@ -544,13 +566,12 @@ export default function TenantsPage() {
 
   async function toggleEnabled(tenant: SuperAdminTenant) {
     setTogglingTenant(tenant.site_name);
+    setError(null);
     try {
       await saveTenantSettingsApi(tenant.site_name, {
         is_enabled: !tenant.is_enabled,
-        max_users: tenant.max_users,
-        notes: tenant.notes,
       });
-      await refreshData();
+      await refreshData(true);
     } catch {
       setError("Failed to update tenant status.");
     } finally {
@@ -662,7 +683,7 @@ export default function TenantsPage() {
                         )}
                         {gateCount > 0 && (
                           <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-400">
-                            {gateCount} features restricted
+                            {gateCount} features enabled
                           </span>
                         )}
                         {tenant.max_users && (
@@ -729,6 +750,7 @@ export default function TenantsPage() {
                         tenant={tenant}
                         pageGroups={pageGroups}
                         onClose={() => setExpandedTenant(null)}
+                        onSaved={() => void refreshData(true)}
                       />
                     </div>
                   )}

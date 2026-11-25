@@ -108,6 +108,24 @@ export const PAGE_REGISTRY_MAP: Map<string, PageEntry> = new Map(
   PAGE_REGISTRY.map((p) => [p.key, p]),
 );
 
+export const VALID_ASSIGNABLE_PAGE_KEYS: ReadonlySet<string> = new Set(
+  PAGE_REGISTRY.filter((p) => !p.isAdminOnly).map((p) => p.key),
+);
+
+export function sanitizeAssignablePageKeys(keys: string[]): string[] {
+  const seen = new Set<string>();
+  const sanitized: string[] = [];
+  for (const raw of keys) {
+    const clean = raw.trim();
+    if (!clean || !VALID_ASSIGNABLE_PAGE_KEYS.has(clean) || seen.has(clean)) {
+      continue;
+    }
+    seen.add(clean);
+    sanitized.push(clean);
+  }
+  return sanitized;
+}
+
 export const PAGE_GROUPS: string[] = [
   "Masters",
   "Patient Flow",
@@ -142,7 +160,7 @@ export function findPageByPath(pathname: string): PageEntry | undefined {
 
   let best: PageEntry | undefined;
   for (const entry of PAGE_REGISTRY) {
-    if (pathname.startsWith(entry.key)) {
+    if (pathname === entry.key || pathname.startsWith(`${entry.key}/`)) {
       if (!best || entry.key.length > best.key.length) {
         best = entry;
       }

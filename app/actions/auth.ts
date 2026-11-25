@@ -4,18 +4,61 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
   permsCookieName,
-  signPermissionJWT,
   signTenantGatesJWT,
+  signUserPermissionsJWT,
   tenantGatesCookieName,
 } from "@/lib/auth/jwt";
 import {
   createStaffSessionToken,
   getAuthCookieName,
   getSessionCookieOptions,
+  getStaffSession,
 } from "@/lib/auth/session";
+import { PAGE_REGISTRY } from "@/lib/page-registry";
 import { resolveUserPermissions } from "@/lib/services/rbac.service";
-import { getTenantFeatureGates } from "@/lib/services/super-admin.service";
+import {
+  getTenantFeatureGates,
+  isTenantEnabled,
+} from "@/lib/services/super-admin.service";
 import { authenticateStaffUser } from "@/lib/services/users.service";
+
+function pathMatchesList(path: string, allowed: string[]): boolean {
+  if (allowed.includes("*")) return true;
+  return allowed.some(
+    (entry) =>
+      path === entry ||
+      path.startsWith(`${entry}/`) ||
+      entry.startsWith(`${path}/`),
+  );
+}
+
+function resolveLandingPath(
+  allowedPages: string[],
+  featureGateKeys: string[],
+  isAdmin: boolean,
+): string {
+  const isGateAllowed = (path: string) =>
+    featureGateKeys.length === 0 || pathMatchesList(path, featureGateKeys);
+  const isUserAllowed = (path: string) =>
+    isAdmin || pathMatchesList(path, allowedPages);
+
+  if (isGateAllowed("/masters") && isUserAllowed("/masters")) {
+    return "/masters";
+  }
+
+  for (const page of PAGE_REGISTRY) {
+    if (page.isAdminOnly) continue;
+    if (isGateAllowed(page.key) && isUserAllowed(page.key)) {
+      return page.key;
+    }
+  }
+
+  if (isAdmin) {
+    return "/settings";
+  }
+
+  return "/access-denied";
+}
 
 export async function loginAction(formData: FormData) {
   const hname = String(formData.get("hname") ?? "");
@@ -25,7 +68,7 @@ export async function loginAction(formData: FormData) {
   const user = await authenticateStaffUser(hname, username, password);
   const trimmedHname = hname.trim();
 
-  const [token, { allowedPages }, featureGateKeys] = await Promise.all([
+  const [token, { isAdmin, allowedPages }, featureGateKeys] = await Promise.all([
     createStaffSessionToken({
       username: user.username,
       hname: trimmedHname,
@@ -36,7 +79,7 @@ export async function loginAction(formData: FormData) {
   ]);
 
   const [permJWT, tenantGatesJWT] = await Promise.all([
-    signPermissionJWT({ sub: user.username, pages: allowedPages }),
+    signUserPermissionsJWT(trimmedHname, user.username, allowedPages),
     signTenantGatesJWT(trimmedHname, featureGateKeys),
   ]);
 
@@ -46,7 +89,8 @@ export async function loginAction(formData: FormData) {
   cookieStore.set(permsCookieName(trimmedHname), permJWT, cookieOpts);
   cookieStore.set(tenantGatesCookieName(trimmedHname), tenantGatesJWT, cookieOpts);
 
-  redirect(`/${encodeURIComponent(trimmedHname)}/masters`);
+  const landingPath = resolveLandingPath(allowedPages, featureGateKeys, isAdmin);
+  redirect(`/${encodeURIComponent(trimmedHname)}${landingPath}`);
 }
 
 export async function logoutAction(hname: string) {
@@ -56,12 +100,27 @@ export async function logoutAction(hname: string) {
   cookieStore.delete(tenantGatesCookieName(hname));
 }
 
-export async function refreshPermissionsAction(
-  hname: string,
-  username: string,
-): Promise<void> {
-  const { allowedPages } = await resolveUserPermissions(hname, username);
-  const permJWT = await signPermissionJWT({ sub: username, pages: allowedPages });
+export async function refreshPermissionsAction(hname: string): Promise<void> {
+  const session = await getStaffSession(hname);
+  if (!session) {
+    throw new Error("Unauthorized");
+  }
+  if (!(await isTenantEnabled(hname))) {
+    throw new Error("Account suspended");
+  }
+
+  const [{ allowedPages }, featureGateKeys] = await Promise.all([
+    resolveUserPermissions(hname, session.username),
+    getTenantFeatureGates(hname),
+  ]);
+
+  const [permJWT, tenantGatesJWT] = await Promise.all([
+    signUserPermissionsJWT(hname, session.username, allowedPages),
+    signTenantGatesJWT(hname, featureGateKeys),
+  ]);
+
+  const cookieOpts = getSessionCookieOptions();
   const cookieStore = await cookies();
-  cookieStore.set(permsCookieName(hname), permJWT, getSessionCookieOptions());
+  cookieStore.set(permsCookieName(hname), permJWT, cookieOpts);
+  cookieStore.set(tenantGatesCookieName(hname), tenantGatesJWT, cookieOpts);
 }

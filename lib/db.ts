@@ -5,5 +5,6 @@ export {
   getTenantDB,
   query,
   withTransaction,
+  closeTenantPool,
   closeAllPools,
 } from "./db/pool";

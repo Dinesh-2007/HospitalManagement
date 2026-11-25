@@ -7,6 +7,7 @@ import {
   toBase64Url,
 } from "@/lib/auth/crypto";
 import { SUPER_ADMIN_COOKIE, verifySuperAdminJWT } from "@/lib/auth/jwt";
+import { isTenantEnabled } from "@/lib/services/super-admin.service";
 
 export type SessionKind = "staff" | "patient";
 
@@ -178,6 +179,15 @@ export async function requireStaffAuth(
       response: NextResponse.json(
         { error: "Authentication required." },
         { status: 401 },
+      ),
+    };
+  }
+  const enabled = await isTenantEnabled(hname);
+  if (!enabled) {
+    return {
+      response: NextResponse.json(
+        { error: "This account has been suspended. Please contact support." },
+        { status: 403 },
       ),
     };
   }

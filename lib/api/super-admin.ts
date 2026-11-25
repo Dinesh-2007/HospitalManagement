@@ -37,6 +37,18 @@ export async function superAdminLoginApi(
   });
 }
 
+export async function fetchSuperAdminAuthStatusApi(): Promise<{
+  authenticated: boolean;
+  username?: string;
+  firstTime: boolean;
+}> {
+  return apiRequest<{
+    authenticated: boolean;
+    username?: string;
+    firstTime: boolean;
+  }>("/api/super-admin/auth", { cache: "no-store" });
+}
+
 export async function superAdminLogoutApi(): Promise<void> {
   await apiRequest<{ ok: boolean }>("/api/super-admin/auth", {
     method: "DELETE",
@@ -65,6 +77,7 @@ export async function createSuperAdminTenantApi(body: {
   currencySymbol?: string;
   maxUsers?: number | null;
   notes?: string | null;
+  featureKeys?: string[];
 }): Promise<{ ok: boolean; siteName: string }> {
   return apiRequest<{ ok: boolean; siteName: string }>(
     "/api/super-admin/tenants",

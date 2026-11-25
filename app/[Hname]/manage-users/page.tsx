@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { ChevronDownIcon, PencilIcon, TrashBinIcon } from "../../../components/icons";
@@ -62,6 +62,7 @@ export default function ManageUsersPage() {
   const [isShowingForm, setIsShowingForm] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [editingIsAdmin, setEditingIsAdmin] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -73,6 +74,7 @@ export default function ManageUsersPage() {
   const [isSavingOverrides, setIsSavingOverrides] = useState(false);
   const [overrideMessage, setOverrideMessage] = useState<string | null>(null);
   const [overrideError, setOverrideError] = useState<string | null>(null);
+  const overrideReqRef = useRef(0);
 
   const { tenantFeatureGates } = useRBAC();
 
@@ -90,18 +92,22 @@ export default function ManageUsersPage() {
 
   const pagesByGroup = useMemo(() => getPagesByGroup(filteredRegistry), [filteredRegistry]);
 
-  const refreshUsers = useCallback(async () => {
-    if (!hname) return;
-    setIsLoading(true);
-    try {
-      const rows = await fetchUsersApi<UserRow>(hname);
-      setUsers(rows);
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : "Failed to load users.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [hname]);
+  const refreshUsers = useCallback(
+    async (silent = false) => {
+      if (!hname) return;
+      if (!silent) setIsLoading(true);
+      setSubmitError(null);
+      try {
+        const rows = await fetchUsersApi<UserRow>(hname);
+        setUsers(rows);
+      } catch (error) {
+        setSubmitError(error instanceof Error ? error.message : "Failed to load users.");
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
+    },
+    [hname],
+  );
 
   useEffect(() => {
     if (!hname) return;
@@ -138,12 +144,24 @@ export default function ManageUsersPage() {
 
     try {
       if (editingUserId !== null) {
-        await updateUserApi(hname, {
-          id: editingUserId,
-          role: roleName,
-          role_id: roleIdValue,
-          password: form.password || undefined,
-        });
+        if (editingIsAdmin) {
+          if (!form.password.trim()) {
+            setSubmitError("Enter a new password to update this admin account.");
+            setIsSubmitting(false);
+            return;
+          }
+          await updateUserApi(hname, {
+            id: editingUserId,
+            password: form.password,
+          });
+        } else {
+          await updateUserApi(hname, {
+            id: editingUserId,
+            role: roleName,
+            role_id: roleIdValue,
+            password: form.password || undefined,
+          });
+        }
       } else {
         await createUserApi(hname, {
           username: form.username,
@@ -153,13 +171,15 @@ export default function ManageUsersPage() {
         });
       }
 
-      await refreshUsers();
+      await refreshUsers(true);
+      const wasEditing = editingUserId !== null;
       setForm(emptyForm());
       setEditingUserId(null);
+      setEditingIsAdmin(false);
       setSubmitMessage(
-        editingUserId !== null ? "User updated successfully." : "User saved successfully.",
+        wasEditing ? "User updated successfully." : "User saved successfully.",
       );
-      setIsShowingForm(mode === "saveNext");
+      setIsShowingForm(!wasEditing && mode === "saveNext");
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "Failed to save user.");
     } finally {
@@ -168,12 +188,17 @@ export default function ManageUsersPage() {
   }
 
   async function deleteUser(id: number) {
+    if (!confirm("Delete this user?")) return;
     setSubmitError(null);
     setSubmitMessage(null);
 
     try {
       await deleteUserApi(hname, id);
-      await refreshUsers();
+      if (overrideUserId === id) {
+        setOverrideUserId(null);
+        setOverrideUser(null);
+      }
+      await refreshUsers(true);
       setSubmitMessage("User deleted successfully.");
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "Failed to delete user.");
@@ -182,6 +207,7 @@ export default function ManageUsersPage() {
 
   const openOverrides = useCallback(
     async (user: UserRow) => {
+      const reqId = ++overrideReqRef.current;
       setOverrideUserId(user.id);
       setOverrideUser(user);
       setOverrideError(null);
@@ -194,9 +220,11 @@ export default function ManageUsersPage() {
             ? fetchRolePermissionsApi(hname, user.role_id).catch(() => [] as string[])
             : Promise.resolve([] as string[]),
         ]);
+        if (overrideReqRef.current !== reqId) return;
         setUserOverrides(new Set(overrides));
         setRolePermissions(new Set(rolePerms));
       } catch (error) {
+        if (overrideReqRef.current !== reqId) return;
         setOverrideError(
           error instanceof Error ? error.message : "Failed to load user overrides.",
         );
@@ -307,6 +335,7 @@ export default function ManageUsersPage() {
                     <div className="relative">
                       <select
                         value={form.role_id}
+                        disabled={editingIsAdmin}
                         onChange={(e) => {
                           const id = e.target.value ? Number(e.target.value) : "";
                           const role = roles.find((r) => r.id === Number(id));
@@ -316,9 +345,11 @@ export default function ManageUsersPage() {
                             role: role ? role.name : "User",
                           }));
                         }}
-                        className="h-11 w-full appearance-none rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                        className="h-11 w-full appearance-none rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
                       >
-                        <option value="">-- Select Role --</option>
+                        <option value="">
+                          {editingIsAdmin ? "Admin" : "-- Select Role --"}
+                        </option>
                         {roles.map((r) => (
                           <option key={r.id} value={r.id}>
                             {r.name}
@@ -327,11 +358,15 @@ export default function ManageUsersPage() {
                       </select>
                       <ChevronDownIcon className="pointer-events-none absolute right-3 top-3.5 h-4 w-4 text-gray-400" />
                     </div>
-                    {roles.length === 0 && (
+                    {editingIsAdmin ? (
+                      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        Admin role cannot be changed.
+                      </p>
+                    ) : roles.length === 0 ? (
                       <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
                         No roles created yet. Go to Settings → Roles to create roles first.
                       </p>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
@@ -341,6 +376,7 @@ export default function ManageUsersPage() {
                     onClick={() => {
                       setForm(emptyForm());
                       setEditingUserId(null);
+                      setEditingIsAdmin(false);
                       setIsShowingForm(false);
                     }}
                     className="inline-flex items-center justify-center rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5"
@@ -349,14 +385,16 @@ export default function ManageUsersPage() {
                   </button>
 
                   <div className="flex flex-wrap justify-end gap-3">
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => void saveUser("saveNext")}
-                      className="inline-flex items-center justify-center rounded-lg border border-brand-500 px-4 py-2.5 text-sm font-medium text-brand-500 transition hover:bg-brand-50 focus:outline-hidden focus:ring-3 focus:ring-brand-500/25 dark:border-brand-500 dark:text-brand-400 dark:hover:bg-brand-500/10"
-                    >
-                      {isSubmitting ? "Saving..." : "Save & Add Another"}
-                    </button>
+                    {editingUserId === null && (
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => void saveUser("saveNext")}
+                        className="inline-flex items-center justify-center rounded-lg border border-brand-500 px-4 py-2.5 text-sm font-medium text-brand-500 transition hover:bg-brand-50 focus:outline-hidden focus:ring-3 focus:ring-brand-500/25 dark:border-brand-500 dark:text-brand-400 dark:hover:bg-brand-500/10"
+                      >
+                        {isSubmitting ? "Saving..." : "Save & Add Another"}
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={isSubmitting}
@@ -433,7 +471,9 @@ export default function ManageUsersPage() {
                               )}
                             </td>
                             <td className="px-4 py-4 text-sm text-gray-500 dark:text-gray-400">
-                              {user.created_at ?? "-"}
+                              {user.created_at
+                                ? new Date(user.created_at).toLocaleDateString()
+                                : "-"}
                             </td>
                             <td className="px-4 py-4">
                               <div className="flex items-center justify-end gap-2">
@@ -448,6 +488,7 @@ export default function ManageUsersPage() {
                                       role: user.role_name ?? user.role ?? "",
                                     });
                                     setEditingUserId(user.id);
+                                    setEditingIsAdmin(user.role?.toLowerCase() === "admin");
                                     setIsShowingForm(true);
                                     setSubmitError(null);
                                     setSubmitMessage(null);

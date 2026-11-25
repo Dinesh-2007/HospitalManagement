@@ -47,20 +47,21 @@ Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async
 
 ### Cookie Types
 - **Staff session cookie**: `auth_<sanitized_hname>` (`kind: "staff"`, payload `{ kind, username, hname, role, exp }`, 7-day TTL). Issued by `loginAction` (`app/actions/auth.ts`).
-- **User permissions JWT cookie**: `perms_<sanitized_hname>` (`PermissionPayload`: `{ sub, pages, iat, exp }`, `["*"]` for admins or union of role permissions + user overrides). Verified in `proxy.ts` via `verifyPermissionJWT`.
-- **Tenant feature gates JWT cookie**: `tgates_<sanitized_hname>` (`PermissionPayload`: `pages = ["*"]` for unrestricted tenants, or SuperAdmin-configured allowed page keys).
-- **SuperAdmin session cookie**: `super_admin_session` (HMAC JWT with `pages: ["__super_admin__"]`, 24-hour JWT expiry, 8-hour cookie maxAge). Issued by `POST /api/super-admin/auth`.
+- **User permissions JWT cookie**: `perms_<sanitized_hname>` (`PermissionPayload`: `{ kind: "perms", sub, hname, pages, iat, exp }`, 7-day TTL, `["*"]` for admins or union of role permissions + user overrides). Bound to both tenant (`hname`) and `username`, and verified in `proxy.ts` via `verifyUserPermissionsJWT`.
+- **Tenant feature gates JWT cookie**: `tgates_<sanitized_hname>` (`PermissionPayload`: `{ kind: "tgates", sub, hname, pages, iat, exp }`, 7-day TTL, `pages = ["*"]` for unrestricted tenants, or SuperAdmin-configured allowed page keys). Bound to `hname` and verified in `proxy.ts` via `verifyTenantGatesJWT`.
+- **SuperAdmin session cookie**: `super_admin_session` (HMAC JWT with `kind: "super_admin"`, `pages: ["__super_admin__"]`, 8-hour JWT & cookie expiry). Issued by `POST /api/super-admin/auth`.
 - **Patient session cookie**: `patient_auth_<sanitized_hname>` (`kind: "patient"`, payload `{ kind, patientId, phone, name, hname, exp }`, 7-day TTL). Issued on sign-in/sign-up by `POST /api/[Hname]/patient-auth`.
 
-### Tenant Scope, Feature Gates & RBAC Enforcement (`proxy.ts`)
+### Tenant Scope, Feature Gates & RBAC Enforcement (`proxy.ts` & `lib/auth/session.ts`)
 - **Global public routes**: `/`, `/create-account`, `/SuperAdmin/login`, `/_next/*`, static files, `/api/*` (API routes verify auth guards via `lib/auth/session.ts` & `lib/auth/admin.ts`).
-- **SuperAdmin routes (`/SuperAdmin/*`)**: Require valid `super_admin_session`; unauthenticated requests redirect to `/SuperAdmin/login`.
+- **SuperAdmin routes (`/SuperAdmin/*`)**: Require valid `super_admin_session`; unauthenticated requests redirect to `/SuperAdmin/login`, while authenticated requests to `/SuperAdmin/login` redirect to `/SuperAdmin/tenants`.
 - **Public tenant routes (`PUBLIC_TENANT_ROUTES`)**: `/{Hname}/book-appointment`, `/{Hname}/patient-login`, `/{Hname}/patient-dashboard`, `/{Hname}/patient-book-appointment`, `/{Hname}/access-denied`, `/{Hname}/feature-unavailable`.
 - **Patient portal routes (`PATIENT_PORTAL_ROUTES`)**: `/{Hname}/patient-appointments`, `/{Hname}/patient-profile`, `/{Hname}/manage-family`. Require either a valid **staff** cookie OR a valid **patient** cookie matching `hname`; otherwise redirect to `/{Hname}/patient-login`.
 - **Staff tenant routes (`/{Hname}/*`)**:
-  1. Verify `auth_<hname>` (`verifySessionToken`) and `perms_<hname>` (`verifyPermissionJWT`); missing/expired tokens redirect to `/{Hname}`.
+  1. Verify `auth_<hname>` (`verifySessionToken`), `perms_<hname>` (`verifyUserPermissionsJWT` bound to `hname` & `username`), and—for non-core-admin routes—`tgates_<hname>` (`verifyTenantGatesJWT` bound to `hname`). Fail-closed: missing, forged, cross-tenant, or expired tokens clear all three cookies and redirect to `/{Hname}?reason=session_expired`.
   2. For non-core-admin routes (everything except `/manage-users` and `/settings`), enforce `tgates_<hname>` (`isPathPermitted`); licensed gaps redirect to `/{Hname}/feature-unavailable?path=...`.
   3. Enforce user-level RBAC: `/manage-users` and `/settings` require `permPayload.pages.includes("*")`; other routes require `isPathPermitted(permPayload, subPath)` or redirect to `/{Hname}/access-denied?path=...`.
+- **API Suspension & Cookie Sync**: `requireStaffAuth(hname)` enforces live (30s-cached) `isTenantEnabled(hname)` returning `403` if suspended; `GET /api/[Hname]/my-permissions` re-signs fresh `perms_*` and `tgates_*` cookies so `proxy.ts` immediately reflects SuperAdmin or Tenant Admin changes.
 
 ### Client RBAC Filtering (`RBACContext` + `PAGE_REGISTRY`)
 - `lib/page-registry.ts` defines the canonical list of tenant page keys (`PAGE_REGISTRY`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).

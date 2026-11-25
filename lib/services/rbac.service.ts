@@ -1,6 +1,7 @@
 import { getTenantDB, withTransaction } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
-import { ConflictError, ValidationError } from "@/lib/api/response";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/api/response";
+import { sanitizeAssignablePageKeys } from "@/lib/page-registry";
 
 export type RoleRow = {
   id: number;
@@ -82,11 +83,13 @@ export async function updateRole(
   await ensureTenantSchema(pool, hname);
 
   try {
-    await pool.query("UPDATE roles SET name = $1, description = $2 WHERE id = $3", [
-      safeName,
-      description.trim() || null,
-      roleId,
-    ]);
+    const res = await pool.query(
+      "UPDATE roles SET name = $1, description = $2 WHERE id = $3",
+      [safeName, description.trim() || null, roleId],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundError("Role not found");
+    }
   } catch (error) {
     if (
       error instanceof Error &&
@@ -109,7 +112,10 @@ export async function deleteRole(hname: string, roleId: number): Promise<void> {
 
   await withTransaction(pool, async (client) => {
     await client.query("UPDATE users SET role_id = NULL WHERE role_id = $1", [roleId]);
-    await client.query("DELETE FROM roles WHERE id = $1", [roleId]);
+    const res = await client.query("DELETE FROM roles WHERE id = $1", [roleId]);
+    if (res.rowCount === 0) {
+      throw new NotFoundError("Role not found");
+    }
   });
 }
 
@@ -140,17 +146,24 @@ export async function setRolePermissions(
     throw new ValidationError("Invalid role id");
   }
 
+  const cleanKeys = sanitizeAssignablePageKeys(pageKeys);
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
   await withTransaction(pool, async (client) => {
+    const exists = await client.query<{ exists: number }>(
+      "SELECT 1 AS exists FROM roles WHERE id = $1 LIMIT 1",
+      [roleId],
+    );
+    if (exists.rowCount === 0) {
+      throw new NotFoundError("Role not found");
+    }
+
     await client.query("DELETE FROM role_page_permissions WHERE role_id = $1", [roleId]);
-    for (const key of pageKeys) {
-      const cleanKey = key.trim();
-      if (!cleanKey) continue;
+    if (cleanKeys.length > 0) {
       await client.query(
-        "INSERT INTO role_page_permissions (role_id, page_key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        [roleId, cleanKey],
+        "INSERT INTO role_page_permissions (role_id, page_key) SELECT $1, UNNEST($2::text[]) ON CONFLICT DO NOTHING",
+        [roleId, cleanKeys],
       );
     }
   });
@@ -183,17 +196,24 @@ export async function setUserOverrides(
     throw new ValidationError("Invalid userId");
   }
 
+  const cleanKeys = sanitizeAssignablePageKeys(pageKeys);
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
   await withTransaction(pool, async (client) => {
+    const exists = await client.query<{ exists: number }>(
+      "SELECT 1 AS exists FROM users WHERE id = $1 LIMIT 1",
+      [userId],
+    );
+    if (exists.rowCount === 0) {
+      throw new NotFoundError("User not found");
+    }
+
     await client.query("DELETE FROM user_page_overrides WHERE user_id = $1", [userId]);
-    for (const key of pageKeys) {
-      const cleanKey = key.trim();
-      if (!cleanKey) continue;
+    if (cleanKeys.length > 0) {
       await client.query(
-        "INSERT INTO user_page_overrides (user_id, page_key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        [userId, cleanKey],
+        "INSERT INTO user_page_overrides (user_id, page_key) SELECT $1, UNNEST($2::text[]) ON CONFLICT DO NOTHING",
+        [userId, cleanKeys],
       );
     }
   });
@@ -220,25 +240,23 @@ export async function resolveUserPermissions(
     return { isAdmin: true, allowedPages: ["*"] };
   }
 
-  const allowedSet = new Set<string>();
+  const permsRes =
+    user.role_id != null
+      ? await pool.query<{ page_key: string }>(
+          `
+            SELECT page_key FROM role_page_permissions WHERE role_id = $1
+            UNION
+            SELECT page_key FROM user_page_overrides WHERE user_id = $2
+          `,
+          [user.role_id, user.id],
+        )
+      : await pool.query<{ page_key: string }>(
+          "SELECT page_key FROM user_page_overrides WHERE user_id = $1",
+          [user.id],
+        );
 
-  if (user.role_id != null) {
-    const rolePerms = await pool.query<{ page_key: string }>(
-      "SELECT page_key FROM role_page_permissions WHERE role_id = $1",
-      [user.role_id],
-    );
-    for (const row of rolePerms.rows) {
-      allowedSet.add(row.page_key);
-    }
-  }
-
-  const overrides = await pool.query<{ page_key: string }>(
-    "SELECT page_key FROM user_page_overrides WHERE user_id = $1",
-    [user.id],
-  );
-  for (const row of overrides.rows) {
-    allowedSet.add(row.page_key);
-  }
-
-  return { isAdmin: false, allowedPages: [...allowedSet] };
+  return {
+    isAdmin: false,
+    allowedPages: permsRes.rows.map((r) => r.page_key),
+  };
 }

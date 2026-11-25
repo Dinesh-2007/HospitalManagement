@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { superAdminLoginApi } from "@/lib/api";
+import { fetchSuperAdminAuthStatusApi, superAdminLoginApi } from "@/lib/api";
 
 export default function SuperAdminLoginPage() {
   const router = useRouter();
@@ -10,6 +10,24 @@ export default function SuperAdminLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isFirstTime, setIsFirstTime] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperAdminAuthStatusApi()
+      .then((status) => {
+        if (!active) return;
+        if (status.authenticated) {
+          router.replace("/SuperAdmin/tenants");
+          return;
+        }
+        setIsFirstTime(status.firstTime);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -97,9 +115,11 @@ export default function SuperAdminLoginPage() {
             </button>
           </form>
 
-          <p className="mt-5 text-center text-xs text-slate-500">
-            First login? Enter your desired username &amp; password to create the initial Super Admin account.
-          </p>
+          {isFirstTime && (
+            <p className="mt-5 text-center text-xs text-slate-500">
+              First login? Enter your desired username &amp; password (min. 8 characters) to create the initial Super Admin account.
+            </p>
+          )}
         </div>
       </div>
     </div>

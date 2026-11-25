@@ -7,10 +7,10 @@
 | `/` | `app/page.tsx` | Platform landing page |
 | `/create-account` | `app/create-account/page.tsx` | Provision new hospital tenant (`components/create-account-form.tsx` + `createAccountAction`) |
 | `/SuperAdmin` | `app/SuperAdmin/page.tsx` | Redirects to `/SuperAdmin/tenants` (`app/SuperAdmin/layout.tsx`) |
-| `/SuperAdmin/login` | `app/SuperAdmin/login/page.tsx` | SuperAdmin sign-in (auto-provisions initial account when `super_admins` is empty) |
-| `/SuperAdmin/tenants` | `app/SuperAdmin/tenants/page.tsx` | Tenant SaaS directory, create tenant modal, enable/disable toggle, max user limits & feature gate checklist (`components/super-admin/SuperAdminShell.tsx`) |
+| `/SuperAdmin/login` | `app/SuperAdmin/login/page.tsx` | SuperAdmin sign-in (checks session/first-time status via `GET /api/super-admin/auth`, auto-provisions initial account when `super_admins` is empty) |
+| `/SuperAdmin/tenants` | `app/SuperAdmin/tenants/page.tsx` | Tenant SaaS directory, create tenant modal (with atomic feature gates), enable/disable toggle, max user limits & feature gate checklist (`components/super-admin/SuperAdminShell.tsx`) |
 | `/SuperAdmin/page-groups` | `app/SuperAdmin/page-groups/page.tsx` | Create/edit reusable page-permission bundles for fast tenant assignment |
-| `/{Hname}` | `app/[Hname]/page.tsx` | Tenant staff login page |
+| `/{Hname}` | `app/[Hname]/page.tsx` | Tenant staff login page (shows `session_expired` / `suspended` notices) |
 
 Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvider` -> `DashboardShell` (`components/dashboard-shell.tsx`).
 
@@ -84,7 +84,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 
 ### Core Utilities (`lib/`)
 - `lib/navigation.ts`: Sidebar & masters route definitions.
-- `lib/page-registry.ts`: Canonical RBAC/SuperAdmin page key registry (`PAGE_REGISTRY`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
+- `lib/page-registry.ts`: Canonical RBAC/SuperAdmin page key registry (`PAGE_REGISTRY`, `VALID_ASSIGNABLE_PAGE_KEYS`, `sanitizeAssignablePageKeys`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
 - `lib/master-form-table.ts`: `ensureSafeIdentifier`, `quoteIdentifier`, `tableNameFromCardTitle`, `columnNameFromFieldId`.
 - `lib/infrastructure.ts`: `TABLE_NAMES`, status helpers, room/bed ID generators.
 - `lib/currency.ts` & `lib/timezone.ts`: Server-side hospital settings lookup from Main DB (`hospitals`).

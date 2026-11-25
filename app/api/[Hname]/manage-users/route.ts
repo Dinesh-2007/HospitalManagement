@@ -5,8 +5,7 @@ import {
   createUser,
   deleteUser,
   listUsers,
-  updateUserPasswordById,
-  updateUserRoleById,
+  updateUserById,
 } from "@/lib/services/users.service";
 import { parseBody } from "@/lib/validation/parse";
 import {
@@ -67,12 +66,11 @@ export async function PUT(
     if ("response" in auth) return auth.response;
 
     const body = parseBody(manageUsersUpdateSchema, await request.json());
-    const password = String(body.password ?? "").trim();
-
-    if (password) {
-      await updateUserPasswordById(hname, body.id, password);
-    }
-    await updateUserRoleById(hname, body.id, body.role, body.role_id ?? null);
+    await updateUserById(hname, body.id, {
+      password: body.password,
+      role: body.role,
+      roleId: body.role_id,
+    });
 
     return NextResponse.json({ ok: true });
   } catch (error) {

@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import {
+  permsCookieName,
+  signTenantGatesJWT,
+  signUserPermissionsJWT,
+  tenantGatesCookieName,
+} from "@/lib/auth/jwt";
+import { getSessionCookieOptions, requireStaffAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import { resolveUserPermissions } from "@/lib/services/rbac.service";
 import { getTenantFeatureGates } from "@/lib/services/super-admin.service";
@@ -19,11 +25,22 @@ export async function GET(
       getTenantFeatureGates(hname),
     ]);
 
-    return NextResponse.json({
+    const [permJWT, tenantGatesJWT] = await Promise.all([
+      signUserPermissionsJWT(hname, auth.session.username, info.allowedPages),
+      signTenantGatesJWT(hname, tenantFeatureGates),
+    ]);
+
+    const response = NextResponse.json({
       isAdmin: info.isAdmin,
       allowedPages: info.allowedPages,
       tenantFeatureGates,
     });
+
+    const cookieOpts = getSessionCookieOptions();
+    response.cookies.set(permsCookieName(hname), permJWT, cookieOpts);
+    response.cookies.set(tenantGatesCookieName(hname), tenantGatesJWT, cookieOpts);
+
+    return response;
   } catch (error) {
     return handleApiError(error, "my-permissions GET", "Failed to load permissions");
   }

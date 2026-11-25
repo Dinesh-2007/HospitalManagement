@@ -99,6 +99,14 @@ export async function withTransaction<T>(
   }
 }
 
+export async function closeTenantPool(hospitalName: string): Promise<void> {
+  const safeDbName = getSafeDbName(hospitalName);
+  const poolToClose = tenantPools[safeDbName];
+  if (!poolToClose) return;
+  delete tenantPools[safeDbName];
+  await poolToClose.end().catch(() => {});
+}
+
 export async function closeAllPools(): Promise<void> {
   await Promise.allSettled([
     pool.end(),

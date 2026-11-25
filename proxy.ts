@@ -5,8 +5,9 @@ import {
   permsCookieName,
   SUPER_ADMIN_COOKIE,
   tenantGatesCookieName,
-  verifyPermissionJWT,
   verifySuperAdminJWT,
+  verifyTenantGatesJWT,
+  verifyUserPermissionsJWT,
 } from "@/lib/auth/jwt";
 import {
   getAuthCookieName,
@@ -29,6 +30,14 @@ const PATIENT_PORTAL_ROUTES = new Set([
   "manage-family",
 ]);
 
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -44,11 +53,14 @@ export async function proxy(request: NextRequest) {
 
   // Super Admin routes
   if (pathname === "/SuperAdmin" || pathname.startsWith("/SuperAdmin/")) {
-    if (pathname === "/SuperAdmin/login") {
-      return NextResponse.next();
-    }
     const token = request.cookies.get(SUPER_ADMIN_COOKIE)?.value;
     const username = await verifySuperAdminJWT(token);
+    if (pathname === "/SuperAdmin/login") {
+      if (username) {
+        return NextResponse.redirect(new URL("/SuperAdmin/tenants", request.url));
+      }
+      return NextResponse.next();
+    }
     if (!username) {
       return NextResponse.redirect(new URL("/SuperAdmin/login", request.url));
     }
@@ -62,24 +74,23 @@ export async function proxy(request: NextRequest) {
       return NextResponse.next();
     }
 
-    const hname = decodeURIComponent(parts[0]);
+    const hname = safeDecodeURIComponent(parts[0]);
     const subPath = `/${parts.slice(1).join("/")}`;
     const staffToken = request.cookies.get(getAuthCookieName(hname))?.value;
     const staffSession = await verifySessionToken(staffToken, hname, "staff");
 
-    if (staffSession) {
+    if (staffSession?.kind === "staff") {
       const permsCookieKey = permsCookieName(hname);
       const permsCookie = request.cookies.get(permsCookieKey)?.value;
-      const permPayload = await verifyPermissionJWT(permsCookie);
+      const permPayload = await verifyUserPermissionsJWT(
+        permsCookie,
+        hname,
+        staffSession.username,
+      );
 
-      if (!permPayload) {
-        const loginUrl = new URL(`/${encodeURIComponent(hname)}`, request.url);
-        loginUrl.searchParams.set("reason", "session_expired");
-        const response = NextResponse.redirect(loginUrl);
-        response.cookies.delete(getAuthCookieName(hname));
-        if (permsCookie) response.cookies.delete(permsCookieKey);
-        return response;
-      }
+      const gatesCookieKey = tenantGatesCookieName(hname);
+      const tenantGatesCookie = request.cookies.get(gatesCookieKey)?.value;
+      const gatePayload = await verifyTenantGatesJWT(tenantGatesCookie, hname);
 
       const isCoreAdminPage =
         subPath === "/manage-users" ||
@@ -87,24 +98,25 @@ export async function proxy(request: NextRequest) {
         subPath === "/settings" ||
         subPath.startsWith("/settings/");
 
-      if (!isCoreAdminPage) {
-        const tenantGatesCookie = request.cookies.get(
-          tenantGatesCookieName(hname),
-        )?.value;
-        if (tenantGatesCookie) {
-          const gatePayload = await verifyPermissionJWT(tenantGatesCookie);
-          if (gatePayload) {
-            const isFullAccess =
-              gatePayload.pages.length === 1 && gatePayload.pages[0] === "*";
-            if (!isFullAccess && !isPathPermitted(gatePayload, subPath)) {
-              const unavailableUrl = new URL(
-                `/${encodeURIComponent(hname)}/feature-unavailable`,
-                request.url,
-              );
-              unavailableUrl.searchParams.set("path", subPath);
-              return NextResponse.redirect(unavailableUrl);
-            }
-          }
+      if (!permPayload || (!isCoreAdminPage && !gatePayload)) {
+        const loginUrl = new URL(`/${encodeURIComponent(hname)}`, request.url);
+        loginUrl.searchParams.set("reason", "session_expired");
+        const response = NextResponse.redirect(loginUrl);
+        response.cookies.delete(getAuthCookieName(hname));
+        response.cookies.delete(permsCookieKey);
+        response.cookies.delete(gatesCookieKey);
+        return response;
+      }
+
+      if (!isCoreAdminPage && gatePayload) {
+        const isFullAccess = gatePayload.pages.includes("*");
+        if (!isFullAccess && !isPathPermitted(gatePayload, subPath)) {
+          const unavailableUrl = new URL(
+            `/${encodeURIComponent(hname)}/feature-unavailable`,
+            request.url,
+          );
+          unavailableUrl.searchParams.set("path", subPath);
+          return NextResponse.redirect(unavailableUrl);
         }
       }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { PencilIcon, TrashBinIcon, PlusIcon } from "../../../components/icons";
@@ -115,6 +115,7 @@ function RolesTab({ hname }: { hname: string }) {
   const refreshRoles = useCallback(async () => {
     if (!hname) return;
     setIsLoading(true);
+    setError(null);
     try {
       const list = await fetchRolesApi(hname);
       setRoles(list);
@@ -174,6 +175,9 @@ function RolesTab({ hname }: { hname: string }) {
   }
 
   async function deleteRole(id: number) {
+    if (!confirm("Delete this role? Users assigned to this role will lose its permissions.")) {
+      return;
+    }
     setError(null);
     setMessage(null);
     try {
@@ -356,6 +360,7 @@ function PermissionsTab({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(PAGE_GROUPS));
+  const permReqRef = useRef(0);
 
   useEffect(() => {
     if (!hname) return;
@@ -376,18 +381,26 @@ function PermissionsTab({
   }, [hname]);
 
   const handleSelectRole = (nextRoleId: number | null) => {
+    const reqId = ++permReqRef.current;
     setSelectedRoleId(nextRoleId);
     setError(null);
     setMessage(null);
     if (!nextRoleId || !hname) {
       setPermissions(new Set());
+      setIsLoadingPerms(false);
       return;
     }
     setIsLoadingPerms(true);
     fetchRolePermissionsApi(hname, nextRoleId)
-      .then((keys) => setPermissions(new Set(keys)))
-      .catch(() => setError("Failed to load permissions."))
-      .finally(() => setIsLoadingPerms(false));
+      .then((keys) => {
+        if (permReqRef.current === reqId) setPermissions(new Set(keys));
+      })
+      .catch(() => {
+        if (permReqRef.current === reqId) setError("Failed to load permissions.");
+      })
+      .finally(() => {
+        if (permReqRef.current === reqId) setIsLoadingPerms(false);
+      });
   };
 
   const togglePage = (key: string) => {

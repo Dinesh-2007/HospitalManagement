@@ -44,7 +44,7 @@ function DashboardShellContent({ children }: { children: React.ReactNode }) {
     isPatientRegistrationEdit ||
     isSuperAdmin;
 
-  const mainContentMargin = isMobileOpen || hideNavAndSidebar
+  const mainContentMargin = isMobileOpen || hideNavAndSidebar || isAccessDenied
     ? "ml-0"
     : isExpanded || isHovered
       ? "lg:ml-[290px]"

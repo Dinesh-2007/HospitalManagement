@@ -5,7 +5,8 @@ import {
   toBase64Url,
 } from "@/lib/auth/crypto";
 
-const EXPIRY_SECONDS = 60 * 60 * 24; // 24 hours
+export const STAFF_JWT_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days (matches session TTL)
+export const SUPER_ADMIN_JWT_TTL_SECONDS = 60 * 60 * 8; // 8 hours
 
 export const SUPER_ADMIN_COOKIE = "super_admin_session";
 
@@ -48,8 +49,12 @@ async function hmacVerify(
   }
 }
 
+export type JwtKind = "perms" | "tgates" | "super_admin";
+
 export type PermissionPayload = {
+  kind: JwtKind;
   sub: string;
+  hname?: string;
   /** Allowed page keys; `["*"]` grants full access. */
   pages: string[];
   iat: number;
@@ -60,12 +65,13 @@ export type TenantGatesPayload = PermissionPayload;
 
 export async function signPermissionJWT(
   payload: Omit<PermissionPayload, "iat" | "exp">,
+  ttlSeconds = STAFF_JWT_TTL_SECONDS,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: PermissionPayload = {
     ...payload,
     iat: now,
-    exp: now + EXPIRY_SECONDS,
+    exp: now + ttlSeconds,
   };
 
   const header = base64urlEncodeString(JSON.stringify({ alg: "HS256", typ: "JWT" }));
@@ -87,7 +93,13 @@ export async function verifyPermissionJWT(
     if (!valid) return null;
 
     const payload = JSON.parse(base64urlDecodeString(body)) as PermissionPayload;
-    if (!payload || typeof payload !== "object" || !Array.isArray(payload.pages)) {
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      typeof payload.kind !== "string" ||
+      typeof payload.sub !== "string" ||
+      !Array.isArray(payload.pages)
+    ) {
       return null;
     }
 
@@ -108,7 +120,7 @@ export function isPathPermitted(
   payload: PermissionPayload,
   normalizedPath: string,
 ): boolean {
-  if (payload.pages.length === 1 && payload.pages[0] === "*") {
+  if (payload.pages.includes("*")) {
     return true;
   }
 
@@ -129,25 +141,75 @@ export function tenantGatesCookieName(hname: string): string {
   return `tgates_${hname.replace(/[^a-zA-Z0-9]/g, "_")}`;
 }
 
+export async function signUserPermissionsJWT(
+  hname: string,
+  username: string,
+  pages: string[],
+): Promise<string> {
+  return signPermissionJWT(
+    {
+      kind: "perms",
+      sub: username,
+      hname: hname.trim().toLowerCase(),
+      pages,
+    },
+    STAFF_JWT_TTL_SECONDS,
+  );
+}
+
+export async function verifyUserPermissionsJWT(
+  token: string | undefined | null,
+  expectedHname: string,
+  expectedUsername: string,
+): Promise<PermissionPayload | null> {
+  const payload = await verifyPermissionJWT(token);
+  if (!payload || payload.kind !== "perms") return null;
+  if (payload.hname !== expectedHname.trim().toLowerCase()) return null;
+  if (payload.sub !== expectedUsername) return null;
+  return payload;
+}
+
 export async function signTenantGatesJWT(
   siteName: string,
   pageKeys: string[],
 ): Promise<string> {
-  return signPermissionJWT({
-    sub: siteName,
-    pages: pageKeys.length === 0 ? ["*"] : pageKeys,
-  });
+  return signPermissionJWT(
+    {
+      kind: "tgates",
+      sub: siteName,
+      hname: siteName.trim().toLowerCase(),
+      pages: pageKeys.length === 0 ? ["*"] : pageKeys,
+    },
+    STAFF_JWT_TTL_SECONDS,
+  );
+}
+
+export async function verifyTenantGatesJWT(
+  token: string | undefined | null,
+  expectedHname: string,
+): Promise<PermissionPayload | null> {
+  const payload = await verifyPermissionJWT(token);
+  if (!payload || payload.kind !== "tgates") return null;
+  if (payload.hname !== expectedHname.trim().toLowerCase()) return null;
+  return payload;
 }
 
 export async function signSuperAdminJWT(username: string): Promise<string> {
-  return signPermissionJWT({ sub: username, pages: ["__super_admin__"] });
+  return signPermissionJWT(
+    {
+      kind: "super_admin",
+      sub: username,
+      pages: ["__super_admin__"],
+    },
+    SUPER_ADMIN_JWT_TTL_SECONDS,
+  );
 }
 
 export async function verifySuperAdminJWT(
   token: string | undefined | null,
 ): Promise<string | null> {
   const payload = await verifyPermissionJWT(token);
-  if (!payload) return null;
+  if (!payload || payload.kind !== "super_admin") return null;
   if (!payload.pages.includes("__super_admin__")) return null;
   return payload.sub;
 }

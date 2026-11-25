@@ -1,8 +1,15 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import { fetchMyPermissions } from "@/lib/api";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { useParams, useRouter } from "next/navigation";
+import { ApiClientError, fetchMyPermissions } from "@/lib/api";
 
 type RBACContextValue = {
   isAdmin: boolean;
@@ -36,76 +43,103 @@ function matchesPath(pageKey: string, allowedSet: Set<string>): boolean {
   return false;
 }
 
+type PermState = {
+  hname: string | null;
+  isAdmin: boolean;
+  allowedPages: Set<string>;
+  tenantFeatureGates: Set<string>;
+};
+
+const EMPTY_SET = new Set<string>();
+
 export function RBACProvider({ children }: { children: React.ReactNode }) {
   const params = useParams();
+  const router = useRouter();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : null;
 
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [allowedPages, setAllowedPages] = useState<Set<string>>(new Set());
-  const [tenantFeatureGates, setTenantFeatureGates] = useState<Set<string>>(new Set());
-  const [isLoading, setIsLoading] = useState(true);
+  const [permState, setPermState] = useState<PermState>({
+    hname: null,
+    isAdmin: false,
+    allowedPages: EMPTY_SET,
+    tenantFeatureGates: EMPTY_SET,
+  });
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const fetchPermissions = useCallback(async () => {
-    if (!hname) {
-      setIsAdmin(false);
-      setAllowedPages(new Set());
-      setTenantFeatureGates(new Set());
-      setIsLoading(false);
-      return;
-    }
-
+    if (!hname) return;
     try {
       const data = await fetchMyPermissions(hname);
-      if (data.isAdmin) {
-        setIsAdmin(true);
-        setAllowedPages(new Set(["*"]));
-      } else {
-        setIsAdmin(false);
-        setAllowedPages(new Set(data.allowedPages ?? []));
+      setPermState({
+        hname,
+        isAdmin: Boolean(data.isAdmin),
+        allowedPages: data.isAdmin
+          ? new Set(["*"])
+          : new Set(data.allowedPages ?? []),
+        tenantFeatureGates: new Set(data.tenantFeatureGates ?? []),
+      });
+    } catch (error) {
+      setPermState({
+        hname,
+        isAdmin: false,
+        allowedPages: EMPTY_SET,
+        tenantFeatureGates: EMPTY_SET,
+      });
+      if (error instanceof ApiClientError && error.status === 403) {
+        router.replace(`/${encodeURIComponent(hname)}?reason=suspended`);
       }
-      setTenantFeatureGates(new Set(data.tenantFeatureGates ?? []));
-    } catch {
-      setIsAdmin(false);
-      setAllowedPages(new Set());
-      setTenantFeatureGates(new Set());
-    } finally {
-      setIsLoading(false);
     }
-  }, [hname]);
+  }, [hname, router]);
 
   useEffect(() => {
-    let active = true;
     if (!hname) return;
+    let active = true;
     fetchMyPermissions(hname)
       .then((data) => {
         if (!active) return;
-        if (data.isAdmin) {
-          setIsAdmin(true);
-          setAllowedPages(new Set(["*"]));
-        } else {
-          setIsAdmin(false);
-          setAllowedPages(new Set(data.allowedPages ?? []));
-        }
-        setTenantFeatureGates(new Set(data.tenantFeatureGates ?? []));
+        setPermState({
+          hname,
+          isAdmin: Boolean(data.isAdmin),
+          allowedPages: data.isAdmin
+            ? new Set(["*"])
+            : new Set(data.allowedPages ?? []),
+          tenantFeatureGates: new Set(data.tenantFeatureGates ?? []),
+        });
       })
-      .catch(() => {
+      .catch((error) => {
         if (!active) return;
-        setIsAdmin(false);
-        setAllowedPages(new Set());
-        setTenantFeatureGates(new Set());
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
+        setPermState({
+          hname,
+          isAdmin: false,
+          allowedPages: EMPTY_SET,
+          tenantFeatureGates: EMPTY_SET,
+        });
+        if (error instanceof ApiClientError && error.status === 403) {
+          router.replace(`/${encodeURIComponent(hname)}?reason=suspended`);
+        }
       });
     return () => {
       active = false;
     };
-  }, [hname]);
+  }, [hname, reloadNonce, router]);
+
+  const isLoading = hname !== null && permState.hname !== hname;
+  const isAdmin = !isLoading && permState.hname === hname ? permState.isAdmin : false;
+  const allowedPages =
+    !isLoading && permState.hname === hname ? permState.allowedPages : EMPTY_SET;
+  const tenantFeatureGates =
+    !isLoading && permState.hname === hname
+      ? permState.tenantFeatureGates
+      : EMPTY_SET;
+
+  const reload = useCallback(async () => {
+    setReloadNonce((n) => n + 1);
+    await fetchPermissions();
+  }, [fetchPermissions]);
 
   const canAccess = useCallback(
     (pageKey: string): boolean => {
       if (!hname) return true;
-      if (isLoading) return true;
+      if (isLoading) return false;
 
       const isCoreAdminPage =
         pageKey === "/manage-users" ||
@@ -129,17 +163,20 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
     [hname, isAdmin, allowedPages, tenantFeatureGates, isLoading],
   );
 
+  const contextValue = useMemo<RBACContextValue>(
+    () => ({
+      isAdmin,
+      allowedPages,
+      tenantFeatureGates,
+      isLoading,
+      canAccess,
+      reload,
+    }),
+    [isAdmin, allowedPages, tenantFeatureGates, isLoading, canAccess, reload],
+  );
+
   return (
-    <RBACContext.Provider
-      value={{
-        isAdmin,
-        allowedPages,
-        tenantFeatureGates,
-        isLoading,
-        canAccess,
-        reload: fetchPermissions,
-      }}
-    >
+    <RBACContext.Provider value={contextValue}>
       {children}
     </RBACContext.Provider>
   );
