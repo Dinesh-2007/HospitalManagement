@@ -285,7 +285,9 @@ export const rolePermissionsUpdateSchema = z
 export const userOverridesUpdateSchema = z
   .object({
     userId: positiveInt,
-    pageKeys: z.array(z.string()),
+    pageKeys: z.array(z.string()).optional(),
+    allowKeys: z.array(z.string()).optional(),
+    denyKeys: z.array(z.string()).optional(),
   })
   .loose();
 
@@ -349,5 +351,59 @@ export const superAdminTenantSettingsUpdateSchema = z
     is_enabled: z.boolean().optional(),
     max_users: nullablePositiveInt,
     notes: optionalNullableString,
+  })
+  .loose();
+
+export const superAdminTenantUpdateSchema = z
+  .object({
+    hospitalName: optionalString,
+    adminMail: optionalString,
+    phoneNumber: optionalString,
+    country: optionalNullableString,
+    timezone: optionalString,
+    currencyCode: optionalString,
+    currencyName: optionalString,
+    currencySymbol: optionalString,
+  })
+  .loose();
+
+export const superAdminTenantDeleteSchema = z
+  .object({
+    dropDatabase: z.boolean().optional(),
+  })
+  .loose();
+
+export const superAdminResetPasswordSchema = z
+  .object({
+    newPassword: z
+      .string()
+      .trim()
+      .min(8, "Password must be at least 8 characters."),
+  })
+  .loose();
+
+export const superAdminCreateSchema = z
+  .object({
+    username: nonEmptyString("Username"),
+    password: z
+      .string()
+      .trim()
+      .min(8, "Password must be at least 8 characters."),
+  })
+  .loose();
+
+export const superAdminChangePasswordSchema = z
+  .object({
+    currentPassword: nonEmptyString("Current password"),
+    newPassword: z
+      .string()
+      .trim()
+      .min(8, "New password must be at least 8 characters."),
+  })
+  .loose();
+
+export const superAdminDeleteSchema = z
+  .object({
+    id: positiveInt,
   })
   .loose();

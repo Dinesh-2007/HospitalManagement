@@ -2,6 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { checkRateLimit } from "@/lib/auth/rate-limit";
 import {
   permsCookieName,
   signTenantGatesJWT,
@@ -64,6 +65,14 @@ export async function loginAction(formData: FormData) {
   const hname = String(formData.get("hname") ?? "");
   const username = String(formData.get("username") ?? "");
   const password = String(formData.get("password") ?? "");
+
+  const rate = checkRateLimit(
+    `staff:${hname.trim().toLowerCase()}:${username.trim().toLowerCase()}`,
+    { limit: 10, windowMs: 15 * 60 * 1000 },
+  );
+  if (!rate.allowed) {
+    throw new Error("Too many login attempts. Please try again later.");
+  }
 
   const user = await authenticateStaffUser(hname, username, password);
   const trimmedHname = hname.trim();

@@ -17,6 +17,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/masters/clinical-masters/allergy", label: "Allergy", group: "Masters", subgroup: "Clinical Masters" },
   { key: "/masters/clinical-masters/disease", label: "Disease", group: "Masters", subgroup: "Clinical Masters" },
   { key: "/masters/clinical-masters/medicine-usage", label: "Medicine Usage (Clinical)", group: "Masters", subgroup: "Clinical Masters" },
+  { key: "/masters/clinical-masters/patient-details", label: "Patient Details", group: "Masters", subgroup: "Clinical Masters" },
   { key: "/masters/clinical-masters/patient-type", label: "Patient Type", group: "Masters", subgroup: "Clinical Masters" },
 
   // Masters - Consultant Doctor Management
@@ -32,15 +33,19 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/masters/lab-hospital-facility-masters/room-type", label: "Room Type", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
   { key: "/masters/lab-hospital-facility-masters/room-purpose", label: "Room Purpose", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
   { key: "/masters/lab-hospital-facility-masters/room-master", label: "Room Master", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
+  { key: "/masters/lab-hospital-facility-masters/bed", label: "Bed", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
   { key: "/masters/lab-hospital-facility-masters/bed-type", label: "Bed Type", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
+  { key: "/masters/lab-hospital-facility-masters/medicine-usage", label: "Medicine Usage (Facility)", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
   { key: "/masters/lab-hospital-facility-masters/operation-theater", label: "Operation Theater", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
   { key: "/masters/lab-hospital-facility-masters/equipment-master", label: "Equipment Master", group: "Masters", subgroup: "Lab Hospital Facility Masters" },
 
   // Masters - Pharmacy Inventory Masters
+  { key: "/masters/pharmacy-inventory-masters/hospital-master", label: "Hospital Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/item-category", label: "Item Category", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/item-uom", label: "Item UOM", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/manufacturer", label: "Manufacturer", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/item-master", label: "Item Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
+  { key: "/masters/pharmacy-inventory-masters/medical-certificate", label: "Medical Certificate (Pharmacy)", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/medicine-usage", label: "Medicine Usage", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/service", label: "Service", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/warehouse-master", label: "Warehouse Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
@@ -56,6 +61,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/masters/accounts-finance-masters/currency", label: "Currency", group: "Masters", subgroup: "Accounts Finance Masters" },
   { key: "/masters/accounts-finance-masters/pay-mode", label: "Pay Mode", group: "Masters", subgroup: "Accounts Finance Masters" },
   { key: "/masters/accounts-finance-masters/payment-terms", label: "Payment Terms", group: "Masters", subgroup: "Accounts Finance Masters" },
+  { key: "/masters/accounts-finance-masters/reason", label: "Reason (Accounts)", group: "Masters", subgroup: "Accounts Finance Masters" },
 
   // Masters - Administrative General Masters
   { key: "/masters/administrative-general-masters/holiday-master", label: "Holiday Master", group: "Masters", subgroup: "Administrative General Masters" },
@@ -98,6 +104,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
 
   // Records
   { key: "/records", label: "Records", group: "Records" },
+  { key: "/patient-history", label: "Patient History", group: "Records" },
 
   // Administration (Admin Only)
   { key: "/manage-users", label: "Manage Users", group: "Administration", isAdminOnly: true },

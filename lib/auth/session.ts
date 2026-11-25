@@ -7,7 +7,11 @@ import {
   toBase64Url,
 } from "@/lib/auth/crypto";
 import { SUPER_ADMIN_COOKIE, verifySuperAdminJWT } from "@/lib/auth/jwt";
-import { isTenantEnabled } from "@/lib/services/super-admin.service";
+import { resolveUserPermissions } from "@/lib/services/rbac.service";
+import {
+  getTenantFeatureGates,
+  isTenantEnabled,
+} from "@/lib/services/super-admin.service";
 
 export type SessionKind = "staff" | "patient";
 
@@ -170,6 +174,19 @@ export async function getPatientSession(
   return verified?.kind === "patient" ? verified : null;
 }
 
+export async function requireTenantEnabled(
+  hname: string,
+): Promise<NextResponse | null> {
+  const enabled = await isTenantEnabled(hname);
+  if (!enabled) {
+    return NextResponse.json(
+      { error: "This account has been suspended. Please contact support." },
+      { status: 403 },
+    );
+  }
+  return null;
+}
+
 export async function requireStaffAuth(
   hname: string,
 ): Promise<{ session: StaffSessionPayload } | { response: NextResponse }> {
@@ -182,16 +199,63 @@ export async function requireStaffAuth(
       ),
     };
   }
-  const enabled = await isTenantEnabled(hname);
-  if (!enabled) {
+  const suspended = await requireTenantEnabled(hname);
+  if (suspended) {
+    return { response: suspended };
+  }
+  return { session };
+}
+
+function matchesAnyPrefix(
+  grantedKeys: string[],
+  requiredPrefixes: string[],
+): boolean {
+  if (grantedKeys.includes("*")) return true;
+  for (const granted of grantedKeys) {
+    for (const prefix of requiredPrefixes) {
+      if (
+        granted === prefix ||
+        granted.startsWith(`${prefix}/`) ||
+        prefix.startsWith(`${granted}/`)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export async function requireStaffModuleAccess(
+  hname: string,
+  allowedPrefixes: string[],
+): Promise<{ session: StaffSessionPayload } | { response: NextResponse }> {
+  const auth = await requireStaffAuth(hname);
+  if ("response" in auth) return auth;
+
+  const [gates, info] = await Promise.all([
+    getTenantFeatureGates(hname),
+    resolveUserPermissions(hname, auth.session.username),
+  ]);
+
+  if (gates.length > 0 && !matchesAnyPrefix(gates, allowedPrefixes)) {
     return {
       response: NextResponse.json(
-        { error: "This account has been suspended. Please contact support." },
+        { error: "This feature is not enabled for your account." },
         { status: 403 },
       ),
     };
   }
-  return { session };
+
+  if (!info.isAdmin && !matchesAnyPrefix(info.allowedPages, allowedPrefixes)) {
+    return {
+      response: NextResponse.json(
+        { error: "You do not have permission to access this module." },
+        { status: 403 },
+      ),
+    };
+  }
+
+  return auth;
 }
 
 export async function requireStaffOrPatientAuth(
@@ -202,10 +266,14 @@ export async function requireStaffOrPatientAuth(
 > {
   const staffSession = await getStaffSession(hname);
   if (staffSession) {
+    const suspended = await requireTenantEnabled(hname);
+    if (suspended) return { response: suspended };
     return { session: staffSession };
   }
   const patientSession = await getPatientSession(hname);
   if (patientSession) {
+    const suspended = await requireTenantEnabled(hname);
+    if (suspended) return { response: suspended };
     return { session: patientSession };
   }
   return {

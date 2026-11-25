@@ -5,11 +5,14 @@ import { SuperAdminShell } from "../../../components/super-admin/SuperAdminShell
 import { getAssignablePages, PAGE_GROUPS, PAGE_REGISTRY, type PageEntry } from "../../../lib/page-registry";
 import {
   createSuperAdminTenantApi,
+  deleteTenantApi,
   fetchPageGroupsApi,
   fetchSuperAdminTenantsApi,
   fetchTenantFeaturesApi,
+  resetTenantAdminPasswordApi,
   saveTenantFeaturesApi,
   saveTenantSettingsApi,
+  updateTenantDetailsApi,
   type SuperAdminPageGroup,
   type SuperAdminTenant,
 } from "@/lib/api";
@@ -371,6 +374,98 @@ function CreateTenantModal({
   );
 }
 
+function DeleteTenantModal({
+  tenant,
+  onClose,
+  onDeleted,
+}: {
+  tenant: SuperAdminTenant;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [confirmText, setConfirmText] = useState("");
+  const [dropDatabase, setDropDatabase] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleDelete() {
+    setIsDeleting(true);
+    setError(null);
+    try {
+      await deleteTenantApi(tenant.site_name, { dropDatabase });
+      onDeleted();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete tenant");
+    } finally {
+      setIsDeleting(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-slate-900 p-6 shadow-2xl">
+        <h2 className="text-lg font-semibold text-white">Delete Tenant</h2>
+        <p className="mt-2 text-sm text-slate-400">
+          This will permanently remove{" "}
+          <span className="font-semibold text-white">{tenant.hospital_name}</span>{" "}
+          (<span className="font-mono text-red-300">/{tenant.site_name}</span>) from
+          the tenant directory.
+        </p>
+
+        <div className="mt-4 space-y-3">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-400">
+              Type <span className="font-mono text-white">{tenant.site_name}</span> to confirm
+            </label>
+            <input
+              type="text"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder={tenant.site_name}
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-red-500/50 focus:outline-none"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-red-500/20 bg-red-500/5 px-3 py-2.5 text-xs text-red-300">
+            <input
+              type="checkbox"
+              checked={dropDatabase}
+              onChange={(e) => setDropDatabase(e.target.checked)}
+              className="h-4 w-4 rounded border-red-500/40 bg-red-500/10 text-red-500 focus:ring-red-500"
+            />
+            Also drop tenant PostgreSQL database (irreversible)
+          </label>
+        </div>
+
+        {error && (
+          <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-5 flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-400 transition hover:bg-white/5 hover:text-white"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={isDeleting || confirmText !== tenant.site_name}
+            onClick={() => void handleDelete()}
+            className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-40"
+          >
+            {isDeleting ? "Deleting..." : "Delete Tenant"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TenantFeaturesPanel({
   tenant,
   pageGroups,
@@ -389,6 +484,22 @@ function TenantFeaturesPanel({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  const [showDetails, setShowDetails] = useState(false);
+  const [details, setDetails] = useState({
+    hospitalName: tenant.hospital_name,
+    adminMail: tenant.admin_mail,
+    phoneNumber: tenant.phone_number,
+    country: tenant.country ?? "",
+    timezone: tenant.timezone,
+    currencyCode: tenant.currency_code,
+    currencyName: tenant.currency_name,
+    currencySymbol: tenant.currency_symbol,
+  });
+  const [isSavingDetails, setIsSavingDetails] = useState(false);
+
+  const [newAdminPassword, setNewAdminPassword] = useState("");
+  const [isResettingPw, setIsResettingPw] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -439,22 +550,134 @@ function TenantFeaturesPanel({
     }
   }
 
+  async function saveDetails() {
+    setIsSavingDetails(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await updateTenantDetailsApi(tenant.site_name, {
+        ...details,
+        country: details.country.trim() || null,
+      });
+      setMessage("Tenant details updated.");
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update tenant details");
+    } finally {
+      setIsSavingDetails(false);
+    }
+  }
+
+  async function resetAdminPassword() {
+    if (newAdminPassword.trim().length < 8) {
+      setError("Admin password must be at least 8 characters.");
+      return;
+    }
+    setIsResettingPw(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await resetTenantAdminPasswordApi(tenant.site_name, newAdminPassword);
+      setNewAdminPassword("");
+      setMessage("Tenant admin password reset successfully.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset admin password");
+    } finally {
+      setIsResettingPw(false);
+    }
+  }
+
   return (
     <div className="mt-4 rounded-2xl border border-violet-500/20 bg-violet-500/[0.03] p-5">
       <div className="mb-4 flex items-center justify-between">
         <h3 className="font-semibold text-violet-300">
-          Manage Features — {tenant.hospital_name}
+          Manage Tenant — {tenant.hospital_name}
         </h3>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-white/5 hover:text-white"
-        >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowDetails((v) => !v)}
+            className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-white/5"
+          >
+            {showDetails ? "Hide Details" : "Edit Details & Password"}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/5 hover:text-white"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
+
+      {showDetails && (
+        <div className="mb-5 space-y-4 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Hospital Metadata
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { label: "Hospital Name", key: "hospitalName" as const },
+              { label: "Admin Email", key: "adminMail" as const },
+              { label: "Phone Number", key: "phoneNumber" as const },
+              { label: "Country", key: "country" as const },
+              { label: "Timezone", key: "timezone" as const },
+              { label: "Currency Code", key: "currencyCode" as const },
+              { label: "Currency Name", key: "currencyName" as const },
+              { label: "Currency Symbol", key: "currencySymbol" as const },
+            ].map(({ label, key }) => (
+              <div key={key}>
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  {label}
+                </label>
+                <input
+                  value={details[key]}
+                  onChange={(e) =>
+                    setDetails((d) => ({ ...d, [key]: e.target.value }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-white focus:border-violet-500/50 focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={isSavingDetails}
+              onClick={() => void saveDetails()}
+              className="rounded-lg bg-slate-700 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-600 disabled:opacity-50"
+            >
+              {isSavingDetails ? "Updating..." : "Update Details"}
+            </button>
+          </div>
+
+          <div className="border-t border-white/10 pt-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Reset Tenant Admin Password
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="password"
+                value={newAdminPassword}
+                onChange={(e) => setNewAdminPassword(e.target.value)}
+                placeholder="New admin password (min 8 chars)"
+                className="min-w-[220px] flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={isResettingPw || newAdminPassword.trim().length < 8}
+                onClick={() => void resetAdminPassword()}
+                className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-40"
+              >
+                {isResettingPw ? "Resetting..." : "Reset Password"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isLoading ? (
         <div className="space-y-3">
@@ -526,6 +749,7 @@ export default function TenantsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [expandedTenant, setExpandedTenant] = useState<string | null>(null);
   const [togglingTenant, setTogglingTenant] = useState<string | null>(null);
+  const [deletingTenant, setDeletingTenant] = useState<SuperAdminTenant | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refreshData = useCallback(async (silent = false) => {
@@ -741,6 +965,15 @@ export default function TenantsPage() {
                       >
                         {isToggling ? "..." : tenant.is_enabled ? "Disable" : "Enable"}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDeletingTenant(tenant)}
+                        title="Delete tenant"
+                        className="inline-flex h-8 items-center rounded-lg border border-red-500/20 px-2.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10"
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
 
@@ -767,6 +1000,19 @@ export default function TenantsPage() {
               void refreshData();
             }}
             pageGroups={pageGroups}
+          />
+        )}
+
+        {deletingTenant && (
+          <DeleteTenantModal
+            tenant={deletingTenant}
+            onClose={() => setDeletingTenant(null)}
+            onDeleted={() => {
+              if (expandedTenant === deletingTenant.site_name) {
+                setExpandedTenant(null);
+              }
+              void refreshData(true);
+            }}
           />
         )}
       </div>

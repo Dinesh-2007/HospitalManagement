@@ -11,9 +11,9 @@ import {
   deleteUserApi,
   fetchRolePermissionsApi,
   fetchRolesApi,
-  fetchUserOverridesApi,
+  fetchUserOverrideEffectsApi,
   fetchUsersApi,
-  saveUserOverridesApi,
+  saveUserOverrideEffectsApi,
   updateUserApi,
   type RoleItem,
 } from "@/lib/api";
@@ -70,6 +70,7 @@ export default function ManageUsersPage() {
   const [overrideUserId, setOverrideUserId] = useState<number | null>(null);
   const [overrideUser, setOverrideUser] = useState<UserRow | null>(null);
   const [userOverrides, setUserOverrides] = useState<Set<string>>(new Set());
+  const [userDenyOverrides, setUserDenyOverrides] = useState<Set<string>>(new Set());
   const [rolePermissions, setRolePermissions] = useState<Set<string>>(new Set());
   const [isSavingOverrides, setIsSavingOverrides] = useState(false);
   const [overrideMessage, setOverrideMessage] = useState<string | null>(null);
@@ -214,14 +215,15 @@ export default function ManageUsersPage() {
       setOverrideMessage(null);
 
       try {
-        const [overrides, rolePerms] = await Promise.all([
-          fetchUserOverridesApi(hname, user.id),
+        const [effects, rolePerms] = await Promise.all([
+          fetchUserOverrideEffectsApi(hname, user.id),
           user.role_id
             ? fetchRolePermissionsApi(hname, user.role_id).catch(() => [] as string[])
             : Promise.resolve([] as string[]),
         ]);
         if (overrideReqRef.current !== reqId) return;
-        setUserOverrides(new Set(overrides));
+        setUserOverrides(new Set(effects.allowKeys));
+        setUserDenyOverrides(new Set(effects.denyKeys));
         setRolePermissions(new Set(rolePerms));
       } catch (error) {
         if (overrideReqRef.current !== reqId) return;
@@ -240,7 +242,12 @@ export default function ManageUsersPage() {
     setOverrideMessage(null);
 
     try {
-      await saveUserOverridesApi(hname, overrideUserId, [...userOverrides]);
+      await saveUserOverrideEffectsApi(
+        hname,
+        overrideUserId,
+        [...userOverrides],
+        [...userDenyOverrides],
+      );
       setOverrideMessage("Page overrides saved successfully.");
     } catch (error) {
       setOverrideError(
@@ -251,13 +258,22 @@ export default function ManageUsersPage() {
     }
   }
 
-  const toggleOverride = (key: string) => {
-    setUserOverrides((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const toggleOverride = (key: string, isFromRole: boolean) => {
+    if (isFromRole) {
+      setUserDenyOverrides((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    } else {
+      setUserOverrides((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    }
   };
 
   return (
@@ -557,8 +573,7 @@ export default function ManageUsersPage() {
                   </span>
                 </h3>
                 <p className="mt-0.5 text-sm text-gray-500">
-                  Grant this user access to specific pages beyond their role permissions.
-                  Pages already accessible via their role are shown but cannot be removed here.
+                  Grant extra pages beyond role permissions, or uncheck role pages to explicitly deny access for this user.
                 </p>
               </div>
               <button
@@ -585,32 +600,43 @@ export default function ManageUsersPage() {
                     <div className="space-y-2">
                       {pages.map((page) => {
                         const isFromRole = rolePermissions.has(page.key);
-                        const isOverride = userOverrides.has(page.key);
+                        const isDenied = isFromRole && userDenyOverrides.has(page.key);
+                        const isExtraAllow = !isFromRole && userOverrides.has(page.key);
+                        const isChecked = isFromRole ? !isDenied : isExtraAllow;
 
                         return (
                           <label
                             key={page.key}
-                            className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors ${
-                              isFromRole
-                                ? "cursor-not-allowed opacity-60"
-                                : "cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                            }`}
+                            className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
                           >
                             <input
                               type="checkbox"
-                              checked={isFromRole || isOverride}
-                              disabled={isFromRole}
-                              onChange={() => !isFromRole && toggleOverride(page.key)}
-                              className="h-4 w-4 rounded border-gray-300 text-brand-500 focus:ring-brand-500 disabled:opacity-50"
+                              checked={isChecked}
+                              onChange={() => toggleOverride(page.key, isFromRole)}
+                              className="h-4 w-4 rounded border-gray-300 text-brand-500 focus:ring-brand-500"
                             />
-                            <span className="text-sm text-gray-700 dark:text-gray-300">
+                            <span
+                              className={`text-sm ${
+                                isDenied
+                                  ? "text-red-500 line-through dark:text-red-400"
+                                  : "text-gray-700 dark:text-gray-300"
+                              }`}
+                            >
                               {page.label}
                             </span>
-                            {isFromRole && (
+                            {isDenied ? (
+                              <span className="ml-auto rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                                denied
+                              </span>
+                            ) : isFromRole ? (
                               <span className="ml-auto rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-400 dark:bg-gray-800">
                                 role
                               </span>
-                            )}
+                            ) : isExtraAllow ? (
+                              <span className="ml-auto rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-600 dark:bg-brand-900/30 dark:text-brand-400">
+                                extra
+                              </span>
+                            ) : null}
                           </label>
                         );
                       })}

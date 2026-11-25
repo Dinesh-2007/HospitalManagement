@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   requireStaffAuth,
   requireStaffOrPatientAuth,
+  requireTenantEnabled,
 } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import type { DynamicFormField } from "@/lib/db/schema";
@@ -37,14 +38,15 @@ export async function GET(
       return NextResponse.json({ rows: [] });
     }
 
-    if (!PUBLIC_READONLY_MASTER_TABLES.has(safeTable)) {
-      if (safeTable === "patient_registration") {
-        const auth = await requireStaffOrPatientAuth(hname);
-        if ("response" in auth) return auth.response;
-      } else {
-        const auth = await requireStaffAuth(hname);
-        if ("response" in auth) return auth.response;
-      }
+    if (PUBLIC_READONLY_MASTER_TABLES.has(safeTable)) {
+      const suspended = await requireTenantEnabled(hname);
+      if (suspended) return suspended;
+    } else if (safeTable === "patient_registration") {
+      const auth = await requireStaffOrPatientAuth(hname);
+      if ("response" in auth) return auth.response;
+    } else {
+      const auth = await requireStaffAuth(hname);
+      if ("response" in auth) return auth.response;
     }
 
     const { searchParams } = new URL(request.url);

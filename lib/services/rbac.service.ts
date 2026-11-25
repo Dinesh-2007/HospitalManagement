@@ -169,10 +169,15 @@ export async function setRolePermissions(
   });
 }
 
-export async function getUserOverrides(
+export type UserOverrideEffects = {
+  allow: string[];
+  deny: string[];
+};
+
+export async function getUserOverrideEffects(
   hname: string,
   userId: number,
-): Promise<string[]> {
+): Promise<UserOverrideEffects> {
   if (!Number.isInteger(userId) || userId <= 0) {
     throw new ValidationError("Invalid userId");
   }
@@ -180,23 +185,44 @@ export async function getUserOverrides(
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
-  const res = await pool.query<{ page_key: string }>(
-    "SELECT page_key FROM user_page_overrides WHERE user_id = $1 ORDER BY page_key",
+  const res = await pool.query<{ page_key: string; effect: string }>(
+    "SELECT page_key, COALESCE(effect, 'allow') AS effect FROM user_page_overrides WHERE user_id = $1 ORDER BY page_key",
     [userId],
   );
-  return res.rows.map((r) => r.page_key);
+
+  const allow: string[] = [];
+  const deny: string[] = [];
+  for (const row of res.rows) {
+    if (row.effect === "deny") deny.push(row.page_key);
+    else allow.push(row.page_key);
+  }
+  return { allow, deny };
 }
 
-export async function setUserOverrides(
+export async function getUserOverrides(
   hname: string,
   userId: number,
-  pageKeys: string[],
+): Promise<string[]> {
+  const { allow } = await getUserOverrideEffects(hname, userId);
+  return allow;
+}
+
+export async function setUserOverrideEffects(
+  hname: string,
+  userId: number,
+  allowKeys: string[],
+  denyKeys: string[],
 ): Promise<void> {
   if (!Number.isInteger(userId) || userId <= 0) {
     throw new ValidationError("Invalid userId");
   }
 
-  const cleanKeys = sanitizeAssignablePageKeys(pageKeys);
+  const cleanDeny = sanitizeAssignablePageKeys(denyKeys);
+  const denySet = new Set(cleanDeny);
+  const cleanAllow = sanitizeAssignablePageKeys(allowKeys).filter(
+    (k) => !denySet.has(k),
+  );
+
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
@@ -210,13 +236,27 @@ export async function setUserOverrides(
     }
 
     await client.query("DELETE FROM user_page_overrides WHERE user_id = $1", [userId]);
-    if (cleanKeys.length > 0) {
+    if (cleanAllow.length > 0) {
       await client.query(
-        "INSERT INTO user_page_overrides (user_id, page_key) SELECT $1, UNNEST($2::text[]) ON CONFLICT DO NOTHING",
-        [userId, cleanKeys],
+        "INSERT INTO user_page_overrides (user_id, page_key, effect) SELECT $1, UNNEST($2::text[]), 'allow' ON CONFLICT DO NOTHING",
+        [userId, cleanAllow],
+      );
+    }
+    if (cleanDeny.length > 0) {
+      await client.query(
+        "INSERT INTO user_page_overrides (user_id, page_key, effect) SELECT $1, UNNEST($2::text[]), 'deny' ON CONFLICT DO NOTHING",
+        [userId, cleanDeny],
       );
     }
   });
+}
+
+export async function setUserOverrides(
+  hname: string,
+  userId: number,
+  pageKeys: string[],
+): Promise<void> {
+  await setUserOverrideEffects(hname, userId, pageKeys, []);
 }
 
 export async function resolveUserPermissions(
@@ -240,23 +280,36 @@ export async function resolveUserPermissions(
     return { isAdmin: true, allowedPages: ["*"] };
   }
 
-  const permsRes =
+  const [rolePermsRes, overridesRes] = await Promise.all([
     user.role_id != null
-      ? await pool.query<{ page_key: string }>(
-          `
-            SELECT page_key FROM role_page_permissions WHERE role_id = $1
-            UNION
-            SELECT page_key FROM user_page_overrides WHERE user_id = $2
-          `,
-          [user.role_id, user.id],
+      ? pool.query<{ page_key: string }>(
+          "SELECT page_key FROM role_page_permissions WHERE role_id = $1",
+          [user.role_id],
         )
-      : await pool.query<{ page_key: string }>(
-          "SELECT page_key FROM user_page_overrides WHERE user_id = $1",
-          [user.id],
-        );
+      : Promise.resolve({ rows: [] as { page_key: string }[] }),
+    pool.query<{ page_key: string; effect: string }>(
+      "SELECT page_key, COALESCE(effect, 'allow') AS effect FROM user_page_overrides WHERE user_id = $1",
+      [user.id],
+    ),
+  ]);
+
+  const allowedSet = new Set<string>();
+  for (const row of rolePermsRes.rows) {
+    allowedSet.add(row.page_key);
+  }
+  for (const row of overridesRes.rows) {
+    if (row.effect !== "deny") {
+      allowedSet.add(row.page_key);
+    }
+  }
+  for (const row of overridesRes.rows) {
+    if (row.effect === "deny") {
+      allowedSet.delete(row.page_key);
+    }
+  }
 
   return {
     isAdmin: false,
-    allowedPages: permsRes.rows.map((r) => r.page_key),
+    allowedPages: [...allowedSet],
   };
 }

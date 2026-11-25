@@ -24,8 +24,14 @@ export async function ensureRbacSchema(pool: Pool): Promise<void> {
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       page_key VARCHAR(500) NOT NULL,
+      effect VARCHAR(10) NOT NULL DEFAULT 'allow',
       UNIQUE(user_id, page_key)
     )
+  `);
+
+  await pool.query(`
+    ALTER TABLE user_page_overrides
+    ADD COLUMN IF NOT EXISTS effect VARCHAR(10) NOT NULL DEFAULT 'allow'
   `);
 
   await pool.query(`

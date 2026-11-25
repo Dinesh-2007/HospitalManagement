@@ -13,6 +13,7 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
   - `createTenantDbIfNotExists(hospitalName)` — creates the tenant DB if absent in `pg_catalog.pg_database`.
   - `getTenantDB(hospitalName)` — returns cached `Pool` for a tenant DB.
   - `withTransaction(pool, async (client) => ...)` — acquires a dedicated `PoolClient`, wraps execution in `BEGIN` / `COMMIT` / `ROLLBACK`, and always releases the client in `finally`. Never run `pool.query("BEGIN")` directly on a pool.
+  - `closeTenantPool(hospitalName)` — closes and evicts a single tenant pool (used on tenant deletion).
   - `closeAllPools()` — gracefully closes main and tenant pools.
 
 ### `lib/db/helpers.ts`
@@ -26,7 +27,7 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 
 | Function | Purpose |
 | --- | --- |
-| `ensureMainSchema(pool)` | Initializes Main DB (`hospitals`, `super_admins`, `tenant_settings`, `tenant_feature_gates`, `page_groups`). Cached on `globalThis.__hsmsMainSchemaPromise`. |
+| `ensureMainSchema(pool)` | Initializes Main DB (`hospitals`, `super_admins`, `tenant_settings`, `tenant_feature_gates`, `page_groups`, `audit_logs`). Cached on `globalThis.__hsmsMainSchemaPromise`. |
 | `ensureTenantSchema(pool, hospitalName)` | Initializes all static tenant schemas (`users`, `rbac`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`) once per process per tenant key. |
 | `ensureDynamicMasterTable(pool, tenantKey, tableName, fields)` | Creates/evolves dynamic master & entry tables from field schemas, cached by `${tenantKey}:${tableName}:${fieldSignature}`. |
 
@@ -39,6 +40,7 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 - **`tenant_settings`**: `site_name` (`PRIMARY KEY REFERENCES hospitals(site_name) ON DELETE CASCADE`), `is_enabled` (default `TRUE`), `max_users`, `notes`, `updated_at`.
 - **`tenant_feature_gates`**: `id`, `site_name` (`REFERENCES hospitals(site_name) ON DELETE CASCADE`), `page_key` (`UNIQUE(site_name, page_key)`), indexed on `idx_tenant_feature_gates_site_name`.
 - **`page_groups`**: `id`, `name` (`UNIQUE`), `description`, `page_keys` (`TEXT[]`), `created_at`.
+- **`audit_logs`**: `id`, `actor`, `actor_type` (default `'super_admin'`), `action`, `target_type`, `target_id`, `details` (`JSONB`), `created_at`, indexed on `idx_audit_logs_created_at`.
 
 ---
 
@@ -47,7 +49,7 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 | Schema Module | Tables / Sequences | Key Notes |
 | --- | --- | --- |
 | `lib/db/schema/users.ts` | `users` (`id`, `username` UNIQUE, `password` bcrypt hash, `role`, `created_at`) | Default admin seeded during tenant creation |
-| `lib/db/schema/rbac.ts` | `roles`, `role_page_permissions`, `user_page_overrides`, `users.role_id` | Stores custom tenant roles, per-role page keys, and per-user additive overrides; indexes on `role_id` and `user_id` |
+| `lib/db/schema/rbac.ts` | `roles`, `role_page_permissions`, `user_page_overrides`, `users.role_id` | Stores custom tenant roles, per-role page keys, and per-user allow/deny overrides (`effect` `'allow'` / `'deny'`); indexes on `role_id` and `user_id` |
 | `lib/db/schema/patients.ts` | `patient_registration` (`patient_id` UNIQUE, `first_name`, `last_name`, `patient_name`, `dob`, `gender`, `mobile` UNIQUE, `mobile_country_code`, `linked_patient_id`, `relationship_ship_linked_patient`, demographics, visit counters) | `linked_patient_id` links dependent family members |
 | `lib/db/schema/appointments.ts` | `appointments`, `appointment_transfer_history`, `patient_notifications`, `appointment_audit_logs` | Partial unique index `appointments_unique_slot_idx` on `(appointment_date, department, doctor, appointment_time)` for active statuses (`Scheduled`, `Rescheduled`, `Checked In`, `Vitals`, `Conslt`, `Lab`, `Pharmacy`, `Completed`) |
 | `lib/db/schema/clinical.ts` | `vitals`, `doctor_profile`, `patient_care_plan_execution`, `doctor_consultation_entry` (extra columns `rno`, `care_plans`, `billing_status` when created) | Drops legacy unique constraint on `vitals.patient_id` so patients have per-visit vitals |

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import { requireStaffModuleAccess } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
   createDispenseRecord,
@@ -17,7 +17,11 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/pharmacy-dispensing",
+      "/billing/pharmacy-billing",
+      "/records",
+    ]);
     if ("response" in auth) return auth.response;
 
     const { searchParams } = new URL(request.url);
@@ -42,7 +46,7 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, ["/pharmacy-dispensing"]);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(dispenseCreateSchema, await request.json());

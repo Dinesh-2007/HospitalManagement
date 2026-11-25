@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import { requireStaffModuleAccess } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import { getVitalsData, saveVitals } from "@/lib/services/vitals.service";
 import { parseBody } from "@/lib/validation/parse";
@@ -14,7 +14,12 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/patient-vitals",
+      "/doctor-consultation",
+      "/bed-management/care-plan",
+      "/records",
+    ]);
     if ("response" in auth) return auth.response;
 
     const { searchParams } = new URL(request.url);
@@ -36,7 +41,11 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/patient-vitals",
+      "/doctor-consultation",
+      "/bed-management/care-plan",
+    ]);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(vitalsSaveSchema, await request.json());

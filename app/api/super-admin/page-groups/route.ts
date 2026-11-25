@@ -5,6 +5,7 @@ import {
   createPageGroup,
   deletePageGroup,
   getPageGroups,
+  recordAuditLog,
   updatePageGroup,
 } from "@/lib/services/super-admin.service";
 import { parseBody } from "@/lib/validation/parse";
@@ -42,6 +43,13 @@ export async function POST(request: Request) {
       body.description,
       body.pageKeys,
     );
+    await recordAuditLog({
+      actor: auth.username,
+      action: "page_group.create",
+      targetType: "page_group",
+      targetId: String(group.id),
+      details: { name: group.name, count: group.page_keys.length },
+    });
     return NextResponse.json({ group });
   } catch (error) {
     return handleApiError(
@@ -65,6 +73,13 @@ export async function PUT(request: Request) {
       body.description,
       body.pageKeys,
     );
+    await recordAuditLog({
+      actor: auth.username,
+      action: "page_group.update",
+      targetType: "page_group",
+      targetId: String(body.id),
+      details: { name: body.name, count: body.pageKeys.length },
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(
@@ -83,6 +98,12 @@ export async function DELETE(request: Request) {
 
     const body = parseBody(superAdminPageGroupDeleteSchema, await request.json());
     await deletePageGroup(body.id);
+    await recordAuditLog({
+      actor: auth.username,
+      action: "page_group.delete",
+      targetType: "page_group",
+      targetId: String(body.id),
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(

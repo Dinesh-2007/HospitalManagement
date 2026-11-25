@@ -92,6 +92,23 @@ export async function fetchUserOverridesApi(
   return data.pageKeys ?? [];
 }
 
+export async function fetchUserOverrideEffectsApi(
+  hname: string,
+  userId: number,
+): Promise<{ allowKeys: string[]; denyKeys: string[] }> {
+  const data = await apiRequest<{
+    allowKeys?: string[];
+    denyKeys?: string[];
+    pageKeys?: string[];
+  }>(tenantApiUrl(hname, `/user-overrides?userId=${userId}`), {
+    cache: "no-store",
+  });
+  return {
+    allowKeys: data.allowKeys ?? data.pageKeys ?? [],
+    denyKeys: data.denyKeys ?? [],
+  };
+}
+
 export async function saveUserOverridesApi(
   hname: string,
   userId: number,
@@ -100,5 +117,17 @@ export async function saveUserOverridesApi(
   await apiRequest<{ ok: boolean }>(tenantApiUrl(hname, "/user-overrides"), {
     method: "PUT",
     body: JSON.stringify({ userId, pageKeys }),
+  });
+}
+
+export async function saveUserOverrideEffectsApi(
+  hname: string,
+  userId: number,
+  allowKeys: string[],
+  denyKeys: string[],
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>(tenantApiUrl(hname, "/user-overrides"), {
+    method: "PUT",
+    body: JSON.stringify({ userId, allowKeys, denyKeys }),
   });
 }

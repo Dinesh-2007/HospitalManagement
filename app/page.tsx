@@ -34,12 +34,12 @@ export const metadata: Metadata = {
 export default function HomePage() {
   return (
     <div className="space-y-8">
-      <div className="flex justify-start">
+      <div className="flex justify-end">
         <Link
-          href="/masters"
+          href="/SuperAdmin/login"
           className="inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-theme-xs transition hover:border-brand-300 hover:text-brand-600 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-300"
         >
-          Go to Masters
+          Super Admin
         </Link>
       </div>
 

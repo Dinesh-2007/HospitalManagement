@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import { requireStaffModuleAccess } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import { getPatientRecords } from "@/lib/services/patients.service";
 
@@ -12,7 +12,12 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/records",
+      "/doctor-consultation",
+      "/doctor-schedule",
+      "/patient-history",
+    ]);
     if ("response" in auth) return auth.response;
 
     const { searchParams } = new URL(request.url);

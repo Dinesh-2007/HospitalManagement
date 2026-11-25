@@ -66,4 +66,22 @@ export async function ensureMainSchema(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_tenant_feature_gates_site_name
       ON tenant_feature_gates(site_name)
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id SERIAL PRIMARY KEY,
+      actor VARCHAR(255) NOT NULL,
+      actor_type VARCHAR(50) NOT NULL DEFAULT 'super_admin',
+      action VARCHAR(100) NOT NULL,
+      target_type VARCHAR(100),
+      target_id VARCHAR(255),
+      details JSONB,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at
+      ON audit_logs(created_at DESC)
+  `);
 }

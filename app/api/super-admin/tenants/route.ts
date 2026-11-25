@@ -4,6 +4,7 @@ import { handleApiError } from "@/lib/api/response";
 import {
   createTenantFromSuperAdmin,
   getAllTenants,
+  recordAuditLog,
 } from "@/lib/services/super-admin.service";
 import { parseBody } from "@/lib/validation/parse";
 import { superAdminTenantCreateSchema } from "@/lib/validation/schemas";
@@ -27,6 +28,13 @@ export async function POST(request: Request) {
 
     const body = parseBody(superAdminTenantCreateSchema, await request.json());
     const result = await createTenantFromSuperAdmin(body);
+    await recordAuditLog({
+      actor: auth.username,
+      action: "tenant.create",
+      targetType: "tenant",
+      targetId: result.siteName,
+      details: { hospitalName: body.hospitalName, maxUsers: body.maxUsers ?? null },
+    });
     return NextResponse.json({ ok: true, siteName: result.siteName });
   } catch (error) {
     return handleApiError(

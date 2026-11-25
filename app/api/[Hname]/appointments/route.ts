@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   requireStaffAuth,
   requireStaffOrPatientAuth,
+  requireTenantEnabled,
 } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
@@ -28,6 +29,9 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
+    const suspended = await requireTenantEnabled(hname);
+    if (suspended) return suspended;
+
     const { searchParams } = new URL(request.url);
     const result = await queryAppointments(hname, searchParams);
     return NextResponse.json(result);
@@ -48,6 +52,9 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
+    const suspended = await requireTenantEnabled(hname);
+    if (suspended) return suspended;
+
     const body = parseBody(appointmentCreateSchema, await request.json());
     const row = await createAppointment(hname, body);
     return NextResponse.json({ row }, { status: 201 });

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import { requireStaffModuleAccess } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
   checkConsultationFollowUp,
@@ -24,7 +24,12 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/billing",
+      "/pharmacy-dispensing",
+      "/bed-management/discharge",
+      "/records",
+    ]);
     if ("response" in auth) return auth.response;
 
     const { searchParams } = new URL(request.url);
@@ -85,7 +90,11 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/billing",
+      "/pharmacy-dispensing",
+      "/bed-management/discharge",
+    ]);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(billingCreateSchema, await request.json());
@@ -103,7 +112,11 @@ export async function PUT(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/billing",
+      "/pharmacy-dispensing",
+      "/bed-management/discharge",
+    ]);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(billingUpdatePaymentSchema, await request.json());

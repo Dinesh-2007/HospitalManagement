@@ -1,6 +1,11 @@
 import bcrypt from "bcrypt";
-import pool, { closeTenantPool, withTransaction } from "@/lib/db";
-import { ensureMainSchema } from "@/lib/db/schema";
+import pool, {
+  closeTenantPool,
+  getSafeDbName,
+  getTenantDB,
+  withTransaction,
+} from "@/lib/db";
+import { ensureMainSchema, ensureTenantSchema } from "@/lib/db/schema";
 import { signSuperAdminJWT } from "@/lib/auth/jwt";
 import { createHospitalTenant } from "@/lib/services/tenant.service";
 import { sanitizeAssignablePageKeys } from "@/lib/page-registry";
@@ -73,6 +78,23 @@ export type PageGroupRow = {
   name: string;
   description: string | null;
   page_keys: string[];
+  created_at: string;
+};
+
+export type SuperAdminRow = {
+  id: number;
+  username: string;
+  created_at: string;
+};
+
+export type AuditLogRow = {
+  id: number;
+  actor: string;
+  actor_type: string;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: Record<string, unknown> | null;
   created_at: string;
 };
 
@@ -333,7 +355,10 @@ export async function createTenantFromSuperAdmin(data: {
   return { siteName };
 }
 
-export async function deleteTenant(siteName: string): Promise<void> {
+export async function deleteTenant(
+  siteName: string,
+  options?: { dropDatabase?: boolean },
+): Promise<void> {
   await ensureMainSchema(pool);
   const res = await pool.query("DELETE FROM hospitals WHERE site_name = $1", [siteName]);
   if (res.rowCount === 0) {
@@ -341,6 +366,307 @@ export async function deleteTenant(siteName: string): Promise<void> {
   }
   invalidateTenantCache(siteName);
   await closeTenantPool(siteName);
+
+  if (options?.dropDatabase) {
+    const safeDbName = getSafeDbName(siteName);
+    try {
+      await pool.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+        [safeDbName],
+      );
+      await pool.query(`DROP DATABASE IF EXISTS "${safeDbName}"`);
+    } catch (error) {
+      console.error(`[deleteTenant] Failed to drop database ${safeDbName}:`, error);
+    }
+  }
+}
+
+export async function updateTenantDetails(
+  siteName: string,
+  data: {
+    hospitalName?: string;
+    adminMail?: string;
+    phoneNumber?: string;
+    country?: string | null;
+    timezone?: string;
+    currencyCode?: string;
+    currencyName?: string;
+    currencySymbol?: string;
+  },
+): Promise<void> {
+  await ensureMainSchema(pool);
+
+  const updates: string[] = [];
+  const values: unknown[] = [];
+
+  const pushField = (col: string, val: unknown) => {
+    values.push(val);
+    updates.push(`${col} = $${values.length}`);
+  };
+
+  if (data.hospitalName !== undefined) {
+    const v = data.hospitalName.trim();
+    if (!v) throw new ValidationError("Hospital name cannot be empty");
+    pushField("hospital_name", v);
+  }
+  if (data.adminMail !== undefined) {
+    const v = data.adminMail.trim();
+    if (!v) throw new ValidationError("Admin email cannot be empty");
+    pushField("admin_mail", v);
+  }
+  if (data.phoneNumber !== undefined) {
+    pushField("phone_number", data.phoneNumber.trim());
+  }
+  if (data.country !== undefined) {
+    pushField("country", data.country?.trim() || null);
+  }
+  if (data.timezone !== undefined) {
+    const v = data.timezone.trim();
+    if (!v) throw new ValidationError("Timezone cannot be empty");
+    pushField("timezone", v);
+  }
+  if (data.currencyCode !== undefined) {
+    const v = data.currencyCode.trim();
+    if (!v) throw new ValidationError("Currency code cannot be empty");
+    pushField("currency_code", v);
+  }
+  if (data.currencyName !== undefined) {
+    const v = data.currencyName.trim();
+    if (!v) throw new ValidationError("Currency name cannot be empty");
+    pushField("currency_name", v);
+  }
+  if (data.currencySymbol !== undefined) {
+    const v = data.currencySymbol.trim();
+    if (!v) throw new ValidationError("Currency symbol cannot be empty");
+    pushField("currency_symbol", v);
+  }
+
+  if (updates.length === 0) {
+    throw new ValidationError("No fields provided to update");
+  }
+
+  values.push(siteName);
+  const res = await pool.query(
+    `UPDATE hospitals SET ${updates.join(", ")} WHERE site_name = $${values.length}`,
+    values,
+  );
+  if (res.rowCount === 0) {
+    throw new NotFoundError("Tenant not found");
+  }
+}
+
+export async function resetTenantAdminPassword(
+  siteName: string,
+  newPassword: string,
+): Promise<void> {
+  const cleanPass = newPassword.trim();
+  if (cleanPass.length < 8) {
+    throw new ValidationError("New password must be at least 8 characters.");
+  }
+
+  await ensureMainSchema(pool);
+  await assertTenantExists(siteName);
+
+  const tenantPool = await getTenantDB(siteName);
+  await ensureTenantSchema(tenantPool, siteName);
+
+  const salt = await bcrypt.genSalt(10);
+  const hashedPassword = await bcrypt.hash(cleanPass, salt);
+
+  const res = await tenantPool.query(
+    "UPDATE users SET password = $1 WHERE LOWER(role) = 'admin'",
+    [hashedPassword],
+  );
+  if (res.rowCount === 0) {
+    throw new NotFoundError("No admin user found for this tenant");
+  }
+}
+
+export async function listSuperAdmins(): Promise<SuperAdminRow[]> {
+  await ensureMainSchema(pool);
+  const res = await pool.query<SuperAdminRow>(
+    "SELECT id, username, created_at FROM super_admins ORDER BY created_at ASC, id ASC",
+  );
+  return res.rows;
+}
+
+export async function createSuperAdmin(
+  username: string,
+  password: string,
+): Promise<SuperAdminRow> {
+  const cleanUser = username.trim();
+  const cleanPass = password.trim();
+  if (!cleanUser) throw new ValidationError("Username is required.");
+  if (cleanPass.length < 8) {
+    throw new ValidationError("Password must be at least 8 characters.");
+  }
+
+  await ensureMainSchema(pool);
+  const salt = await bcrypt.genSalt(12);
+  const hash = await bcrypt.hash(cleanPass, salt);
+
+  try {
+    const res = await pool.query<SuperAdminRow>(
+      "INSERT INTO super_admins (username, password_hash) VALUES ($1, $2) RETURNING id, username, created_at",
+      [cleanUser, hash],
+    );
+    return res.rows[0];
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error as { code?: string }).code === "23505"
+    ) {
+      throw new ConflictError("A Super Admin with this username already exists");
+    }
+    throw error;
+  }
+}
+
+export async function changeSuperAdminPassword(
+  username: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const cleanCurrent = currentPassword.trim();
+  const cleanNew = newPassword.trim();
+  if (!cleanCurrent || !cleanNew) {
+    throw new ValidationError("Current and new passwords are required.");
+  }
+  if (cleanNew.length < 8) {
+    throw new ValidationError("New password must be at least 8 characters.");
+  }
+
+  await ensureMainSchema(pool);
+  const res = await pool.query<{ id: number; password_hash: string }>(
+    "SELECT id, password_hash FROM super_admins WHERE username = $1 LIMIT 1",
+    [username],
+  );
+  const record = res.rows[0];
+  if (!record) {
+    throw new NotFoundError("Super Admin account not found");
+  }
+
+  const isMatch = await bcrypt.compare(cleanCurrent, record.password_hash);
+  if (!isMatch) {
+    throw new UnauthorizedError("Current password is incorrect");
+  }
+
+  const salt = await bcrypt.genSalt(12);
+  const hash = await bcrypt.hash(cleanNew, salt);
+  await pool.query("UPDATE super_admins SET password_hash = $1 WHERE id = $2", [
+    hash,
+    record.id,
+  ]);
+}
+
+export async function deleteSuperAdmin(
+  id: number,
+  actingUsername: string,
+): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ValidationError("Invalid Super Admin id");
+  }
+
+  await ensureMainSchema(pool);
+
+  await withTransaction(pool, async (client) => {
+    const targetRes = await client.query<{ id: number; username: string }>(
+      "SELECT id, username FROM super_admins WHERE id = $1 LIMIT 1",
+      [id],
+    );
+    const target = targetRes.rows[0];
+    if (!target) {
+      throw new NotFoundError("Super Admin not found");
+    }
+    if (target.username === actingUsername) {
+      throw new ValidationError("You cannot delete your own active account");
+    }
+
+    const countRes = await client.query<{ count: string }>(
+      "SELECT COUNT(*) FROM super_admins",
+    );
+    const count = parseInt(countRes.rows[0]?.count ?? "0", 10);
+    if (count <= 1) {
+      throw new ValidationError("Cannot delete the last remaining Super Admin");
+    }
+
+    await client.query("DELETE FROM super_admins WHERE id = $1", [id]);
+  });
+}
+
+export async function recordAuditLog(input: {
+  actor: string;
+  actorType?: string;
+  action: string;
+  targetType?: string;
+  targetId?: string;
+  details?: Record<string, unknown>;
+}): Promise<void> {
+  try {
+    await ensureMainSchema(pool);
+    await pool.query(
+      `
+        INSERT INTO audit_logs (actor, actor_type, action, target_type, target_id, details)
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `,
+      [
+        input.actor,
+        input.actorType ?? "super_admin",
+        input.action,
+        input.targetType ?? null,
+        input.targetId ?? null,
+        input.details ? JSON.stringify(input.details) : null,
+      ],
+    );
+  } catch (error) {
+    console.error("[audit_logs]", error);
+  }
+}
+
+export async function listAuditLogs(options?: {
+  limit?: number;
+  offset?: number;
+  action?: string;
+  actor?: string;
+}): Promise<{ logs: AuditLogRow[]; total: number }> {
+  await ensureMainSchema(pool);
+
+  const limit = Math.min(Math.max(options?.limit ?? 50, 1), 200);
+  const offset = Math.max(options?.offset ?? 0, 0);
+  const filters: string[] = [];
+  const params: unknown[] = [];
+
+  if (options?.action?.trim()) {
+    params.push(`%${options.action.trim()}%`);
+    filters.push(`action ILIKE $${params.length}`);
+  }
+  if (options?.actor?.trim()) {
+    params.push(`%${options.actor.trim()}%`);
+    filters.push(`actor ILIKE $${params.length}`);
+  }
+
+  const whereClause = filters.length > 0 ? `WHERE ${filters.join(" AND ")}` : "";
+
+  const countRes = await pool.query<{ count: string }>(
+    `SELECT COUNT(*) FROM audit_logs ${whereClause}`,
+    params,
+  );
+  const total = parseInt(countRes.rows[0]?.count ?? "0", 10);
+
+  const listParams = [...params, limit, offset];
+  const rowsRes = await pool.query<AuditLogRow>(
+    `
+      SELECT id, actor, actor_type, action, target_type, target_id, details, created_at
+      FROM audit_logs
+      ${whereClause}
+      ORDER BY created_at DESC, id DESC
+      LIMIT $${listParams.length - 1} OFFSET $${listParams.length}
+    `,
+    listParams,
+  );
+
+  return { logs: rowsRes.rows, total };
 }
 
 export async function getPageGroups(): Promise<PageGroupRow[]> {

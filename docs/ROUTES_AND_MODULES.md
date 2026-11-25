@@ -8,8 +8,10 @@
 | `/create-account` | `app/create-account/page.tsx` | Provision new hospital tenant (`components/create-account-form.tsx` + `createAccountAction`) |
 | `/SuperAdmin` | `app/SuperAdmin/page.tsx` | Redirects to `/SuperAdmin/tenants` (`app/SuperAdmin/layout.tsx`) |
 | `/SuperAdmin/login` | `app/SuperAdmin/login/page.tsx` | SuperAdmin sign-in (checks session/first-time status via `GET /api/super-admin/auth`, auto-provisions initial account when `super_admins` is empty) |
-| `/SuperAdmin/tenants` | `app/SuperAdmin/tenants/page.tsx` | Tenant SaaS directory, create tenant modal (with atomic feature gates), enable/disable toggle, max user limits & feature gate checklist (`components/super-admin/SuperAdminShell.tsx`) |
+| `/SuperAdmin/tenants` | `app/SuperAdmin/tenants/page.tsx` | Tenant SaaS directory, create/edit/delete tenant modals, enable/disable toggle, admin password reset, max user limits & feature gate checklist (`components/super-admin/SuperAdminShell.tsx`) |
 | `/SuperAdmin/page-groups` | `app/SuperAdmin/page-groups/page.tsx` | Create/edit reusable page-permission bundles for fast tenant assignment |
+| `/SuperAdmin/admins` | `app/SuperAdmin/admins/page.tsx` | Super Admin account management (create/delete admins, rotate own password) |
+| `/SuperAdmin/audit-logs` | `app/SuperAdmin/audit-logs/page.tsx` | Filterable, paginated Super Admin audit trail |
 | `/{Hname}` | `app/[Hname]/page.tsx` | Tenant staff login page (shows `session_expired` / `suspended` notices) |
 
 Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvider` -> `DashboardShell` (`components/dashboard-shell.tsx`).

@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limit";
 import {
   createPatientSessionToken,
   getPatientAuthCookieName,
   getSessionCookieOptions,
   requireStaffOrPatientAuth,
+  requireTenantEnabled,
 } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
@@ -42,7 +44,20 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
+    const suspended = await requireTenantEnabled(hname);
+    if (suspended) return suspended;
+
     const body = parseBody(patientAuthPostSchema, await request.json());
+    const rate = checkRateLimit(
+      `patient:${getClientIp(request)}:${hname.toLowerCase()}:${String(body.phone ?? "")}`,
+      { limit: 20, windowMs: 15 * 60 * 1000 },
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+      );
+    }
 
     if (body.action === "signin") {
       const result = await signInPatient(hname, body);

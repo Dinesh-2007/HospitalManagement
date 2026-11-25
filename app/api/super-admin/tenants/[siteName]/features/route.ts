@@ -3,6 +3,7 @@ import { requireSuperAdminAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
   getTenantFeatureGates,
+  recordAuditLog,
   setTenantFeatureGates,
 } from "@/lib/services/super-admin.service";
 import { parseBody } from "@/lib/validation/parse";
@@ -38,11 +39,19 @@ export async function PUT(
     if ("response" in auth) return auth.response;
 
     const { siteName } = await params;
+    const cleanSite = decodeURIComponent(siteName);
     const body = parseBody(
       superAdminTenantFeaturesUpdateSchema,
       await request.json(),
     );
-    await setTenantFeatureGates(decodeURIComponent(siteName), body.pageKeys);
+    await setTenantFeatureGates(cleanSite, body.pageKeys);
+    await recordAuditLog({
+      actor: auth.username,
+      action: "tenant.features_update",
+      targetType: "tenant",
+      targetId: cleanSite,
+      details: { count: body.pageKeys.length },
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(

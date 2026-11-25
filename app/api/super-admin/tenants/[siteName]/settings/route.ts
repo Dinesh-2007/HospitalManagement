@@ -3,6 +3,7 @@ import { requireSuperAdminAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
   getTenantSettings,
+  recordAuditLog,
   upsertTenantSettings,
 } from "@/lib/services/super-admin.service";
 import { parseBody } from "@/lib/validation/parse";
@@ -38,11 +39,19 @@ export async function PUT(
     if ("response" in auth) return auth.response;
 
     const { siteName } = await params;
+    const cleanSite = decodeURIComponent(siteName);
     const body = parseBody(
       superAdminTenantSettingsUpdateSchema,
       await request.json(),
     );
-    await upsertTenantSettings(decodeURIComponent(siteName), body);
+    await upsertTenantSettings(cleanSite, body);
+    await recordAuditLog({
+      actor: auth.username,
+      action: "tenant.settings_update",
+      targetType: "tenant",
+      targetId: cleanSite,
+      details: body,
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(

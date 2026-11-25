@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import {
+  requireStaffModuleAccess,
+  requireTenantEnabled,
+} from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
   getDoctorProfile,
@@ -17,6 +20,9 @@ export async function GET(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
+    const suspended = await requireTenantEnabled(hname);
+    if (suspended) return suspended;
+
     const { searchParams } = new URL(request.url);
     const row = await getDoctorProfile(hname, {
       username: searchParams.get("username") ?? "",
@@ -42,7 +48,11 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/doctor-consultation",
+      "/doctor-schedule",
+      "/masters/consultant-doctor-management",
+    ]);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(doctorProfileUpsertSchema, await request.json());

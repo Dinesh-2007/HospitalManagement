@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaffAuth } from "@/lib/auth/session";
+import { requireStaffModuleAccess } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import { performCheckIn } from "@/lib/services/checkin.service";
 import { parseBody } from "@/lib/validation/parse";
@@ -14,7 +14,10 @@ export async function POST(
   try {
     const { Hname } = await params;
     const hname = decodeURIComponent(Hname);
-    const auth = await requireStaffAuth(hname);
+    const auth = await requireStaffModuleAccess(hname, [
+      "/checkin",
+      "/queue-management/out-patient",
+    ]);
     if ("response" in auth) return auth.response;
 
     const body = parseBody(checkInSchema, await request.json());

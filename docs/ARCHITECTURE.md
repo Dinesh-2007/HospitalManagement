@@ -61,7 +61,11 @@ Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async
   1. Verify `auth_<hname>` (`verifySessionToken`), `perms_<hname>` (`verifyUserPermissionsJWT` bound to `hname` & `username`), and—for non-core-admin routes—`tgates_<hname>` (`verifyTenantGatesJWT` bound to `hname`). Fail-closed: missing, forged, cross-tenant, or expired tokens clear all three cookies and redirect to `/{Hname}?reason=session_expired`.
   2. For non-core-admin routes (everything except `/manage-users` and `/settings`), enforce `tgates_<hname>` (`isPathPermitted`); licensed gaps redirect to `/{Hname}/feature-unavailable?path=...`.
   3. Enforce user-level RBAC: `/manage-users` and `/settings` require `permPayload.pages.includes("*")`; other routes require `isPathPermitted(permPayload, subPath)` or redirect to `/{Hname}/access-denied?path=...`.
-- **API Suspension & Cookie Sync**: `requireStaffAuth(hname)` enforces live (30s-cached) `isTenantEnabled(hname)` returning `403` if suspended; `GET /api/[Hname]/my-permissions` re-signs fresh `perms_*` and `tgates_*` cookies so `proxy.ts` immediately reflects SuperAdmin or Tenant Admin changes.
+- **API Suspension, Module RBAC & Rate Limiting**:
+  - `requireStaffAuth(hname)` and `requireStaffOrPatientAuth(hname)` enforce live (30s-cached) `isTenantEnabled(hname)` returning `403` if suspended; public tenant endpoints (`appointments` `GET`/`POST`, `patient-auth` `POST`, `doctor-profile` `GET`, `forms` public `GET`) check `requireTenantEnabled(hname)`.
+  - `requireStaffModuleAccess(hname, allowedPrefixes)` enforces both tenant feature gates and user role/allow-deny overrides directly on domain API routes (`billing`, `dispense`, `vitals`, `check-in`, `infrastructure`, `patient-records`, `patient-search`, `doctor-profile`).
+  - `lib/auth/rate-limit.ts` (`checkRateLimit`) throttles authentication attempts on `/api/super-admin/auth`, `loginAction`, and `/api/[Hname]/patient-auth` (`429` with `Retry-After`).
+  - `GET /api/[Hname]/my-permissions` re-signs fresh `perms_*` and `tgates_*` cookies so `proxy.ts` immediately reflects SuperAdmin or Tenant Admin changes.
 
 ### Client RBAC Filtering (`RBACContext` + `PAGE_REGISTRY`)
 - `lib/page-registry.ts` defines the canonical list of tenant page keys (`PAGE_REGISTRY`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
