@@ -226,6 +226,7 @@ export async function getVitalsData(
         (${doctorParamIdx} = 'all' OR a.doctor = ${doctorParamIdx})
         AND a.status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
       ${orderClause}
+      ${date ? "" : "LIMIT 500"}
     )
     SELECT * FROM appointment_rows
   `;

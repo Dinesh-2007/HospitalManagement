@@ -26,12 +26,10 @@ async function generatePharmacyToken(
   timezone: string,
 ): Promise<string> {
   const dateCompact = getDateCompactInTimezone(timezone);
-  const likePrefix = `PH-${dateCompact}-%`;
-  const result = await pool.query<{ cnt: string }>(
-    `SELECT COUNT(*) AS cnt FROM ${quoteIdentifier(DISPENSING_TABLE)} WHERE token_number LIKE $1`,
-    [likePrefix],
+  const seqRes = await pool.query<{ seq: string }>(
+    `SELECT nextval('pharmacy_token_seq') AS seq`,
   );
-  const seq = (Number(result.rows[0]?.cnt) || 0) + 1;
+  const seq = Number(seqRes.rows[0]?.seq) || 1;
   return `PH-${dateCompact}-${String(seq).padStart(4, "0")}`;
 }
 

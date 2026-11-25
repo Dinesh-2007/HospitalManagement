@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
+  assertPatientCanAccessRecord,
   deletePatientById,
   listFamilyMembers,
   signInPatient,
@@ -117,8 +118,12 @@ export async function GET(
     const url = new URL(request.url);
     const rows = await listFamilyMembers(
       hname,
-      url.searchParams.get("parentPhone"),
-      url.searchParams.get("parentName"),
+      auth.session.kind === "patient"
+        ? auth.session.phone
+        : url.searchParams.get("parentPhone"),
+      auth.session.kind === "patient"
+        ? null
+        : url.searchParams.get("parentName"),
     );
     return NextResponse.json({ rows });
   } catch (error) {
@@ -142,6 +147,13 @@ export async function PUT(
     if ("response" in auth) return auth.response;
 
     const body = parseBody(patientAuthPutSchema, await request.json());
+    if (auth.session.kind === "patient") {
+      await assertPatientCanAccessRecord(hname, auth.session, {
+        id: body.id,
+        phone: body.phone,
+        name: body.name,
+      });
+    }
     const result = await updatePatientProfile(hname, body);
     return NextResponse.json(result);
   } catch (error) {
@@ -165,6 +177,9 @@ export async function DELETE(
     if ("response" in auth) return auth.response;
 
     const body = parseBody(patientAuthDeleteSchema, await request.json());
+    if (auth.session.kind === "patient") {
+      await assertPatientCanAccessRecord(hname, auth.session, { id: body.id });
+    }
     await deletePatientById(hname, body.id);
     return NextResponse.json({ success: true });
   } catch (error) {

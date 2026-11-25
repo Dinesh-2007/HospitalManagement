@@ -1313,3 +1313,71 @@ export async function cancelAppointments(
 
   return { ok: true };
 }
+
+function normalizePhone(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "").trim();
+}
+
+export async function assertPatientOwnsAppointment(
+  hname: string,
+  session: { patientId: string; phone: string },
+  appointmentId: number,
+): Promise<void> {
+  if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
+    throw new ValidationError("A valid appointmentId is required.");
+  }
+
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const apptRes = await pool.query<{
+    patient_id: string | null;
+    patient_phone: string | null;
+  }>(
+    `SELECT patient_id, patient_phone FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
+    [appointmentId],
+  );
+  const appt = apptRes.rows[0];
+  if (!appt) {
+    throw new NotFoundError("Appointment not found.");
+  }
+
+  const sessionPid = String(session.patientId ?? "").trim();
+  const sessionPhone = normalizePhone(session.phone);
+  const apptPid = String(appt.patient_id ?? "").trim();
+  const apptPhone = normalizePhone(appt.patient_phone);
+
+  if (sessionPid && apptPid && sessionPid === apptPid) {
+    return;
+  }
+
+  if (
+    sessionPhone &&
+    apptPhone &&
+    (sessionPhone === apptPhone ||
+      (sessionPhone.length >= 10 &&
+        apptPhone.length >= 10 &&
+        sessionPhone.slice(-10) === apptPhone.slice(-10)))
+  ) {
+    return;
+  }
+
+  if (sessionPhone && apptPid && (await tableExists(pool, PATIENT_TABLE))) {
+    const familyRes = await pool.query<{ linked_patient_id: string | null }>(
+      `SELECT linked_patient_id FROM ${quoteIdentifier(PATIENT_TABLE)} WHERE patient_id = $1 LIMIT 1`,
+      [apptPid],
+    );
+    const linked = normalizePhone(familyRes.rows[0]?.linked_patient_id);
+    if (
+      linked &&
+      (linked === sessionPhone ||
+        (linked.length >= 10 &&
+          sessionPhone.length >= 10 &&
+          linked.slice(-10) === sessionPhone.slice(-10)))
+    ) {
+      return;
+    }
+  }
+
+  throw new ForbiddenError("You can only modify your own appointments.");
+}

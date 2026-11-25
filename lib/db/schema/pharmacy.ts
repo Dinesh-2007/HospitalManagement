@@ -24,6 +24,8 @@ export async function ensurePharmacySchema(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_phone TEXT`);
   await pool.query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_dob TEXT`);
 
+  await pool.query(`CREATE SEQUENCE IF NOT EXISTS pharmacy_token_seq START 1`);
+
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_token ON ${DISPENSING} (token_number)`,
   );

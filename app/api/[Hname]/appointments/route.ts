@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
+  assertPatientOwnsAppointment,
   cancelAppointments,
   createAppointment,
   queryAppointments,
@@ -102,6 +103,19 @@ export async function PUT(
     if ("response" in auth) return auth.response;
 
     const body = parseBody(appointmentUpdateSchema, await request.json());
+    if (auth.session.kind === "patient") {
+      if (body.status && !body.appointmentDate) {
+        return NextResponse.json(
+          { error: "Only staff can update appointment status." },
+          { status: 403 },
+        );
+      }
+      await assertPatientOwnsAppointment(
+        hname,
+        auth.session,
+        Number(body.appointmentId ?? body.id ?? 0),
+      );
+    }
     const row = await updateOrRescheduleAppointment(hname, body);
     return NextResponse.json({ row });
   } catch (error) {
@@ -128,6 +142,19 @@ export async function DELETE(
       appointmentCancelSchema,
       await request.json().catch(() => ({})),
     );
+    if (auth.session.kind === "patient") {
+      if (body.cancelAllDate || !body.appointmentId) {
+        return NextResponse.json(
+          { error: "Patients can only cancel a single appointment they own." },
+          { status: 403 },
+        );
+      }
+      await assertPatientOwnsAppointment(
+        hname,
+        auth.session,
+        Number(body.appointmentId),
+      );
+    }
     const result = await cancelAppointments(hname, body);
     return NextResponse.json(result);
   } catch (error) {

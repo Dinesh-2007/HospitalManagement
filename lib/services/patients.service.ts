@@ -5,6 +5,7 @@ import { quoteIdentifier } from "@/lib/master-form-table";
 import { splitPhoneNumber } from "@/lib/phone";
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
 } from "@/lib/api/response";
@@ -372,6 +373,103 @@ export async function deletePatientById(
   }
 }
 
+export async function assertPatientCanAccessRecord(
+  hname: string,
+  session: { patientId: string; phone: string },
+  target: { id?: number; phone?: string; name?: string },
+): Promise<void> {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const id = Number(target.id);
+  const phone = normalizePhone(target.phone);
+  const name = normalizeText(target.name);
+
+  let rowRes;
+  if (Number.isInteger(id) && id > 0) {
+    rowRes = await pool.query<{
+      id: number;
+      patient_id: string | null;
+      mobile: string | null;
+      mobile_country_code: string | null;
+      linked_patient_id: string | null;
+    }>(
+      `SELECT id, patient_id, mobile, mobile_country_code, linked_patient_id
+       FROM ${quoteIdentifier(TABLE_NAME)}
+       WHERE id = $1
+       LIMIT 1`,
+      [id],
+    );
+  } else if (phone) {
+    const parsed = splitPhoneNumber(target.phone);
+    rowRes = await pool.query<{
+      id: number;
+      patient_id: string | null;
+      mobile: string | null;
+      mobile_country_code: string | null;
+      linked_patient_id: string | null;
+    }>(
+      `SELECT id, patient_id, mobile, mobile_country_code, linked_patient_id
+       FROM ${quoteIdentifier(TABLE_NAME)}
+       WHERE (mobile = $1 AND (mobile_country_code = $2 OR mobile_country_code IS NULL OR mobile_country_code = '' OR $2 = ''))
+          OR regexp_replace(COALESCE(mobile_country_code, '') || COALESCE(mobile, ''), '\\D', '', 'g') = $3
+          OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = $3
+       LIMIT 1`,
+      [parsed.phoneNumber, parsed.countryCode, phone],
+    );
+  } else if (name) {
+    rowRes = await pool.query<{
+      id: number;
+      patient_id: string | null;
+      mobile: string | null;
+      mobile_country_code: string | null;
+      linked_patient_id: string | null;
+    }>(
+      `SELECT id, patient_id, mobile, mobile_country_code, linked_patient_id
+       FROM ${quoteIdentifier(TABLE_NAME)}
+       WHERE LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) = LOWER($1)
+       LIMIT 1`,
+      [name],
+    );
+  } else {
+    throw new ForbiddenError(
+      "You can only access your own or your family members' records.",
+    );
+  }
+
+  const row = rowRes.rows[0];
+  if (!row) {
+    throw new NotFoundError("Patient not found.");
+  }
+
+  const sessionPid = normalizeText(session.patientId);
+  const sessionPhone = normalizePhone(session.phone);
+  const rowPid = normalizeText(row.patient_id);
+  const rowMobile = normalizePhone(row.mobile);
+  const rowFullMobile = normalizePhone(
+    `${row.mobile_country_code ?? ""}${row.mobile ?? ""}`,
+  );
+  const rowLinked = normalizePhone(row.linked_patient_id);
+
+  const matchesPid =
+    Boolean(sessionPid) &&
+    (sessionPid === rowPid || sessionPid === String(row.id));
+  const matchesPhone =
+    Boolean(sessionPhone) &&
+    (sessionPhone === rowMobile ||
+      sessionPhone === rowFullMobile ||
+      sessionPhone === rowLinked ||
+      (sessionPhone.length >= 10 &&
+        rowMobile.length >= 10 &&
+        sessionPhone.slice(-10) === rowMobile.slice(-10)));
+
+  if (!matchesPid && !matchesPhone) {
+    throw new ForbiddenError(
+      "You can only access your own or your family members' records.",
+    );
+  }
+}
+
 export async function searchPatients(hname: string, queryText: string) {
   const q = queryText.trim();
   if (!q) {
@@ -381,20 +479,31 @@ export async function searchPatients(hname: string, queryText: string) {
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
+  const digitsOnly = q.replace(/\D/g, "");
+  const params: unknown[] = [`${q}%`, `%${q}%`];
+  let phoneCondition = "";
+
+  if (digitsOnly.length > 0) {
+    params.push(digitsOnly);
+    const digitIdx = `$${params.length}`;
+    phoneCondition = `
+        OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') LIKE '%' || ${digitIdx} || '%'
+        OR ${digitIdx} LIKE '%' || NULLIF(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), '') || '%'`;
+  }
+
   const result = await pool.query(
     `SELECT patient_id, first_name, last_name, patient_name, mobile, phone_office, phone_resi, dob, patient_type
      FROM ${quoteIdentifier(TABLE_NAME)}
      WHERE
        LOWER(COALESCE(patient_id, '')) LIKE LOWER($1)
-        OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') LIKE '%' || regexp_replace($2, '\\D', '', 'g') || '%'
-        OR regexp_replace($2, '\\D', '', 'g') LIKE '%' || regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')
-       OR LOWER(COALESCE(first_name, '')) LIKE LOWER($3)
-       OR LOWER(COALESCE(last_name, '')) LIKE LOWER($3)
-       OR LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) LIKE LOWER($3)
-       OR LOWER(COALESCE(patient_name, '')) LIKE LOWER($3)
+       ${phoneCondition}
+       OR LOWER(COALESCE(first_name, '')) LIKE LOWER($2)
+       OR LOWER(COALESCE(last_name, '')) LIKE LOWER($2)
+       OR LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) LIKE LOWER($2)
+       OR LOWER(COALESCE(patient_name, '')) LIKE LOWER($2)
      ORDER BY patient_id
      LIMIT 20`,
-    [`${q}%`, `${q}%`, `%${q}%`],
+    params,
   );
 
   return result.rows;
@@ -475,31 +584,32 @@ export async function getPatientRecords(
     whereClause += ` AND (LOWER(a.patient_name) LIKE $${values.length} OR LOWER(COALESCE(a.patient_id, '')) LIKE $${values.length})`;
   }
 
-  const countResult = await pool.query<{ total: string }>(
-    `SELECT COUNT(DISTINCT a.patient_name) as total
-     FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
-     ${whereClause}`,
-    values,
-  );
+  const [countResult, mainResult] = await Promise.all([
+    pool.query<{ total: string }>(
+      `SELECT COUNT(DISTINCT a.patient_name) as total
+       FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+       ${whereClause}`,
+      values,
+    ),
+    pool.query(
+      `SELECT
+         a.patient_name,
+         MAX(a.patient_id) as patient_id,
+         MAX(a.patient_phone) as patient_phone,
+         COUNT(a.id) as total_visits,
+         MAX(a.appointment_date) as last_visit,
+         MAX(a.department) as department,
+         MAX(a.status) as last_appointment_status,
+         MAX(a.patient_type) as patient_type
+       FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+       ${whereClause}
+       GROUP BY a.patient_name
+       ORDER BY last_visit DESC, a.patient_name ASC
+       LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, pageSize, offset],
+    ),
+  ]);
   const totalCount = Number(countResult.rows[0]?.total ?? 0);
-
-  const mainResult = await pool.query(
-    `SELECT
-       a.patient_name,
-       MAX(a.patient_id) as patient_id,
-       MAX(a.patient_phone) as patient_phone,
-       COUNT(a.id) as total_visits,
-       MAX(a.appointment_date) as last_visit,
-       MAX(a.department) as department,
-       MAX(a.status) as last_appointment_status,
-       MAX(a.patient_type) as patient_type
-     FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
-     ${whereClause}
-     GROUP BY a.patient_name
-     ORDER BY last_visit DESC, a.patient_name ASC
-     LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
-    [...values, pageSize, offset],
-  );
 
   return {
     rows: mainResult.rows,

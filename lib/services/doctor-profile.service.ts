@@ -21,102 +21,116 @@ export async function getDoctorProfile(
   const doctorCode = (filters.doctorCode ?? "").trim();
   const doctorName = (filters.doctorName ?? "").trim();
 
-  let rows: { rows: Record<string, unknown>[] } = { rows: [] };
-
-  if (username) {
-    rows = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE username = $1 LIMIT 1`,
-      [username],
-    );
-  }
-
-  if (rows.rows.length === 0 && doctorId) {
-    rows = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE doctor_id = $1 LIMIT 1`,
-      [doctorId],
-    );
-  }
-
-  if (rows.rows.length === 0 && doctorCode) {
-    rows = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE doctor_code = $1 LIMIT 1`,
-      [doctorCode],
-    );
-  }
-
-  if (rows.rows.length === 0 && doctorName) {
-    rows = await pool.query(
-      `
-      SELECT *
-      FROM ${quoteIdentifier(TABLE_NAME)}
-      WHERE lower(trim(first_name)) = lower(trim($1))
-         OR lower(trim(first_name)) LIKE lower(trim($1)) || '%'
-         OR lower(concat_ws(' ', first_name, last_name)) = lower(trim($1))
-         OR lower(concat_ws(' ', first_name, last_name)) LIKE lower(trim($1)) || '%'
-         OR lower(trim(last_name)) = lower(trim($1))
-         OR lower(trim(username)) = lower(trim($1))
-         OR lower(trim(username)) LIKE lower(trim($1)) || '%'
-         OR lower(doctor_id) = lower(trim($1))
-         OR lower(doctor_code) = lower(trim($1))
-      ORDER BY id DESC
-      LIMIT 1
-    `,
-      [doctorName],
-    );
-  }
-
-  if (
-    rows.rows.length === 0 &&
-    !username &&
-    !doctorId &&
-    !doctorCode &&
-    !doctorName
-  ) {
-    rows = await pool.query(
+  if (!username && !doctorId && !doctorCode && !doctorName) {
+    const res = await pool.query(
       `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} ORDER BY id DESC LIMIT 1`,
     );
+    return res.rows[0] ?? null;
   }
 
-  let profile = rows.rows[0] ?? null;
+  const conditions: string[] = [];
+  const priorityCases: string[] = [];
+  const params: string[] = [];
+
+  if (username) {
+    params.push(username);
+    const p = `$${params.length}`;
+    conditions.push(`username = ${p}`);
+    priorityCases.push(`WHEN username = ${p} THEN 0`);
+  }
+  if (doctorId) {
+    params.push(doctorId);
+    const p = `$${params.length}`;
+    conditions.push(`doctor_id = ${p}`);
+    priorityCases.push(`WHEN doctor_id = ${p} THEN 1`);
+  }
+  if (doctorCode) {
+    params.push(doctorCode);
+    const p = `$${params.length}`;
+    conditions.push(`doctor_code = ${p}`);
+    priorityCases.push(`WHEN doctor_code = ${p} THEN 2`);
+  }
+  if (doctorName) {
+    params.push(doctorName);
+    const p = `$${params.length}`;
+    const nameMatch = `(
+      lower(trim(first_name)) = lower(trim(${p}))
+      OR lower(trim(first_name)) LIKE lower(trim(${p})) || '%'
+      OR lower(concat_ws(' ', first_name, last_name)) = lower(trim(${p}))
+      OR lower(concat_ws(' ', first_name, last_name)) LIKE lower(trim(${p})) || '%'
+      OR lower(trim(last_name)) = lower(trim(${p}))
+      OR lower(trim(username)) = lower(trim(${p}))
+      OR lower(trim(username)) LIKE lower(trim(${p})) || '%'
+      OR lower(doctor_id) = lower(trim(${p}))
+      OR lower(doctor_code) = lower(trim(${p}))
+    )`;
+    conditions.push(nameMatch);
+    priorityCases.push(`WHEN ${nameMatch} THEN 3`);
+  }
+
+  const profileRows = await pool.query(
+    `
+      SELECT *
+      FROM ${quoteIdentifier(TABLE_NAME)}
+      WHERE ${conditions.join(" OR ")}
+      ORDER BY CASE ${priorityCases.join(" ")} ELSE 4 END ASC, id DESC
+      LIMIT 1
+    `,
+    params,
+  );
+
+  let profile: Record<string, unknown> | null =
+    (profileRows.rows[0] as Record<string, unknown>) ?? null;
 
   if (!profile) {
-    let masterRow: Record<string, unknown> | null = null;
+    const masterConditions: string[] = [];
+    const masterCases: string[] = [];
+    const masterParams: string[] = [];
+
     if (username) {
-      const masterRows = await pool.query(
-        `SELECT * FROM consultant_doctor_master WHERE username = $1 LIMIT 1`,
-        [username],
-      );
-      masterRow = (masterRows.rows[0] as Record<string, unknown>) ?? null;
+      masterParams.push(username);
+      const p = `$${masterParams.length}`;
+      masterConditions.push(`username = ${p}`);
+      masterCases.push(`WHEN username = ${p} THEN 0`);
     }
-    if (!masterRow && doctorCode) {
-      const masterRows = await pool.query(
-        `SELECT * FROM consultant_doctor_master WHERE code = $1 LIMIT 1`,
-        [doctorCode],
-      );
-      masterRow = (masterRows.rows[0] as Record<string, unknown>) ?? null;
+    if (doctorCode) {
+      masterParams.push(doctorCode);
+      const p = `$${masterParams.length}`;
+      masterConditions.push(`code = ${p}`);
+      masterCases.push(`WHEN code = ${p} THEN 1`);
     }
-    if (!masterRow && doctorName) {
-      const masterRows = await pool.query(
-        `
-        SELECT * FROM consultant_doctor_master
-        WHERE lower(trim(doctor_consultant_name)) = lower(trim($1))
-           OR lower(trim(doctor_consultant_name)) LIKE lower(trim($1)) || '%'
-           OR lower(trim(username)) = lower(trim($1))
-           OR lower(trim(username)) LIKE lower(trim($1)) || '%'
-           OR lower(code) = lower(trim($1))
+    if (doctorName) {
+      masterParams.push(doctorName);
+      const p = `$${masterParams.length}`;
+      const mName = `(
+        lower(trim(doctor_consultant_name)) = lower(trim(${p}))
+        OR lower(trim(doctor_consultant_name)) LIKE lower(trim(${p})) || '%'
+        OR lower(trim(username)) = lower(trim(${p}))
+        OR lower(trim(username)) LIKE lower(trim(${p})) || '%'
+        OR lower(code) = lower(trim(${p}))
+      )`;
+      masterConditions.push(mName);
+      masterCases.push(`WHEN ${mName} THEN 2`);
+    }
+    if (doctorId) {
+      masterParams.push(doctorId);
+      const p = `$${masterParams.length}`;
+      const mId = `(code = ${p} OR username = ${p})`;
+      masterConditions.push(mId);
+      masterCases.push(`WHEN ${mId} THEN 3`);
+    }
+
+    const masterRes = await pool.query(
+      `
+        SELECT *
+        FROM consultant_doctor_master
+        WHERE ${masterConditions.join(" OR ")}
+        ORDER BY CASE ${masterCases.join(" ")} ELSE 4 END ASC
         LIMIT 1
-        `,
-        [doctorName],
-      );
-      masterRow = (masterRows.rows[0] as Record<string, unknown>) ?? null;
-    }
-    if (!masterRow && doctorId) {
-      const masterRows = await pool.query(
-        `SELECT * FROM consultant_doctor_master WHERE code = $1 OR username = $1 LIMIT 1`,
-        [doctorId],
-      );
-      masterRow = (masterRows.rows[0] as Record<string, unknown>) ?? null;
-    }
+      `,
+      masterParams,
+    );
+    const masterRow = (masterRes.rows[0] as Record<string, unknown>) ?? null;
 
     if (masterRow) {
       profile = {

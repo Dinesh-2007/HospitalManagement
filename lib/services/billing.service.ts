@@ -148,54 +148,60 @@ export async function getPendingBillings(hname: string) {
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
-  let consultationsRows: unknown[] = [];
-  if (await tableExists(pool, CONSULTATION_TABLE)) {
-    const consultations = await pool.query(
-      `SELECT c.*, a.patient_id, a.patient_phone, a.patient_type as visit_type, a.department, a.appointment_date, a.appointment_time
-       FROM ${quoteIdentifier(CONSULTATION_TABLE)} c
-       LEFT JOIN appointments a ON a.id = (CASE WHEN c.token_number ~ '^[0-9]+$' THEN CAST(c.token_number AS BIGINT) ELSE NULL END)
-       LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = c.token_number AND b.billing_type = 'Consultation'
-       WHERE c.status = 'Completed' AND (c.billing_status = 'Unbilled' OR c.billing_status IS NULL) AND b.id IS NULL
-       ORDER BY c.created_at DESC`,
-    );
-    consultationsRows = consultations.rows;
-  }
+  const [hasConsultationTable, hasBedAllocationTable] = await Promise.all([
+    tableExists(pool, CONSULTATION_TABLE),
+    tableExists(pool, "bed_allocation"),
+  ]);
 
-  const dispensings = await pool.query(
-    `SELECT d.*,
-            COALESCE(NULLIF(d.patient_phone, ''), appt.patient_phone) AS patient_phone,
-            appt.patient_id
-     FROM ${quoteIdentifier(DISPENSING_TABLE)} d
-     LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = d.token_number AND b.billing_type = 'Pharmacy'
-     LEFT JOIN appointments appt ON appt.id::text = d.token_number::text
-     WHERE b.id IS NULL
-     ORDER BY d.created_at DESC`,
-  );
-
-  let dischargesRows: unknown[] = [];
-  if (await tableExists(pool, "bed_allocation")) {
-    const discharges = await pool.query(
-      `SELECT ba.*,
-              COALESCE(
-                (SELECT appt.patient_phone FROM appointments appt WHERE appt.patient_id = ba.patient_id LIMIT 1),
-                ''
-              ) AS patient_phone,
-              COALESCE(
-                (SELECT SUM(COALESCE(bbl.total_amount, 0)) FROM bed_billing_line bbl WHERE bbl.patient_id = ba.patient_id),
-                500
-              ) AS billing_amount
-       FROM bed_allocation ba
-       LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON (b.patient_id = ba.patient_id OR b.token_number = ba.patient_id) AND b.billing_type = 'Discharge'
+  const [consultationsRes, dispensingsRes, dischargesRes] = await Promise.all([
+    hasConsultationTable
+      ? pool.query(
+          `SELECT c.*, a.patient_id, a.patient_phone, a.patient_type as visit_type, a.department, a.appointment_date, a.appointment_time
+           FROM ${quoteIdentifier(CONSULTATION_TABLE)} c
+           LEFT JOIN appointments a ON a.id = (CASE WHEN c.token_number ~ '^[0-9]+$' THEN CAST(c.token_number AS BIGINT) ELSE NULL END)
+           LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = c.token_number AND b.billing_type = 'Consultation'
+           WHERE c.status = 'Completed' AND (c.billing_status = 'Unbilled' OR c.billing_status IS NULL) AND b.id IS NULL
+           ORDER BY c.created_at DESC`,
+        )
+      : Promise.resolve({ rows: [] as unknown[] }),
+    pool.query(
+      `SELECT d.*,
+              COALESCE(NULLIF(d.patient_phone, ''), appt.patient_phone) AS patient_phone,
+              appt.patient_id
+       FROM ${quoteIdentifier(DISPENSING_TABLE)} d
+       LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = d.token_number AND b.billing_type = 'Pharmacy'
+       LEFT JOIN appointments appt ON appt.id::text = d.token_number::text
        WHERE b.id IS NULL
-       ORDER BY ba.allocated_at DESC`,
-    );
-    dischargesRows = discharges.rows;
-  }
+       ORDER BY d.created_at DESC`,
+    ),
+    hasBedAllocationTable
+      ? pool.query(
+          `SELECT ba.*,
+                  COALESCE(appt.patient_phone, '') AS patient_phone,
+                  COALESCE(bbl.total_amount, 500) AS billing_amount
+           FROM bed_allocation ba
+           LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON (b.patient_id = ba.patient_id OR b.token_number = ba.patient_id) AND b.billing_type = 'Discharge'
+           LEFT JOIN (
+             SELECT DISTINCT ON (patient_id) patient_id, patient_phone
+             FROM appointments
+             WHERE patient_id IS NOT NULL
+             ORDER BY patient_id, created_at DESC
+           ) appt ON appt.patient_id = ba.patient_id
+           LEFT JOIN (
+             SELECT patient_id, SUM(COALESCE(total_amount, 0)) AS total_amount
+             FROM bed_billing_line
+             GROUP BY patient_id
+           ) bbl ON bbl.patient_id = ba.patient_id
+           WHERE b.id IS NULL
+           ORDER BY ba.allocated_at DESC`,
+        )
+      : Promise.resolve({ rows: [] as unknown[] }),
+  ]);
 
   return {
-    pendingConsultations: consultationsRows,
-    pendingDispensings: dispensings.rows,
-    pendingDischarges: dischargesRows,
+    pendingConsultations: consultationsRes.rows,
+    pendingDispensings: dispensingsRes.rows,
+    pendingDischarges: dischargesRes.rows,
   };
 }
 

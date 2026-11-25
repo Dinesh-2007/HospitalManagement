@@ -169,10 +169,19 @@ export async function ensureClinicalSchema(pool: Pool): Promise<void> {
     await pool.query(`ALTER TABLE ${CONSULTATION} ADD COLUMN IF NOT EXISTS rno TEXT`);
     await pool.query(`ALTER TABLE ${CONSULTATION} ADD COLUMN IF NOT EXISTS care_plans JSONB`);
     await pool.query(`ALTER TABLE ${CONSULTATION} ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled'`);
+    await pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_consultation_token_number ON ${CONSULTATION} (token_number)`,
+    );
+    await pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_consultation_status_billing ON ${CONSULTATION} (status, billing_status)`,
+    );
   } catch {
     // Ignore if doctor_consultation_entry has not been created yet by dynamic forms
   }
 
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_doctor_profile_code ON ${DOCTOR_PROFILE} (doctor_code)`,
+  );
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_vitals_appointment_id ON ${VITALS} (appointment_id)`,
   );

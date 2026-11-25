@@ -9,6 +9,8 @@ import { ensureMainSchema, ensureTenantSchema } from "@/lib/db/schema";
 import { signSuperAdminJWT } from "@/lib/auth/jwt";
 import { createHospitalTenant } from "@/lib/services/tenant.service";
 import { sanitizeAssignablePageKeys } from "@/lib/page-registry";
+import { clearCurrencyCache } from "@/lib/currency";
+import { clearTimezoneCache } from "@/lib/timezone";
 import {
   ConflictError,
   NotFoundError,
@@ -365,6 +367,8 @@ export async function deleteTenant(
     throw new NotFoundError("Tenant not found");
   }
   invalidateTenantCache(siteName);
+  clearTimezoneCache(siteName);
+  clearCurrencyCache(siteName);
   await closeTenantPool(siteName);
 
   if (options?.dropDatabase) {
@@ -453,6 +457,8 @@ export async function updateTenantDetails(
   if (res.rowCount === 0) {
     throw new NotFoundError("Tenant not found");
   }
+  clearTimezoneCache(siteName);
+  clearCurrencyCache(siteName);
 }
 
 export async function resetTenantAdminPassword(
