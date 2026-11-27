@@ -1,6 +1,6 @@
 import { getTenantDB } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
-import { isColumnGenerated } from "@/lib/db/helpers";
+import { isColumnGenerated, tableExists } from "@/lib/db/helpers";
 import { quoteIdentifier } from "@/lib/master-form-table";
 import { splitPhoneNumber } from "@/lib/phone";
 import {
@@ -532,38 +532,70 @@ export async function getPatientRecords(
   const offset = (page - 1) * pageSize;
 
   if (patientNameFilter) {
-    const sql = `
-      SELECT
-        a.id as app_id,
-        a.appointment_date,
-        a.appointment_time,
-        a.doctor as app_doctor,
-        a.department as app_department,
-        a.status as app_status,
-        a.patient_name as app_patient_name,
-        a.patient_id as app_patient_id,
-        c.id as consultation_id,
-        c.status as consultation_status,
-        v.id as vitals_id,
-        v.height_cm,
-        v.weight_kg,
-        v.temperature,
-        v.pulse_rate,
-        v.respiratory_rate,
-        v.systolic_bp,
-        v.diastolic_bp,
-        v.spo2,
-        v.blood_sugar,
-        v.bmi,
-        v.remarks as vitals_remarks,
-        EXISTS(SELECT 1 FROM ${quoteIdentifier("pharmacy_dispensing")} ph WHERE ph.token_number = a.id::text) as has_pharmacy,
-        c.*
-      FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
-      LEFT JOIN ${quoteIdentifier(CONSULTATION_TABLE)} c ON a.id = (CASE WHEN c.token_number ~ '^[0-9]+$' THEN CAST(c.token_number AS BIGINT) ELSE NULL END)
-      LEFT JOIN ${quoteIdentifier("vitals")} v ON (v.appointment_id = a.id OR (v.appointment_id IS NULL AND v.patient_id = a.patient_id))
-      WHERE a.patient_name = $1
-      ORDER BY a.appointment_date DESC, a.appointment_time DESC
-    `;
+    const hasConsultationTable = await tableExists(pool, CONSULTATION_TABLE);
+    const sql = hasConsultationTable
+      ? `
+        SELECT
+          a.id as app_id,
+          a.appointment_date,
+          a.appointment_time,
+          a.doctor as app_doctor,
+          a.department as app_department,
+          a.status as app_status,
+          a.patient_name as app_patient_name,
+          a.patient_id as app_patient_id,
+          c.id as consultation_id,
+          c.status as consultation_status,
+          v.id as vitals_id,
+          v.height_cm,
+          v.weight_kg,
+          v.temperature,
+          v.pulse_rate,
+          v.respiratory_rate,
+          v.systolic_bp,
+          v.diastolic_bp,
+          v.spo2,
+          v.blood_sugar,
+          v.bmi,
+          v.remarks as vitals_remarks,
+          EXISTS(SELECT 1 FROM ${quoteIdentifier("pharmacy_dispensing")} ph WHERE ph.token_number = a.id::text) as has_pharmacy,
+          c.*
+        FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+        LEFT JOIN ${quoteIdentifier(CONSULTATION_TABLE)} c ON a.id = (CASE WHEN c.token_number ~ '^[0-9]+$' THEN CAST(c.token_number AS BIGINT) ELSE NULL END)
+        LEFT JOIN ${quoteIdentifier("vitals")} v ON (v.appointment_id = a.id OR (v.appointment_id IS NULL AND v.patient_id = a.patient_id))
+        WHERE a.patient_name = $1
+        ORDER BY a.appointment_date DESC, a.appointment_time DESC
+      `
+      : `
+        SELECT
+          a.id as app_id,
+          a.appointment_date,
+          a.appointment_time,
+          a.doctor as app_doctor,
+          a.department as app_department,
+          a.status as app_status,
+          a.patient_name as app_patient_name,
+          a.patient_id as app_patient_id,
+          NULL::bigint as consultation_id,
+          NULL::text as consultation_status,
+          v.id as vitals_id,
+          v.height_cm,
+          v.weight_kg,
+          v.temperature,
+          v.pulse_rate,
+          v.respiratory_rate,
+          v.systolic_bp,
+          v.diastolic_bp,
+          v.spo2,
+          v.blood_sugar,
+          v.bmi,
+          v.remarks as vitals_remarks,
+          EXISTS(SELECT 1 FROM ${quoteIdentifier("pharmacy_dispensing")} ph WHERE ph.token_number = a.id::text) as has_pharmacy
+        FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
+        LEFT JOIN ${quoteIdentifier("vitals")} v ON (v.appointment_id = a.id OR (v.appointment_id IS NULL AND v.patient_id = a.patient_id))
+        WHERE a.patient_name = $1
+        ORDER BY a.appointment_date DESC, a.appointment_time DESC
+      `;
     const result = await pool.query(sql, [patientNameFilter]);
     return { rows: result.rows };
   }

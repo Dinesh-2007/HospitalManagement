@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { invalidateSchemaHelperCache } from "@/lib/db/helpers";
 import { columnNameFromFieldId, quoteIdentifier } from "@/lib/master-form-table";
 
 export type DynamicFormField = {
@@ -119,6 +120,8 @@ export async function ensureDynamicMasterTable(
     if (tableName === "doctor_consultation_entry" && !existingColumns.has("rno")) {
       await pool.query(`ALTER TABLE ${quotedTable} ADD COLUMN IF NOT EXISTS rno TEXT`);
     }
+
+    invalidateSchemaHelperCache(pool);
   })().catch((err) => {
     masterTableCache.delete(cacheKey);
     throw err;

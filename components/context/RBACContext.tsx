@@ -8,10 +8,13 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { ApiClientError, fetchMyPermissions } from "@/lib/api";
+import type { RBACSnapshot } from "@/lib/auth/rbac-snapshot";
 
 type RBACContextValue = {
+  username: string | null;
+  role: string | null;
   isAdmin: boolean;
   allowedPages: Set<string>;
   /** Tenant-level feature gates from Super Admin. Empty means full access. */
@@ -19,15 +22,21 @@ type RBACContextValue = {
   isLoading: boolean;
   canAccess: (pageKey: string) => boolean;
   reload: () => Promise<void>;
+  applySnapshot: (snapshot: RBACSnapshot | null) => void;
+  clearPermissions: () => void;
 };
 
 const RBACContext = createContext<RBACContextValue>({
+  username: null,
+  role: null,
   isAdmin: false,
   allowedPages: new Set(),
   tenantFeatureGates: new Set(),
   isLoading: true,
   canAccess: () => false,
   reload: async () => {},
+  applySnapshot: () => {},
+  clearPermissions: () => {},
 });
 
 export function useRBAC() {
@@ -45,6 +54,8 @@ function matchesPath(pageKey: string, allowedSet: Set<string>): boolean {
 
 type PermState = {
   hname: string | null;
+  username: string | null;
+  role: string | null;
   isAdmin: boolean;
   allowedPages: Set<string>;
   tenantFeatureGates: Set<string>;
@@ -52,18 +63,78 @@ type PermState = {
 
 const EMPTY_SET = new Set<string>();
 
+const PUBLIC_OR_PORTAL_SUBROUTES = new Set([
+  "book-appointment",
+  "patient-login",
+  "patient-dashboard",
+  "patient-book-appointment",
+  "patient-appointments",
+  "patient-profile",
+  "manage-family",
+  "access-denied",
+  "feature-unavailable",
+]);
+
 export function RBACProvider({ children }: { children: React.ReactNode }) {
   const params = useParams();
+  const pathname = usePathname();
   const router = useRouter();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : null;
 
+  const pathParts = pathname.split("/").filter(Boolean);
+  const isStaffShellRoute =
+    hname !== null &&
+    pathParts.length > 1 &&
+    !PUBLIC_OR_PORTAL_SUBROUTES.has(pathParts[1]);
+
   const [permState, setPermState] = useState<PermState>({
     hname: null,
+    username: null,
+    role: null,
     isAdmin: false,
     allowedPages: EMPTY_SET,
     tenantFeatureGates: EMPTY_SET,
   });
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  const applySnapshot = useCallback((snapshot: RBACSnapshot | null) => {
+    if (!snapshot) {
+      setPermState((prev) => {
+        if (prev.hname === null && prev.username === null) return prev;
+        return {
+          hname: null,
+          username: null,
+          role: null,
+          isAdmin: false,
+          allowedPages: EMPTY_SET,
+          tenantFeatureGates: EMPTY_SET,
+        };
+      });
+      return;
+    }
+
+    setPermState({
+      hname: snapshot.hname,
+      username: snapshot.username,
+      role: snapshot.role,
+      isAdmin: snapshot.isAdmin,
+      allowedPages: snapshot.isAdmin
+        ? new Set(["*"])
+        : new Set(snapshot.allowedPages),
+      tenantFeatureGates: new Set(snapshot.tenantFeatureGates),
+    });
+  }, []);
+
+  const clearPermissions = useCallback(() => {
+    setPermState({
+      hname: null,
+      username: null,
+      role: null,
+      isAdmin: false,
+      allowedPages: EMPTY_SET,
+      tenantFeatureGates: EMPTY_SET,
+    });
+  }, []);
 
   const fetchPermissions = useCallback(async () => {
     if (!hname) return;
@@ -71,6 +142,8 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
       const data = await fetchMyPermissions(hname);
       setPermState({
         hname,
+        username: data.username ?? null,
+        role: data.role ?? null,
         isAdmin: Boolean(data.isAdmin),
         allowedPages: data.isAdmin
           ? new Set(["*"])
@@ -80,6 +153,8 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       setPermState({
         hname,
+        username: null,
+        role: null,
         isAdmin: false,
         allowedPages: EMPTY_SET,
         tenantFeatureGates: EMPTY_SET,
@@ -91,13 +166,17 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
   }, [hname, router]);
 
   useEffect(() => {
-    if (!hname) return;
+    if (!hname || !isStaffShellRoute) return;
+    if (permState.hname === hname && reloadNonce === 0) return;
+
     let active = true;
     fetchMyPermissions(hname)
       .then((data) => {
         if (!active) return;
         setPermState({
           hname,
+          username: data.username ?? null,
+          role: data.role ?? null,
           isAdmin: Boolean(data.isAdmin),
           allowedPages: data.isAdmin
             ? new Set(["*"])
@@ -109,6 +188,8 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         setPermState({
           hname,
+          username: null,
+          role: null,
           isAdmin: false,
           allowedPages: EMPTY_SET,
           tenantFeatureGates: EMPTY_SET,
@@ -120,9 +201,11 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [hname, reloadNonce, router]);
+  }, [hname, isStaffShellRoute, permState.hname, reloadNonce, router]);
 
-  const isLoading = hname !== null && permState.hname !== hname;
+  const isLoading = hname !== null && isStaffShellRoute && permState.hname !== hname;
+  const username = !isLoading && permState.hname === hname ? permState.username : null;
+  const role = !isLoading && permState.hname === hname ? permState.role : null;
   const isAdmin = !isLoading && permState.hname === hname ? permState.isAdmin : false;
   const allowedPages =
     !isLoading && permState.hname === hname ? permState.allowedPages : EMPTY_SET;
@@ -165,14 +248,29 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
 
   const contextValue = useMemo<RBACContextValue>(
     () => ({
+      username,
+      role,
       isAdmin,
       allowedPages,
       tenantFeatureGates,
       isLoading,
       canAccess,
       reload,
+      applySnapshot,
+      clearPermissions,
     }),
-    [isAdmin, allowedPages, tenantFeatureGates, isLoading, canAccess, reload],
+    [
+      username,
+      role,
+      isAdmin,
+      allowedPages,
+      tenantFeatureGates,
+      isLoading,
+      canAccess,
+      reload,
+      applySnapshot,
+      clearPermissions,
+    ],
   );
 
   return (

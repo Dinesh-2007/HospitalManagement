@@ -213,7 +213,7 @@ export function Sidebar() {
       : pathname;
   const { isExpanded, isHovered, isMobileOpen, setIsHovered } = useSidebar();
   const isCompact = !isExpanded && !isHovered && !isMobileOpen;
-  const { isAdmin, canAccess } = useRBAC();
+  const { isAdmin, isLoading, canAccess } = useRBAC();
 
   const filteredNavigation = useMemo(
     () => filterSectionsByAccess(navigation, canAccess, isAdmin),
@@ -295,17 +295,24 @@ export function Sidebar() {
                 {isCompact ? "..." : "Menu"}
               </h2>
               <ul className="flex flex-col gap-2">
-                {filteredNavigation.map((section) => (
-                  <SidebarItem
-                    key={section.title}
-                    node={section}
-                    pathname={normalizedPathname}
-                    isCompact={isCompact}
-                    openMap={openMap}
-                    onToggle={handleToggle}
-                    hname={hname}
-                  />
-                ))}
+                {isLoading
+                  ? Array.from({ length: 6 }).map((_, idx) => (
+                      <li
+                        key={idx}
+                        className="h-10 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-800"
+                      />
+                    ))
+                  : filteredNavigation.map((section) => (
+                      <SidebarItem
+                        key={section.title}
+                        node={section}
+                        pathname={normalizedPathname}
+                        isCompact={isCompact}
+                        openMap={openMap}
+                        onToggle={handleToggle}
+                        hname={hname}
+                      />
+                    ))}
               </ul>
             </div>
           </div>

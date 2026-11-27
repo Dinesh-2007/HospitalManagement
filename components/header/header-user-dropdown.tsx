@@ -3,10 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { useParams } from "next/navigation";
-import { City, Country, State } from "country-state-city";
-import { getCurrentUser, getCurrentUserRole } from "../../app/actions/user";
 import { logoutAction } from "../../app/actions/auth";
 import { changePasswordAction } from "../../app/actions/user-settings";
+import { useRBAC } from "../context/RBACContext";
 import { Dropdown } from "../dropdown";
 import { DropdownItem } from "../dropdown-item";
 import { ChevronDownIcon } from "../icons";
@@ -257,8 +256,10 @@ function sanitizeLetters(value: string, maxLength?: number) {
 export function HeaderUserDropdown() {
   const params = useParams();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : "HSMS";
-  const [user, setUser] = useState<string | null>(null);
-  const [role, setRole] = useState<string | null>(null);
+  const { username: user, role, clearPermissions } = useRBAC();
+  const [geoModule, setGeoModule] = useState<
+    typeof import("country-state-city") | null
+  >(null);
   const [isDropdownOpen, setDropdownOpen] = useState(false);
   const [isChangePasswordModalOpen, setChangePasswordModalOpen] = useState(false);
   const [isProfileModalOpen, setProfileModalOpen] = useState(false);
@@ -269,11 +270,17 @@ export function HeaderUserDropdown() {
   const isDoctor = role?.toLowerCase() === "doctor";
 
   useEffect(() => {
-    if (hname !== "HSMS") {
-      getCurrentUser(hname).then(setUser).catch(console.error);
-      getCurrentUserRole(hname).then(setRole).catch(console.error);
-    }
-  }, [hname]);
+    if (!isDoctor || !isProfileModalOpen || geoModule) return;
+    let active = true;
+    import("country-state-city")
+      .then((mod) => {
+        if (active) setGeoModule(mod);
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [isDoctor, isProfileModalOpen, geoModule]);
 
   useEffect(() => {
     async function loadDoctorProfile() {
@@ -377,28 +384,46 @@ export function HeaderUserDropdown() {
           return { ...field, options: LOVS.maritalStatus };
         }
         if (field.optionGroup === "country") {
-          return { ...field, options: Country.getAllCountries().map((item) => item.name) };
+          return {
+            ...field,
+            options: geoModule
+              ? geoModule.Country.getAllCountries().map((item) => item.name)
+              : LOVS.country,
+          };
         }
         if (field.optionGroup === "state") {
           return {
             ...field,
-            options: profileForm.country
-              ? State.getStatesOfCountry(
-                  Country.getAllCountries().find((item) => item.name === profileForm.country)?.isoCode ?? "",
-                ).map((item) => item.name)
-              : [],
+            options:
+              geoModule && profileForm.country
+                ? geoModule.State.getStatesOfCountry(
+                    geoModule.Country.getAllCountries().find(
+                      (item) => item.name === profileForm.country,
+                    )?.isoCode ?? "",
+                  ).map((item) => item.name)
+                : [],
           };
         }
         if (field.optionGroup === "city") {
-          const selectedCountry = Country.getAllCountries().find((item) => item.name === profileForm.country);
-          const selectedState = State.getStatesOfCountry(selectedCountry?.isoCode ?? "").find(
-            (item) => item.name === profileForm.state,
-          );
+          const selectedCountry = geoModule
+            ? geoModule.Country.getAllCountries().find(
+                (item) => item.name === profileForm.country,
+              )
+            : undefined;
+          const selectedState =
+            geoModule && selectedCountry
+              ? geoModule.State.getStatesOfCountry(selectedCountry.isoCode).find(
+                  (item) => item.name === profileForm.state,
+                )
+              : undefined;
           return {
             ...field,
             options:
-              selectedCountry && selectedState
-                ? City.getCitiesOfState(selectedCountry.isoCode, selectedState.isoCode).map((item) => item.name)
+              geoModule && selectedCountry && selectedState
+                ? geoModule.City.getCitiesOfState(
+                    selectedCountry.isoCode,
+                    selectedState.isoCode,
+                  ).map((item) => item.name)
                 : [],
           };
         }
@@ -419,12 +444,13 @@ export function HeaderUserDropdown() {
         }
         return field;
       }),
-    [profileForm.country, profileForm.state],
+      [geoModule, profileForm.country, profileForm.state],
   );
 
   if (!user) return null;
 
   async function handleLogout() {
+    clearPermissions();
     await logoutAction(hname);
     window.location.href = `/${encodeURIComponent(hname)}`;
   }

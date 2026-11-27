@@ -31,6 +31,8 @@ export async function GET(
     ]);
 
     const response = NextResponse.json({
+      username: auth.session.username,
+      role: auth.session.role,
       isAdmin: info.isAdmin,
       allowedPages: info.allowedPages,
       tenantFeatureGates,

@@ -1,6 +1,8 @@
 import { apiRequest, tenantApiUrl } from "@/lib/api/client";
 
 export type MyPermissionsResponse = {
+  username?: string;
+  role?: string;
   isAdmin: boolean;
   allowedPages: string[];
   tenantFeatureGates: string[];

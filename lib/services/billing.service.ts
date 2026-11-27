@@ -124,6 +124,14 @@ export async function checkConsultationFollowUp(
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
+  if (!(await tableExists(pool, CONSULTATION_TABLE))) {
+    return {
+      isFollowUp: false,
+      originalVisitDate: null,
+      pastVisitsCount: 0,
+    };
+  }
+
   const pastConsultations = await pool.query(
     `SELECT * FROM ${quoteIdentifier(CONSULTATION_TABLE)}
      WHERE LOWER(patient_details) = LOWER($1)
