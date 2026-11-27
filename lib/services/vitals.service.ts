@@ -62,21 +62,21 @@ export async function getVitalsData(
   if (!doctor) {
     const doctors = date
       ? await pool.query(
-          `SELECT doctor, MIN(appointment_time) AS first_time, COUNT(*)::int AS total
+        `SELECT doctor, MIN(appointment_time) AS first_time, COUNT(*)::int AS total
            FROM ${quoteIdentifier(APPOINTMENTS_TABLE)}
            WHERE appointment_date = $1
              AND status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
            GROUP BY doctor
            ORDER BY MIN(appointment_time) NULLS LAST, doctor ASC`,
-          [date],
-        )
+        [date],
+      )
       : await pool.query(
-          `SELECT doctor, MIN(appointment_time) AS first_time, COUNT(*)::int AS total
+        `SELECT doctor, MIN(appointment_time) AS first_time, COUNT(*)::int AS total
            FROM ${quoteIdentifier(APPOINTMENTS_TABLE)}
            WHERE status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
            GROUP BY doctor
            ORDER BY MIN(appointment_time) NULLS LAST, doctor ASC`,
-        );
+      );
 
     return doctors.rows;
   }
@@ -235,7 +235,7 @@ export async function getVitalsData(
         ON v.appointment_id = a.id
       ${consultationJoin}
       WHERE ${dateFilter}
-        (${doctorParamIdx} = 'all' OR a.doctor = ${doctorParamIdx})
+        (${doctorParamIdx} = 'all' OR LOWER(TRIM(a.doctor)) = LOWER(TRIM(${doctorParamIdx})) OR LOWER(TRIM(regexp_replace(a.doctor, '^dr\\.?\\s*', '', 'i'))) = LOWER(TRIM(regexp_replace(${doctorParamIdx}, '^dr\\.?\\s*', '', 'i'))))
         AND a.status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
       ${orderClause}
       ${date ? "" : "LIMIT 500"}
@@ -277,29 +277,29 @@ export async function saveVitals(hname: string, body: VitalsInput) {
     const hasConsultationTable = await tableExists(pool, CONSULTATION_TABLE);
     const lockCheck = hasConsultationTable
       ? await pool.query<{
-          appt_status: string;
-          cons_status: string | null;
-          cons_sended: string | null;
-        }>(
-          `SELECT a.status AS appt_status, dce.status AS cons_status, dce.sended AS cons_sended
+        appt_status: string;
+        cons_status: string | null;
+        cons_sended: string | null;
+      }>(
+        `SELECT a.status AS appt_status, dce.status AS cons_status, dce.sended AS cons_sended
            FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
            LEFT JOIN ${quoteIdentifier(CONSULTATION_TABLE)} dce
              ON (dce.token_number::text = a.id::text OR dce.token_number = a.appointment_id_display OR (a.patient_id IS NOT NULL AND a.patient_id <> '' AND dce.token_number = a.patient_id))
            WHERE ${appointmentId ? "a.id = $1" : "a.patient_id = $1"}
            LIMIT 1`,
-          [appointmentId || patientId],
-        )
+        [appointmentId || patientId],
+      )
       : await pool.query<{
-          appt_status: string;
-          cons_status: string | null;
-          cons_sended: string | null;
-        }>(
-          `SELECT a.status AS appt_status, NULL::text AS cons_status, NULL::text AS cons_sended
+        appt_status: string;
+        cons_status: string | null;
+        cons_sended: string | null;
+      }>(
+        `SELECT a.status AS appt_status, NULL::text AS cons_status, NULL::text AS cons_sended
            FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
            WHERE ${appointmentId ? "a.id = $1" : "a.patient_id = $1"}
            LIMIT 1`,
-          [appointmentId || patientId],
-        );
+        [appointmentId || patientId],
+      );
 
     if (lockCheck.rows.length > 0) {
       const row = lockCheck.rows[0];
@@ -363,13 +363,13 @@ export async function saveVitals(hname: string, body: VitalsInput) {
 
   const existing = appointmentId
     ? await pool.query<{ id: number }>(
-        `SELECT id FROM ${quoteIdentifier(VITALS_TABLE)} WHERE appointment_id = $1 LIMIT 1`,
-        [appointmentId],
-      )
+      `SELECT id FROM ${quoteIdentifier(VITALS_TABLE)} WHERE appointment_id = $1 LIMIT 1`,
+      [appointmentId],
+    )
     : await pool.query<{ id: number }>(
-        `SELECT id FROM ${quoteIdentifier(VITALS_TABLE)} WHERE patient_id = $1 AND appointment_id IS NULL LIMIT 1`,
-        [patientId],
-      );
+      `SELECT id FROM ${quoteIdentifier(VITALS_TABLE)} WHERE patient_id = $1 AND appointment_id IS NULL LIMIT 1`,
+      [patientId],
+    );
 
   if ((existing.rowCount ?? 0) > 0) {
     const existingId = existing.rows[0].id;

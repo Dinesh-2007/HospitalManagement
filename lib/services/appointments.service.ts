@@ -571,331 +571,388 @@ export async function queryAppointments(
     maxLimit: 500,
   });
 
-  if (patientId && !department && requestedDoctorNames.length === 0) {
-    const cleanPhone = patientId.replace(/\D/g, "");
-    const isPhoneOrId = cleanPhone.length >= 7 || /^\d+$/.test(patientId);
+    if ((patientId || patientName) && !department && requestedDoctorNames.length === 0) {
+      const cleanDigits = (patientId || "").replace(/\D/g, "");
+      const hasPhone = cleanDigits.length >= 7;
+      const last10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : "";
 
-    let whereClause: string;
-    const values: unknown[] = [patientId];
+      const patientFilters: string[] = [];
+      const values: unknown[] = [];
 
-    if (isPhoneOrId) {
-      whereClause = `(patient_id = $1 OR patient_phone = $1 OR regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g'))`;
-      if (patientName) {
-        values.push(patientName);
-        whereClause += ` AND LOWER(patient_name) = LOWER($2)`;
-      }
-    } else {
-      whereClause = `LOWER(patient_name) = LOWER($1)`;
-    }
+          if (patientId) {
+            values.push(patientId);
+            const pIdIdx = values.length;
+            patientFilters.push(`patient_id = $${pIdIdx}`);
+            patientFilters.push(`appointment_id_display = $${pIdIdx}`);
 
-    const limitIdx = values.length + 1;
-    const offsetIdx = values.length + 2;
-    const result = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+            if (hasPhone) {
+              patientFilters.push(`patient_phone = $${pIdIdx}`);
+              values.push(cleanDigits);
+              const cleanIdx = values.length;
+              patientFilters.push(`regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g') = $${cleanIdx}`);
+
+              if (last10) {
+                values.push(last10);
+                const l10Idx = values.length;
+                patientFilters.push(
+                  `(length(regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g'), 10) = $${l10Idx})`,
+                );
+              }
+
+              // Also match appointments linked via patient_registration records
+              patientFilters.push(
+                `patient_id IN (
+            SELECT patient_id FROM patient_registration
+            WHERE patient_id = $${pIdIdx}
+               OR id::text = $${pIdIdx}
+               OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = $${cleanIdx}
+               ${last10 ? `OR (length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = $${values.length})` : ""}
+          )`,
+              );
+              patientFilters.push(
+                `patient_id IN (
+            SELECT id::text FROM patient_registration
+            WHERE patient_id = $${pIdIdx}
+               OR id::text = $${pIdIdx}
+               OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = $${cleanIdx}
+               ${last10 ? `OR (length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = $${values.length})` : ""}
+          )`,
+              );
+            }
+          }
+
+          if (patientName && patientName.trim()) {
+            values.push(patientName.trim());
+            const nameIdx = values.length;
+            patientFilters.push(`LOWER(TRIM(patient_name)) = LOWER(TRIM($${nameIdx}))`);
+            patientFilters.push(`LOWER(TRIM(patient_name)) LIKE '%' || LOWER(TRIM($${nameIdx})) || '%'`);
+          }
+
+          const whereClause = patientFilters.length > 0 ? `(${patientFilters.join(" OR ")})` : "1=1";
+
+          const limitIdx = values.length + 1;
+          const offsetIdx = values.length + 2;
+          const result = await pool.query(
+            `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE ${whereClause}
        ORDER BY updated_at DESC, appointment_date DESC, appointment_time DESC
        LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-      [...values, limit, offset],
-    );
-    return { rows: result.rows };
-  }
+            [...values, limit, offset],
+          );
+          return { rows: result.rows };
+        }
 
-  if (patientId && (department || requestedDoctorNames.length > 0)) {
-    const isNonNumericId = patientId && !/^\d+$/.test(patientId);
-    const idClause = isNonNumericId
-      ? `(patient_id = $1 OR patient_phone = $1 OR regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g') OR LOWER(patient_name) = LOWER($1))`
-      : `(patient_id = $1 OR patient_phone = $1 OR regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g'))`;
-    const filters = [idClause, `status IN ${ACTIVE_STATUSES_SQL}`];
-    const values: unknown[] = [patientId];
-    let index = 2;
-    if (department) {
-      filters.push(`department = $${index}`);
-      values.push(department);
-      index += 1;
-    }
-    if (requestedDoctorNames.length === 1) {
-      filters.push(`doctor = $${index}`);
-      values.push(requestedDoctorNames[0]);
-      index += 1;
-    } else if (requestedDoctorNames.length > 1) {
-      filters.push(`LOWER(doctor) = ANY($${index})`);
-      values.push(requestedDoctorNames.map((value) => value.toLowerCase()));
-      index += 1;
-    }
-    const result = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+        if (patientId && (department || requestedDoctorNames.length > 0)) {
+          const cleanDigits = patientId.replace(/\D/g, "");
+          const last10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : "";
+          const isNonNumericId = patientId && !/^\d+$/.test(patientId);
+
+          const idMatches = [
+            `patient_id = $1`,
+            `patient_phone = $1`,
+            `regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')`,
+          ];
+          if (last10) {
+            idMatches.push(
+              `(length(regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(patient_phone, ''), '\\D', '', 'g'), 10) = '${last10}')`,
+            );
+          }
+          if (isNonNumericId) {
+            idMatches.push(`LOWER(patient_name) = LOWER($1)`);
+          }
+
+          const idClause = `(${idMatches.join(" OR ")})`;
+          const filters = [idClause, `status IN ${ACTIVE_STATUSES_SQL}`];
+          const values: unknown[] = [patientId];
+          let index = 2;
+          if (department) {
+            filters.push(`department = $${index}`);
+            values.push(department);
+            index += 1;
+          }
+          if (requestedDoctorNames.length === 1) {
+            filters.push(`doctor = $${index}`);
+            values.push(requestedDoctorNames[0]);
+            index += 1;
+          } else if (requestedDoctorNames.length > 1) {
+            filters.push(`LOWER(doctor) = ANY($${index})`);
+            values.push(requestedDoctorNames.map((value) => value.toLowerCase()));
+            index += 1;
+          }
+          const result = await pool.query(
+            `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE ${filters.join(" AND ")}
        ORDER BY updated_at DESC, appointment_date DESC, appointment_time DESC
        LIMIT $${index} OFFSET $${index + 1}`,
-      [...values, limit, offset],
-    );
-    return { rows: result.rows };
-  }
+            [...values, limit, offset],
+          );
+          return { rows: result.rows };
+        }
 
-  if (
-    (!appointmentDate && (!startDate || !endDate)) ||
-    requestedDoctorNames.length === 0
-  ) {
-    throw new ValidationError("Date range and doctor are required.");
-  }
-  if (appointmentDate && !isValidDate(appointmentDate)) {
-    throw new ValidationError("Invalid appointment date.");
-  }
-  if (startDate && !isValidDate(startDate)) {
-    throw new ValidationError("Invalid start date.");
-  }
-  if (endDate && !isValidDate(endDate)) {
-    throw new ValidationError("Invalid end date.");
-  }
+        if (
+          (!appointmentDate && (!startDate || !endDate)) ||
+          requestedDoctorNames.length === 0
+        ) {
+          throw new ValidationError("Date range and doctor are required.");
+        }
+        if (appointmentDate && !isValidDate(appointmentDate)) {
+          throw new ValidationError("Invalid appointment date.");
+        }
+        if (startDate && !isValidDate(startDate)) {
+          throw new ValidationError("Invalid start date.");
+        }
+        if (endDate && !isValidDate(endDate)) {
+          throw new ValidationError("Invalid end date.");
+        }
 
-  const filters = [
-    appointmentDate
-      ? `appointment_date = $1`
-      : `appointment_date BETWEEN $1 AND $2`,
-  ];
-  const values: unknown[] = appointmentDate
-    ? [appointmentDate]
-    : [startDate, endDate];
-  let index = appointmentDate ? 2 : 3;
+        const filters = [
+          appointmentDate
+            ? `appointment_date = $1`
+            : `appointment_date BETWEEN $1 AND $2`,
+        ];
+        const values: unknown[] = appointmentDate
+          ? [appointmentDate]
+          : [startDate, endDate];
+        let index = appointmentDate ? 2 : 3;
 
-  if (department) {
-    filters.push(`department = $${index}`);
-    values.push(department);
-    index += 1;
-  }
-  if (requestedDoctorNames.length === 1) {
-    filters.push(`doctor = $${index}`);
-    values.push(requestedDoctorNames[0]);
-    index += 1;
-  } else {
-    filters.push(`LOWER(doctor) = ANY($${index})`);
-    values.push(requestedDoctorNames.map((value) => value.toLowerCase()));
-    index += 1;
-  }
-  filters.push(`status IN ${ACTIVE_STATUSES_SQL}`);
+        if (department) {
+          filters.push(`department = $${index}`);
+          values.push(department);
+          index += 1;
+        }
+        if (requestedDoctorNames.length === 1) {
+          filters.push(`doctor = $${index}`);
+          values.push(requestedDoctorNames[0]);
+          index += 1;
+        } else {
+          filters.push(`LOWER(doctor) = ANY($${index})`);
+          values.push(requestedDoctorNames.map((value) => value.toLowerCase()));
+          index += 1;
+        }
+        filters.push(`status IN ${ACTIVE_STATUSES_SQL}`);
 
-  const result = await pool.query(
-    `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+        const result = await pool.query(
+          `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
      WHERE ${filters.join(" AND ")}
      ORDER BY appointment_date, appointment_time NULLS LAST, created_at DESC
      LIMIT $${index} OFFSET $${index + 1}`,
-    [...values, limit, offset],
-  );
-  return { rows: result.rows };
-}
+          [...values, limit, offset],
+        );
+        return { rows: result.rows };
+      }
 
-export async function createAppointment(
-  hname: string,
-  body: AppointmentRecord,
-) {
-  const pool = await getTenantDB(hname);
-  await ensureTenantSchema(pool, hname);
+      export async function createAppointment(
+        hname: string,
+        body: AppointmentRecord,
+      ) {
+        const pool = await getTenantDB(hname);
+        await ensureTenantSchema(pool, hname);
 
-  const appointmentDate = String(body.appointmentDate ?? "").trim();
-  const appointmentDay = String(body.appointmentDay ?? "").trim();
-  const department = String(body.department ?? "").trim();
-  const doctor = String(body.doctor ?? "").trim();
-  const patientName = String(body.patientName ?? "").trim();
-  const patientId = String(body.patientId ?? "").trim();
-  const patientPhone = String(body.patientPhone ?? "").trim();
-  const appointmentTime = normalizeTime(String(body.appointmentTime ?? ""));
-  const timeSlotMinutes = Number(body.timeSlotMinutes ?? 0);
-  const appointmentEndTime =
-    Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
-      ? addMinutes(appointmentTime, timeSlotMinutes)
-      : "";
-  const reason = String(body.reason ?? "").trim();
+        const appointmentDate = String(body.appointmentDate ?? "").trim();
+        const appointmentDay = String(body.appointmentDay ?? "").trim();
+        const department = String(body.department ?? "").trim();
+        const doctor = String(body.doctor ?? "").trim();
+        const patientName = String(body.patientName ?? "").trim();
+        const patientId = String(body.patientId ?? "").trim();
+        const patientPhone = String(body.patientPhone ?? "").trim();
+        const appointmentTime = normalizeTime(String(body.appointmentTime ?? ""));
+        const timeSlotMinutes = Number(body.timeSlotMinutes ?? 0);
+        const appointmentEndTime =
+          Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
+            ? addMinutes(appointmentTime, timeSlotMinutes)
+            : "";
+        const reason = String(body.reason ?? "").trim();
 
-  if (
-    !appointmentDate ||
-    !department ||
-    !doctor ||
-    !patientName ||
-    !appointmentTime
-  ) {
-    throw new ValidationError(
-      "Appointment date, department, doctor, patient name and appointment time are required.",
-    );
-  }
-  if (!isValidDate(appointmentDate)) {
-    throw new ValidationError("Invalid appointment date.");
-  }
-  if (!isValidTime(appointmentTime)) {
-    throw new ValidationError("Invalid appointment time.");
-  }
+        if (
+          !appointmentDate ||
+          !department ||
+          !doctor ||
+          !patientName ||
+          !appointmentTime
+        ) {
+          throw new ValidationError(
+            "Appointment date, department, doctor, patient name and appointment time are required.",
+          );
+        }
+        if (!isValidDate(appointmentDate)) {
+          throw new ValidationError("Invalid appointment date.");
+        }
+        if (!isValidTime(appointmentTime)) {
+          throw new ValidationError("Invalid appointment time.");
+        }
 
-  try {
-    const existingSlot = await pool.query(
-      `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+        try {
+          const existingSlot = await pool.query(
+            `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4
          AND status IN ${ACTIVE_STATUSES_SQL}
        LIMIT 1`,
-      [appointmentDate, department, doctor, appointmentTime],
-    );
-    if ((existingSlot.rowCount ?? 0) > 0) {
-      throw new ConflictError("This appointment time is already booked.");
-    }
+            [appointmentDate, department, doctor, appointmentTime],
+          );
+          if ((existingSlot.rowCount ?? 0) > 0) {
+            throw new ConflictError("This appointment time is already booked.");
+          }
 
-    const { displayId: appointmentIdDisplay } =
-      await generateAppointmentDisplayId(pool, appointmentDate);
+          const { displayId: appointmentIdDisplay } =
+            await generateAppointmentDisplayId(pool, appointmentDate);
 
-    let finalPatientId = patientId || null;
-    if (!finalPatientId) {
-      if (patientPhone) {
-        const phoneMatch = await pool.query<{ patient_id: string | null }>(
-          `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
+          let finalPatientId = patientId || null;
+          if (!finalPatientId) {
+            if (patientPhone) {
+              const phoneMatch = await pool.query<{ patient_id: string | null }>(
+                `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
            WHERE regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
               OR regexp_replace(COALESCE(mobile_country_code, '') || COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
               OR (length(regexp_replace($1, '\\D', '', 'g')) >= 10 AND length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace($1, '\\D', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10))
            LIMIT 1`,
-          [patientPhone],
-        );
-        if (phoneMatch.rows[0]?.patient_id) {
-          finalPatientId = phoneMatch.rows[0].patient_id;
-        }
-      }
-      if (!finalPatientId && patientName) {
-        const nameMatch = await pool.query<{ patient_id: string | null }>(
-          `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
+                [patientPhone],
+              );
+              if (phoneMatch.rows[0]?.patient_id) {
+                finalPatientId = phoneMatch.rows[0].patient_id;
+              }
+            }
+            if (!finalPatientId && patientName) {
+              const nameMatch = await pool.query<{ patient_id: string | null }>(
+                `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
            WHERE LOWER(TRIM(patient_name)) = LOWER(TRIM($1))
               OR LOWER(TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))) = LOWER(TRIM($1))
            LIMIT 1`,
-          [patientName],
-        );
-        if (nameMatch.rows[0]?.patient_id) {
-          finalPatientId = nameMatch.rows[0].patient_id;
-        }
-      }
-    }
+                [patientName],
+              );
+              if (nameMatch.rows[0]?.patient_id) {
+                finalPatientId = nameMatch.rows[0].patient_id;
+              }
+            }
+          }
 
-    const inserted = await pool.query<AppointmentRow>(
-      `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (
+          const inserted = await pool.query<AppointmentRow>(
+            `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (
          appointment_date, appointment_day, department, doctor, patient_name, patient_id,
          patient_phone, appointment_time, appointment_end_time, time_slot_minutes, patient_type, reason,
          appointment_id_display
        )
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING *`,
-      [
-        appointmentDate,
-        appointmentDay || null,
-        department,
-        doctor,
-        patientName,
-        finalPatientId || null,
-        patientPhone || null,
-        appointmentTime,
-        appointmentEndTime || null,
-        Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
-          ? timeSlotMinutes
-          : null,
-        "scheduled",
-        reason || null,
-        appointmentIdDisplay,
-      ],
-    );
+            [
+              appointmentDate,
+              appointmentDay || null,
+              department,
+              doctor,
+              patientName,
+              finalPatientId || null,
+              patientPhone || null,
+              appointmentTime,
+              appointmentEndTime || null,
+              Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
+                ? timeSlotMinutes
+                : null,
+              "scheduled",
+              reason || null,
+              appointmentIdDisplay,
+            ],
+          );
 
-    const row = inserted.rows[0];
-    await insertAudit(pool, {
-      appointmentId: row.id,
-      patientId: row.patient_id,
-      patientName: row.patient_name,
-      patientPhone: row.patient_phone,
-      action: "Scheduled",
-      newDoctor: row.doctor,
-      appointmentDate,
-      newStartTime: appointmentTime,
-      newEndTime: appointmentEndTime || null,
-      remarks: reason || null,
-    });
+          const row = inserted.rows[0];
+          await insertAudit(pool, {
+            appointmentId: row.id,
+            patientId: row.patient_id,
+            patientName: row.patient_name,
+            patientPhone: row.patient_phone,
+            action: "Scheduled",
+            newDoctor: row.doctor,
+            appointmentDate,
+            newStartTime: appointmentTime,
+            newEndTime: appointmentEndTime || null,
+            remarks: reason || null,
+          });
 
-    return row;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error as { code?: string }).code === "23505"
-    ) {
-      throw new ConflictError("This appointment time is already booked.");
-    }
-    throw error;
-  }
-}
+          return row;
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            (error as { code?: string }).code === "23505"
+          ) {
+            throw new ConflictError("This appointment time is already booked.");
+          }
+          throw error;
+        }
+      }
 
-export async function transferAppointment(
-  hname: string,
-  body: AppointmentRecord,
-) {
-  const pool = await getTenantDB(hname);
-  await ensureTenantSchema(pool, hname);
+      export async function transferAppointment(
+        hname: string,
+        body: AppointmentRecord,
+      ) {
+        const pool = await getTenantDB(hname);
+        await ensureTenantSchema(pool, hname);
 
-  return withTransaction(pool, async (client) => {
-    const appointmentId = Number(body.appointmentId ?? 0);
-    const transferToDoctor = String(body.transferToDoctor ?? "").trim();
-    const transferredByName = String(body.transferredByName ?? "").trim();
-    const transferredByUsername = String(
-      body.transferredByUsername ?? "",
-    ).trim();
+        return withTransaction(pool, async (client) => {
+          const appointmentId = Number(body.appointmentId ?? 0);
+          const transferToDoctor = String(body.transferToDoctor ?? "").trim();
+          const transferredByName = String(body.transferredByName ?? "").trim();
+          const transferredByUsername = String(
+            body.transferredByUsername ?? "",
+          ).trim();
 
-    if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
-      throw new ValidationError("Appointment id is required.");
-    }
-    if (!transferToDoctor) {
-      throw new ValidationError("Transfer doctor is required.");
-    }
+          if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
+            throw new ValidationError("Appointment id is required.");
+          }
+          if (!transferToDoctor) {
+            throw new ValidationError("Transfer doctor is required.");
+          }
 
-    const currentResult = await client.query<AppointmentRow>(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+          const currentResult = await client.query<AppointmentRow>(
+            `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE id = $1 AND status IN ${ACTIVE_STATUSES_SQL}
        FOR UPDATE`,
-      [appointmentId],
-    );
-    const current = currentResult.rows[0];
-    if (!current) {
-      throw new NotFoundError("Appointment not found.");
-    }
-    if (
-      current.doctor.trim().toLowerCase() === transferToDoctor.toLowerCase()
-    ) {
-      throw new ValidationError("Select a different doctor.");
-    }
+            [appointmentId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new NotFoundError("Appointment not found.");
+          }
+          if (
+            current.doctor.trim().toLowerCase() === transferToDoctor.toLowerCase()
+          ) {
+            throw new ValidationError("Select a different doctor.");
+          }
 
-    const { rows: options } = await getAvailableTransferDoctors(
-      client,
-      appointmentId,
-    );
-    const selectedDoctor = options.find(
-      (row) =>
-        row.doctor.trim().toLowerCase() === transferToDoctor.toLowerCase(),
-    );
-    const nextSlot = selectedDoctor?.nextSlot;
-    if (!nextSlot) {
-      throw new ValidationError(
-        "No available slots found for transfer on the selected date.",
-      );
-    }
+          const { rows: options } = await getAvailableTransferDoctors(
+            client,
+            appointmentId,
+          );
+          const selectedDoctor = options.find(
+            (row) =>
+              row.doctor.trim().toLowerCase() === transferToDoctor.toLowerCase(),
+          );
+          const nextSlot = selectedDoctor?.nextSlot;
+          if (!nextSlot) {
+            throw new ValidationError(
+              "No available slots found for transfer on the selected date.",
+            );
+          }
 
-    const conflict = await client.query(
-      `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+          const conflict = await client.query(
+            `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4::time
          AND id <> $5 AND status IN ${ACTIVE_STATUSES_SQL}
        LIMIT 1`,
-      [
-        current.appointment_date,
-        current.department,
-        transferToDoctor,
-        nextSlot.start,
-        appointmentId,
-      ],
-    );
-    if ((conflict.rowCount ?? 0) > 0) {
-      throw new ConflictError(
-        "Selected doctor already has a patient in this slot.",
-      );
-    }
+            [
+              current.appointment_date,
+              current.department,
+              transferToDoctor,
+              nextSlot.start,
+              appointmentId,
+            ],
+          );
+          if ((conflict.rowCount ?? 0) > 0) {
+            throw new ConflictError(
+              "Selected doctor already has a patient in this slot.",
+            );
+          }
 
-    const updated = await client.query<AppointmentRow>(
-      `UPDATE ${quoteIdentifier(TABLE_NAME)}
+          const updated = await client.query<AppointmentRow>(
+            `UPDATE ${quoteIdentifier(TABLE_NAME)}
        SET doctor = $2,
            appointment_time = $3::time,
            appointment_end_time = $4::time,
@@ -909,195 +966,195 @@ export async function transferAppointment(
            updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
-      [
-        appointmentId,
-        transferToDoctor,
-        nextSlot.start,
-        nextSlot.end,
-        timeToMinutes(nextSlot.end) - timeToMinutes(nextSlot.start),
-        current.doctor,
-        transferredByName || null,
-        transferredByUsername || null,
-      ],
-    );
-    const row = updated.rows[0];
+            [
+              appointmentId,
+              transferToDoctor,
+              nextSlot.start,
+              nextSlot.end,
+              timeToMinutes(nextSlot.end) - timeToMinutes(nextSlot.start),
+              current.doctor,
+              transferredByName || null,
+              transferredByUsername || null,
+            ],
+          );
+          const row = updated.rows[0];
 
-    await client.query(
-      `INSERT INTO ${quoteIdentifier(TRANSFER_TABLE)} (
+          await client.query(
+            `INSERT INTO ${quoteIdentifier(TRANSFER_TABLE)} (
          appointment_id, patient_id, patient_name, patient_phone, department,
          old_doctor, new_doctor, appointment_date, old_start_time, old_end_time,
          new_start_time, new_end_time, transferred_by_name, transferred_by_username
        )
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-      [
-        row.id,
-        row.patient_id,
-        row.patient_name,
-        row.patient_phone,
-        row.department,
-        current.doctor,
-        transferToDoctor,
-        current.appointment_date,
-        current.appointment_time,
-        current.appointment_end_time,
-        nextSlot.start,
-        nextSlot.end,
-        transferredByName || null,
-        transferredByUsername || null,
-      ],
-    );
+            [
+              row.id,
+              row.patient_id,
+              row.patient_name,
+              row.patient_phone,
+              row.department,
+              current.doctor,
+              transferToDoctor,
+              current.appointment_date,
+              current.appointment_time,
+              current.appointment_end_time,
+              nextSlot.start,
+              nextSlot.end,
+              transferredByName || null,
+              transferredByUsername || null,
+            ],
+          );
 
-    const message = `Your appointment has been transferred from ${current.doctor} to ${transferToDoctor}.\n\nDate: ${formatDateForMessage(current.appointment_date)}\nTime: ${formatTimeForMessage(nextSlot.start)} - ${formatTimeForMessage(nextSlot.end)}\n\nPlease arrive at the updated appointment time.`;
-    await client.query(
-      `INSERT INTO ${quoteIdentifier(NOTIFICATION_TABLE)} (patient_id, patient_phone, appointment_id, type, title, message)
+          const message = `Your appointment has been transferred from ${current.doctor} to ${transferToDoctor}.\n\nDate: ${formatDateForMessage(current.appointment_date)}\nTime: ${formatTimeForMessage(nextSlot.start)} - ${formatTimeForMessage(nextSlot.end)}\n\nPlease arrive at the updated appointment time.`;
+          await client.query(
+            `INSERT INTO ${quoteIdentifier(NOTIFICATION_TABLE)} (patient_id, patient_phone, appointment_id, type, title, message)
        VALUES ($1,$2,$3,$4,$5,$6)`,
-      [
-        row.patient_id,
-        row.patient_phone,
-        row.id,
-        "appointment_transfer",
-        "Appointment transferred",
-        message,
-      ],
-    );
+            [
+              row.patient_id,
+              row.patient_phone,
+              row.id,
+              "appointment_transfer",
+              "Appointment transferred",
+              message,
+            ],
+          );
 
-    await insertAudit(client, {
-      appointmentId: row.id,
-      patientId: row.patient_id,
-      patientName: row.patient_name,
-      patientPhone: row.patient_phone,
-      action: "Transferred",
-      oldDoctor: current.doctor,
-      newDoctor: transferToDoctor,
-      appointmentDate: current.appointment_date,
-      oldStartTime: current.appointment_time,
-      oldEndTime: current.appointment_end_time,
-      newStartTime: nextSlot.start,
-      newEndTime: nextSlot.end,
-      performedByRole: "doctor",
-      performedByName: transferredByName || null,
-      performedByUsername: transferredByUsername || null,
-    });
+          await insertAudit(client, {
+            appointmentId: row.id,
+            patientId: row.patient_id,
+            patientName: row.patient_name,
+            patientPhone: row.patient_phone,
+            action: "Transferred",
+            oldDoctor: current.doctor,
+            newDoctor: transferToDoctor,
+            appointmentDate: current.appointment_date,
+            oldStartTime: current.appointment_time,
+            oldEndTime: current.appointment_end_time,
+            newStartTime: nextSlot.start,
+            newEndTime: nextSlot.end,
+            performedByRole: "doctor",
+            performedByName: transferredByName || null,
+            performedByUsername: transferredByUsername || null,
+          });
 
-    return {
-      row,
-      notification: { title: "Appointment transferred", message },
-    };
-  });
-}
+          return {
+            row,
+            notification: { title: "Appointment transferred", message },
+          };
+        });
+      }
 
-export async function updateOrRescheduleAppointment(
-  hname: string,
-  body: AppointmentRecord & { id?: number; status?: string },
-) {
-  const pool = await getTenantDB(hname);
-  await ensureTenantSchema(pool, hname);
+      export async function updateOrRescheduleAppointment(
+        hname: string,
+        body: AppointmentRecord & { id?: number; status?: string },
+      ) {
+        const pool = await getTenantDB(hname);
+        await ensureTenantSchema(pool, hname);
 
-  const appointmentId = Number(body.appointmentId ?? body.id ?? 0);
-  const appointmentDate = String(body.appointmentDate ?? "").trim();
-  const appointmentDay = String(body.appointmentDay ?? "").trim();
-  const department = String(body.department ?? "").trim();
-  const doctor = String(body.doctor ?? "").trim();
-  const patientId = String(body.patientId ?? "").trim();
-  const patientName = String(body.patientName ?? "").trim();
-  const patientPhone = String(body.patientPhone ?? "").trim();
-  const appointmentTime = normalizeTime(String(body.appointmentTime ?? ""));
-  const timeSlotMinutes = Number(body.timeSlotMinutes ?? 0);
-  const appointmentEndTime =
-    Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
-      ? addMinutes(appointmentTime, timeSlotMinutes)
-      : "";
-  const reason = String(body.reason ?? "").trim();
+        const appointmentId = Number(body.appointmentId ?? body.id ?? 0);
+        const appointmentDate = String(body.appointmentDate ?? "").trim();
+        const appointmentDay = String(body.appointmentDay ?? "").trim();
+        const department = String(body.department ?? "").trim();
+        const doctor = String(body.doctor ?? "").trim();
+        const patientId = String(body.patientId ?? "").trim();
+        const patientName = String(body.patientName ?? "").trim();
+        const patientPhone = String(body.patientPhone ?? "").trim();
+        const appointmentTime = normalizeTime(String(body.appointmentTime ?? ""));
+        const timeSlotMinutes = Number(body.timeSlotMinutes ?? 0);
+        const appointmentEndTime =
+          Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
+            ? addMinutes(appointmentTime, timeSlotMinutes)
+            : "";
+        const reason = String(body.reason ?? "").trim();
 
-  if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
-    throw new ValidationError("Appointment id is required.");
-  }
+        if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
+          throw new ValidationError("Appointment id is required.");
+        }
 
-  if (body.status && !appointmentDate && !department && !doctor) {
-    const allowedStatuses = [
-      "Scheduled",
-      "Rescheduled",
-      "Checked In",
-      "Vitals",
-      "Conslt",
-      "Lab",
-      "Pharmacy",
-      "Completed",
-    ];
-    if (!allowedStatuses.includes(body.status)) {
-      throw new ValidationError("Invalid status.");
-    }
-    const updated = await pool.query(
-      `UPDATE ${quoteIdentifier(TABLE_NAME)} SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-      [body.status, appointmentId],
-    );
-    if (updated.rowCount === 0) {
-      throw new NotFoundError("Appointment not found.");
-    }
-    return updated.rows[0];
-  }
+        if (body.status && !appointmentDate && !department && !doctor) {
+          const allowedStatuses = [
+            "Scheduled",
+            "Rescheduled",
+            "Checked In",
+            "Vitals",
+            "Conslt",
+            "Lab",
+            "Pharmacy",
+            "Completed",
+          ];
+          if (!allowedStatuses.includes(body.status)) {
+            throw new ValidationError("Invalid status.");
+          }
+          const updated = await pool.query(
+            `UPDATE ${quoteIdentifier(TABLE_NAME)} SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+            [body.status, appointmentId],
+          );
+          if (updated.rowCount === 0) {
+            throw new NotFoundError("Appointment not found.");
+          }
+          return updated.rows[0];
+        }
 
-  if (
-    !appointmentDate ||
-    !department ||
-    !doctor ||
-    !patientName ||
-    !appointmentTime
-  ) {
-    throw new ValidationError(
-      "Appointment date, department, doctor, patient name and appointment time are required.",
-    );
-  }
-  if (!isValidDate(appointmentDate)) {
-    throw new ValidationError("Invalid appointment date.");
-  }
-  if (!isValidTime(appointmentTime)) {
-    throw new ValidationError("Invalid appointment time.");
-  }
+        if (
+          !appointmentDate ||
+          !department ||
+          !doctor ||
+          !patientName ||
+          !appointmentTime
+        ) {
+          throw new ValidationError(
+            "Appointment date, department, doctor, patient name and appointment time are required.",
+          );
+        }
+        if (!isValidDate(appointmentDate)) {
+          throw new ValidationError("Invalid appointment date.");
+        }
+        if (!isValidTime(appointmentTime)) {
+          throw new ValidationError("Invalid appointment time.");
+        }
 
-  const current = await pool.query(
-    `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
-    [appointmentId],
-  );
-  if (current.rowCount === 0) {
-    throw new NotFoundError("Appointment not found.");
-  }
+        const current = await pool.query(
+          `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
+          [appointmentId],
+        );
+        if (current.rowCount === 0) {
+          throw new NotFoundError("Appointment not found.");
+        }
 
-  const currentRow = current.rows[0] as AppointmentRow & {
-    reschedule_count?: number | string | null;
-  };
-  const currentPatientId = String(currentRow.patient_id ?? "").trim();
-  if (patientId && currentPatientId && currentPatientId !== patientId) {
-    throw new ForbiddenError("You can only reschedule your own appointment.");
-  }
+        const currentRow = current.rows[0] as AppointmentRow & {
+          reschedule_count?: number | string | null;
+        };
+        const currentPatientId = String(currentRow.patient_id ?? "").trim();
+        if (patientId && currentPatientId && currentPatientId !== patientId) {
+          throw new ForbiddenError("You can only reschedule your own appointment.");
+        }
 
-  const hasScheduleChanged =
-    normalizeDateKey(currentRow.appointment_date) !== appointmentDate ||
-    normalizeTime(String(currentRow.appointment_time ?? "")) !==
-      appointmentTime ||
-    String(currentRow.department ?? "").trim() !== department ||
-    String(currentRow.doctor ?? "").trim() !== doctor;
-  if (!hasScheduleChanged) {
-    return currentRow;
-  }
-  if (Number(currentRow.reschedule_count ?? 0) >= 3) {
-    throw new ConflictError("Appointment can be rescheduled only 3 times.");
-  }
+        const hasScheduleChanged =
+          normalizeDateKey(currentRow.appointment_date) !== appointmentDate ||
+          normalizeTime(String(currentRow.appointment_time ?? "")) !==
+          appointmentTime ||
+          String(currentRow.department ?? "").trim() !== department ||
+          String(currentRow.doctor ?? "").trim() !== doctor;
+        if (!hasScheduleChanged) {
+          return currentRow;
+        }
+        if (Number(currentRow.reschedule_count ?? 0) >= 3) {
+          throw new ConflictError("Appointment can be rescheduled only 3 times.");
+        }
 
-  try {
-    const existingSlot = await pool.query(
-      `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+        try {
+          const existingSlot = await pool.query(
+            `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4::time AND id <> $5
          AND status IN ${ACTIVE_STATUSES_SQL}
        LIMIT 1`,
-      [appointmentDate, department, doctor, appointmentTime, appointmentId],
-    );
-    if ((existingSlot.rowCount ?? 0) > 0) {
-      throw new ConflictError("This appointment time is already booked.");
-    }
+            [appointmentDate, department, doctor, appointmentTime, appointmentId],
+          );
+          if ((existingSlot.rowCount ?? 0) > 0) {
+            throw new ConflictError("This appointment time is already booked.");
+          }
 
-    const updated = await pool.query(
-      `UPDATE ${quoteIdentifier(TABLE_NAME)}
+          const updated = await pool.query(
+            `UPDATE ${quoteIdentifier(TABLE_NAME)}
        SET appointment_date = $1::date, appointment_day = $2, department = $3, doctor = $4,
            patient_name = $5, patient_id = $6, patient_phone = $7, appointment_time = $8::time,
            appointment_end_time = $9::time, time_slot_minutes = $10, patient_type = 'scheduled',
@@ -1111,105 +1168,105 @@ export async function updateOrRescheduleAppointment(
            reschedule_count = reschedule_count + 1, updated_at = NOW()
        WHERE id = $12
        RETURNING *`,
-      [
-        appointmentDate,
-        appointmentDay || null,
-        department,
-        doctor,
-        patientName,
-        patientId || null,
-        patientPhone || null,
-        appointmentTime,
-        appointmentEndTime || null,
-        Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
-          ? timeSlotMinutes
-          : null,
-        reason || null,
-        appointmentId,
-      ],
-    );
-    return updated.rows[0];
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error as { code?: string }).code === "23505"
-    ) {
-      throw new ConflictError("This appointment time is already booked.");
-    }
-    throw error;
-  }
-}
+            [
+              appointmentDate,
+              appointmentDay || null,
+              department,
+              doctor,
+              patientName,
+              patientId || null,
+              patientPhone || null,
+              appointmentTime,
+              appointmentEndTime || null,
+              Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
+                ? timeSlotMinutes
+                : null,
+              reason || null,
+              appointmentId,
+            ],
+          );
+          return updated.rows[0];
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            (error as { code?: string }).code === "23505"
+          ) {
+            throw new ConflictError("This appointment time is already booked.");
+          }
+          throw error;
+        }
+      }
 
-export async function cancelAppointments(
-  hname: string,
-  body: Record<string, unknown>,
-) {
-  const pool = await getTenantDB(hname);
-  await ensureTenantSchema(pool, hname);
+      export async function cancelAppointments(
+        hname: string,
+        body: Record<string, unknown>,
+      ) {
+        const pool = await getTenantDB(hname);
+        await ensureTenantSchema(pool, hname);
 
-  const appointmentId = Number(body.appointmentId ?? 0);
-  const patientId = String(body.patientId ?? "").trim();
-  const department = String(body.department ?? "").trim();
-  const doctor = String(body.doctor ?? "").trim();
-  const cancelAllDate = body.cancelAllDate
-    ? String(body.cancelAllDate).trim()
-    : "";
-  const meta: CancellationMeta = {
-    cancelledByRole:
-      String(body.cancelledByRole ?? "").trim().toLowerCase() || null,
-    cancelledByName: String(body.cancelledByName ?? "").trim() || null,
-    cancelledByUsername:
-      String(body.cancelledByUsername ?? "").trim() || null,
-    cancellationReason: String(body.cancellationReason ?? "").trim() || null,
-  };
+        const appointmentId = Number(body.appointmentId ?? 0);
+        const patientId = String(body.patientId ?? "").trim();
+        const department = String(body.department ?? "").trim();
+        const doctor = String(body.doctor ?? "").trim();
+        const cancelAllDate = body.cancelAllDate
+          ? String(body.cancelAllDate).trim()
+          : "";
+        const meta: CancellationMeta = {
+          cancelledByRole:
+            String(body.cancelledByRole ?? "").trim().toLowerCase() || null,
+          cancelledByName: String(body.cancelledByName ?? "").trim() || null,
+          cancelledByUsername:
+            String(body.cancelledByUsername ?? "").trim() || null,
+          cancellationReason: String(body.cancellationReason ?? "").trim() || null,
+        };
 
-  if (cancelAllDate) {
-    if (!isValidDate(cancelAllDate)) {
-      throw new ValidationError("Invalid date format.");
-    }
+        if (cancelAllDate) {
+          if (!isValidDate(cancelAllDate)) {
+            throw new ValidationError("Invalid date format.");
+          }
 
-    const requestedDoctorNames = Array.from(
-      new Set(
-        [
-          String(body.doctor ?? ""),
-          ...parseDoctorNames(String(body.doctorNames ?? "")),
-        ]
-          .map((val) => val.trim())
-          .filter(Boolean),
-      ),
-    );
+          const requestedDoctorNames = Array.from(
+            new Set(
+              [
+                String(body.doctor ?? ""),
+                ...parseDoctorNames(String(body.doctorNames ?? "")),
+              ]
+                .map((val) => val.trim())
+                .filter(Boolean),
+            ),
+          );
 
-    if (requestedDoctorNames.length === 0) {
-      throw new ValidationError(
-        "Doctor is required to cancel all appointments.",
-      );
-    }
+          if (requestedDoctorNames.length === 0) {
+            throw new ValidationError(
+              "Doctor is required to cancel all appointments.",
+            );
+          }
 
-    return withTransaction(pool, async (client) => {
-      const selectResult = await client.query<{
-        id: number;
-        patient_id: string | null;
-        patient_name: string;
-        patient_phone: string | null;
-        doctor: string;
-        appointment_date: string;
-        appointment_time: string | null;
-        appointment_end_time: string | null;
-      }>(
-        `SELECT id, patient_id, patient_name, patient_phone, doctor, appointment_date, appointment_time, appointment_end_time
+          return withTransaction(pool, async (client) => {
+            const selectResult = await client.query<{
+              id: number;
+              patient_id: string | null;
+              patient_name: string;
+              patient_phone: string | null;
+              doctor: string;
+              appointment_date: string;
+              appointment_time: string | null;
+              appointment_end_time: string | null;
+            }>(
+              `SELECT id, patient_id, patient_name, patient_phone, doctor, appointment_date, appointment_time, appointment_end_time
          FROM ${quoteIdentifier(TABLE_NAME)}
          WHERE appointment_date = $1
            AND LOWER(doctor) = ANY($2)
            AND status IN ${ACTIVE_STATUSES_SQL}`,
-        [cancelAllDate, requestedDoctorNames.map((val) => val.toLowerCase())],
-      );
+              [cancelAllDate, requestedDoctorNames.map((val) => val.toLowerCase())],
+            );
 
-      const appointmentsToCancel = selectResult.rows;
-      if (appointmentsToCancel.length > 0) {
-        const ids = appointmentsToCancel.map((r) => r.id);
-        await client.query(
-          `UPDATE ${quoteIdentifier(TABLE_NAME)}
+            const appointmentsToCancel = selectResult.rows;
+            if (appointmentsToCancel.length > 0) {
+              const ids = appointmentsToCancel.map((r) => r.id);
+              await client.query(
+                `UPDATE ${quoteIdentifier(TABLE_NAME)}
            SET status = 'Cancelled',
                cancelled_by_role = $1,
                cancelled_by_name = $2,
@@ -1218,61 +1275,61 @@ export async function cancelAppointments(
                cancelled_at = NOW(),
                updated_at = NOW()
            WHERE id = ANY($5)`,
-          [
-            meta.cancelledByRole,
-            meta.cancelledByName,
-            meta.cancelledByUsername,
-            meta.cancellationReason,
-            ids,
-          ],
-        );
+                [
+                  meta.cancelledByRole,
+                  meta.cancelledByName,
+                  meta.cancelledByUsername,
+                  meta.cancellationReason,
+                  ids,
+                ],
+              );
 
-        for (const cancelled of appointmentsToCancel) {
-          await insertAudit(client, {
-            appointmentId: cancelled.id,
-            patientId: cancelled.patient_id,
-            patientName: cancelled.patient_name,
-            patientPhone: cancelled.patient_phone,
-            action: "Cancelled",
-            oldDoctor: cancelled.doctor,
-            appointmentDate: normalizeDateKey(cancelled.appointment_date),
-            oldStartTime: cancelled.appointment_time,
-            oldEndTime: cancelled.appointment_end_time,
-            performedByRole: meta.cancelledByRole,
-            performedByName: meta.cancelledByName,
-            performedByUsername: meta.cancelledByUsername,
-            remarks:
-              meta.cancellationReason || "Cancel all appointments on date",
+              for (const cancelled of appointmentsToCancel) {
+                await insertAudit(client, {
+                  appointmentId: cancelled.id,
+                  patientId: cancelled.patient_id,
+                  patientName: cancelled.patient_name,
+                  patientPhone: cancelled.patient_phone,
+                  action: "Cancelled",
+                  oldDoctor: cancelled.doctor,
+                  appointmentDate: normalizeDateKey(cancelled.appointment_date),
+                  oldStartTime: cancelled.appointment_time,
+                  oldEndTime: cancelled.appointment_end_time,
+                  performedByRole: meta.cancelledByRole,
+                  performedByName: meta.cancelledByName,
+                  performedByUsername: meta.cancelledByUsername,
+                  remarks:
+                    meta.cancellationReason || "Cancel all appointments on date",
+                });
+              }
+            }
+
+            return { ok: true, count: appointmentsToCancel.length };
           });
         }
-      }
 
-      return { ok: true, count: appointmentsToCancel.length };
-    });
-  }
-
-  let targetId = appointmentId;
-  if (!Number.isInteger(targetId) || targetId <= 0) {
-    if (!patientId || !department || !doctor) {
-      throw new ValidationError(
-        "Appointment id or patient, department and doctor are required.",
-      );
-    }
-    const existing = await pool.query<{ id: number }>(
-      `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+        let targetId = appointmentId;
+        if (!Number.isInteger(targetId) || targetId <= 0) {
+          if (!patientId || !department || !doctor) {
+            throw new ValidationError(
+              "Appointment id or patient, department and doctor are required.",
+            );
+          }
+          const existing = await pool.query<{ id: number }>(
+            `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
        WHERE patient_id = $1 AND department = $2 AND doctor = $3
          AND status IN ${ACTIVE_STATUSES_SQL}
        ORDER BY updated_at DESC, created_at DESC LIMIT 1`,
-      [patientId, department, doctor],
-    );
-    if (existing.rowCount === 0) {
-      throw new NotFoundError("Appointment not found.");
-    }
-    targetId = Number(existing.rows[0]?.id ?? 0);
-  }
+            [patientId, department, doctor],
+          );
+          if (existing.rowCount === 0) {
+            throw new NotFoundError("Appointment not found.");
+          }
+          targetId = Number(existing.rows[0]?.id ?? 0);
+        }
 
-  const cancelledResult = await pool.query<AppointmentRow>(
-    `UPDATE ${quoteIdentifier(TABLE_NAME)}
+        const cancelledResult = await pool.query<AppointmentRow>(
+          `UPDATE ${quoteIdentifier(TABLE_NAME)}
      SET status = 'Cancelled',
          cancelled_by_role = $2,
          cancelled_by_name = $3,
@@ -1282,102 +1339,102 @@ export async function cancelAppointments(
          updated_at = NOW()
      WHERE id = $1
      RETURNING *`,
-    [
-      targetId,
-      meta.cancelledByRole,
-      meta.cancelledByName,
-      meta.cancelledByUsername,
-      meta.cancellationReason,
-    ],
-  );
-  const cancelled = cancelledResult.rows[0];
-  if (!cancelled) {
-    throw new NotFoundError("Appointment not found.");
-  }
+          [
+            targetId,
+            meta.cancelledByRole,
+            meta.cancelledByName,
+            meta.cancelledByUsername,
+            meta.cancellationReason,
+          ],
+        );
+        const cancelled = cancelledResult.rows[0];
+        if (!cancelled) {
+          throw new NotFoundError("Appointment not found.");
+        }
 
-  await insertAudit(pool, {
-    appointmentId: cancelled.id,
-    patientId: cancelled.patient_id,
-    patientName: cancelled.patient_name,
-    patientPhone: cancelled.patient_phone,
-    action: "Cancelled",
-    oldDoctor: cancelled.doctor,
-    appointmentDate: normalizeDateKey(cancelled.appointment_date),
-    oldStartTime: cancelled.appointment_time,
-    oldEndTime: cancelled.appointment_end_time,
-    performedByRole: meta.cancelledByRole,
-    performedByName: meta.cancelledByName,
-    performedByUsername: meta.cancelledByUsername,
-    remarks: meta.cancellationReason,
-  });
+        await insertAudit(pool, {
+          appointmentId: cancelled.id,
+          patientId: cancelled.patient_id,
+          patientName: cancelled.patient_name,
+          patientPhone: cancelled.patient_phone,
+          action: "Cancelled",
+          oldDoctor: cancelled.doctor,
+          appointmentDate: normalizeDateKey(cancelled.appointment_date),
+          oldStartTime: cancelled.appointment_time,
+          oldEndTime: cancelled.appointment_end_time,
+          performedByRole: meta.cancelledByRole,
+          performedByName: meta.cancelledByName,
+          performedByUsername: meta.cancelledByUsername,
+          remarks: meta.cancellationReason,
+        });
 
-  return { ok: true };
-}
+        return { ok: true };
+      }
 
-function normalizePhone(value: unknown): string {
-  return String(value ?? "").replace(/\D/g, "").trim();
-}
+      function normalizePhone(value: unknown): string {
+        return String(value ?? "").replace(/\D/g, "").trim();
+      }
 
-export async function assertPatientOwnsAppointment(
-  hname: string,
-  session: { patientId: string; phone: string },
-  appointmentId: number,
-): Promise<void> {
-  if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
-    throw new ValidationError("A valid appointmentId is required.");
-  }
+      export async function assertPatientOwnsAppointment(
+        hname: string,
+        session: { patientId: string; phone: string },
+        appointmentId: number,
+      ): Promise<void> {
+        if (!Number.isInteger(appointmentId) || appointmentId <= 0) {
+          throw new ValidationError("A valid appointmentId is required.");
+        }
 
-  const pool = await getTenantDB(hname);
-  await ensureTenantSchema(pool, hname);
+        const pool = await getTenantDB(hname);
+        await ensureTenantSchema(pool, hname);
 
-  const apptRes = await pool.query<{
-    patient_id: string | null;
-    patient_phone: string | null;
-  }>(
-    `SELECT patient_id, patient_phone FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
-    [appointmentId],
-  );
-  const appt = apptRes.rows[0];
-  if (!appt) {
-    throw new NotFoundError("Appointment not found.");
-  }
+        const apptRes = await pool.query<{
+          patient_id: string | null;
+          patient_phone: string | null;
+        }>(
+          `SELECT patient_id, patient_phone FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
+          [appointmentId],
+        );
+        const appt = apptRes.rows[0];
+        if (!appt) {
+          throw new NotFoundError("Appointment not found.");
+        }
 
-  const sessionPid = String(session.patientId ?? "").trim();
-  const sessionPhone = normalizePhone(session.phone);
-  const apptPid = String(appt.patient_id ?? "").trim();
-  const apptPhone = normalizePhone(appt.patient_phone);
+        const sessionPid = String(session.patientId ?? "").trim();
+        const sessionPhone = normalizePhone(session.phone);
+        const apptPid = String(appt.patient_id ?? "").trim();
+        const apptPhone = normalizePhone(appt.patient_phone);
 
-  if (sessionPid && apptPid && sessionPid === apptPid) {
-    return;
-  }
+        if (sessionPid && apptPid && sessionPid === apptPid) {
+          return;
+        }
 
-  if (
-    sessionPhone &&
-    apptPhone &&
-    (sessionPhone === apptPhone ||
-      (sessionPhone.length >= 10 &&
-        apptPhone.length >= 10 &&
-        sessionPhone.slice(-10) === apptPhone.slice(-10)))
-  ) {
-    return;
-  }
+        if (
+          sessionPhone &&
+          apptPhone &&
+          (sessionPhone === apptPhone ||
+            (sessionPhone.length >= 10 &&
+              apptPhone.length >= 10 &&
+              sessionPhone.slice(-10) === apptPhone.slice(-10)))
+        ) {
+          return;
+        }
 
-  if (sessionPhone && apptPid && (await tableExists(pool, PATIENT_TABLE))) {
-    const familyRes = await pool.query<{ linked_patient_id: string | null }>(
-      `SELECT linked_patient_id FROM ${quoteIdentifier(PATIENT_TABLE)} WHERE patient_id = $1 LIMIT 1`,
-      [apptPid],
-    );
-    const linked = normalizePhone(familyRes.rows[0]?.linked_patient_id);
-    if (
-      linked &&
-      (linked === sessionPhone ||
-        (linked.length >= 10 &&
-          sessionPhone.length >= 10 &&
-          linked.slice(-10) === sessionPhone.slice(-10)))
-    ) {
-      return;
-    }
-  }
+        if (sessionPhone && apptPid && (await tableExists(pool, PATIENT_TABLE))) {
+          const familyRes = await pool.query<{ linked_patient_id: string | null }>(
+            `SELECT linked_patient_id FROM ${quoteIdentifier(PATIENT_TABLE)} WHERE patient_id = $1 LIMIT 1`,
+            [apptPid],
+          );
+          const linked = normalizePhone(familyRes.rows[0]?.linked_patient_id);
+          if (
+            linked &&
+            (linked === sessionPhone ||
+              (linked.length >= 10 &&
+                sessionPhone.length >= 10 &&
+                linked.slice(-10) === sessionPhone.slice(-10)))
+          ) {
+            return;
+          }
+        }
 
-  throw new ForbiddenError("You can only modify your own appointments.");
-}
+        throw new ForbiddenError("You can only modify your own appointments.");
+      }

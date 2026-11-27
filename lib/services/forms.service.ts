@@ -44,9 +44,9 @@ function normalizeValue(field: DynamicFormField, rawValue: unknown) {
   if (field.type === "multiselect" || field.type === "checkbox") {
     const values = Array.isArray(rawValue)
       ? rawValue.filter(
-          (value): value is string =>
-            typeof value === "string" && value.trim().length > 0,
-        )
+        (value): value is string =>
+          typeof value === "string" && value.trim().length > 0,
+      )
       : [];
     return values.length > 0 ? JSON.stringify(values) : null;
   }
@@ -175,7 +175,30 @@ export async function listFormRows(
       `SELECT * FROM ${quoteIdentifier(tableName)} WHERE id = $1 LIMIT 1`,
       [recordId],
     );
-    return rowResult.rows;
+    if (rowResult.rowCount && rowResult.rowCount > 0) {
+      return rowResult.rows;
+    }
+  }
+
+  // If patient_registration and searching by id (which may be a phone or patient_id)
+  if (tableName === "patient_registration") {
+    const rawId = searchParams.get("id") || searchParams.get("mobile") || searchParams.get("patient_id");
+    if (rawId) {
+      const cleanDigits = rawId.replace(/\D/g, "");
+      const last10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : "";
+      const pRows = await pool.query(
+        `SELECT * FROM patient_registration
+         WHERE patient_id = $1
+            OR mobile = $1
+            ${cleanDigits ? `OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = '${cleanDigits}'` : ""}
+            ${last10 ? `OR (length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = '${last10}')` : ""}
+         ORDER BY id DESC LIMIT 1`,
+        [rawId],
+      );
+      if (pRows.rowCount && pRows.rowCount > 0) {
+        return pRows.rows;
+      }
+    }
   }
 
   const { limit, offset } = parsePagination(searchParams, {
@@ -214,43 +237,47 @@ export async function listFormRows(
     const limitIdx = filterValues.length + 1;
     const offsetIdx = filterValues.length + 2;
     const rowsResult = await pool.query(
-      `SELECT dce.id, dce.status, dce.token_number, dce.sended, dce.created_at, dce.patient_details,
-              dce.symptoms, dce.diagnosis_name, dce.remarks, dce.prescription_data, dce.doctor,
-              COALESCE(dce.patient_type, 'OP') AS patient_type, dce.rno, dce.billing_status,
-              appt.check_in_time, appt.patient_type AS appt_patient_type
+      `SELECT dce.*,
+      appt.check_in_time,
+      appt.patient_type AS appt_patient_type,
+      appt.patient_id AS appt_patient_id,
+      appt.patient_phone AS appt_patient_phone,
+      appt.patient_name AS appt_patient_name,
+      appt.appointment_date,
+      appt.appointment_time
        FROM doctor_consultation_entry dce
-       LEFT JOIN appointments appt ON appt.id::text = dce.token_number::text
-       ${dceWhere}
-       ORDER BY dce.id DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+       LEFT JOIN appointments appt ON appt.id:: text = dce.token_number:: text
+       ${ dceWhere }
+       ORDER BY dce.id DESC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
       [...filterValues, limit, offset],
     );
     return rowsResult.rows;
   }
 
   if (tableName === "pharmacy_dispensing") {
-    const prefixed = filterClauses.map((clause) => `pd.${clause}`);
+    const prefixed = filterClauses.map((clause) => `pd.${ clause }`);
     const pdWhere =
-      prefixed.length > 0 ? `WHERE ${prefixed.join(" AND ")}` : "";
+      prefixed.length > 0 ? `WHERE ${ prefixed.join(" AND ") }` : "";
     const limitIdx = filterValues.length + 1;
     const offsetIdx = filterValues.length + 2;
     const rowsResult = await pool.query(
       `SELECT pd.*,
-              COALESCE(NULLIF(pd.patient_phone, ''), appt.patient_phone) AS patient_phone
+      COALESCE(NULLIF(pd.patient_phone, ''), appt.patient_phone) AS patient_phone
        FROM pharmacy_dispensing pd
-       LEFT JOIN appointments appt ON appt.id::text = pd.token_number::text
-       ${pdWhere}
-       ORDER BY pd.id DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+       LEFT JOIN appointments appt ON appt.id:: text = pd.token_number:: text
+       ${ pdWhere }
+       ORDER BY pd.id DESC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
       [...filterValues, limit, offset],
     );
     return rowsResult.rows;
   }
 
   const whereClause =
-    filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
+    filterClauses.length > 0 ? `WHERE ${ filterClauses.join(" AND ") }` : "";
   const limitIdx = filterValues.length + 1;
   const offsetIdx = filterValues.length + 2;
   const rowsResult = await pool.query(
-    `SELECT * FROM ${quoteIdentifier(tableName)} ${whereClause} ORDER BY id ASC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+    `SELECT * FROM ${ quoteIdentifier(tableName) } ${ whereClause } ORDER BY id ASC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
     [...filterValues, limit, offset],
   );
   return rowsResult.rows;
@@ -311,15 +338,15 @@ export async function createFormRow(
   const columns = insertableFields.map((field) =>
     quoteIdentifier(columnNameFromFieldId(field.id)),
   );
-  const placeholders = insertableFields.map((_, index) => `$${index + 1}`);
+  const placeholders = insertableFields.map((_, index) => `$${ index + 1} `);
   const insertValues = insertableFields.map((field) =>
     normalizeValue(field, values[field.id]),
   );
 
   const insertResult = await pool.query(
-    `INSERT INTO ${quoteIdentifier(tableName)} (${columns.join(", ")})
-     VALUES (${placeholders.join(", ")})
-     RETURNING *`,
+    `INSERT INTO ${ quoteIdentifier(tableName) } (${ columns.join(", ") })
+  VALUES(${ placeholders.join(", ") })
+  RETURNING * `,
     insertValues,
   );
 
@@ -397,17 +424,17 @@ export async function updateFormRow(
 
   const assignments = updatableFields.map(
     (field, index) =>
-      `${quoteIdentifier(columnNameFromFieldId(field.id))} = $${index + 1}`,
+      `${ quoteIdentifier(columnNameFromFieldId(field.id)) } = $${ index + 1 } `,
   );
   const updateValues = updatableFields.map((field) =>
     normalizeValue(field, values[field.id]),
   );
 
   const updateResult = await pool.query(
-    `UPDATE ${quoteIdentifier(tableName)}
-     SET ${assignments.join(", ")}, updated_at = NOW()
-     WHERE id = $${updatableFields.length + 1}
-     RETURNING *`,
+    `UPDATE ${ quoteIdentifier(tableName) }
+     SET ${ assignments.join(", ") }, updated_at = NOW()
+     WHERE id = $${ updatableFields.length + 1 }
+  RETURNING * `,
     [...updateValues, id],
   );
 
@@ -446,7 +473,7 @@ export async function deleteFormRow(
   }
 
   const deleteResult = await pool.query(
-    `DELETE FROM ${quoteIdentifier(tableName)} WHERE id = $1 RETURNING id`,
+    `DELETE FROM ${ quoteIdentifier(tableName) } WHERE id = $1 RETURNING id`,
     [id],
   );
   if (deleteResult.rowCount === 0) {

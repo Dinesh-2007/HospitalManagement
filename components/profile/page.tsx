@@ -209,9 +209,14 @@ function buildHistory(appointments: AppointmentRow[]) {
     const baseKey = String(entry.id ?? `${entry.appointment_date}-${entry.appointment_time}`);
     const hasRescheduleHistory = Array.isArray(entry.reschedule_history) && entry.reschedule_history.length > 0;
     
+    const rawStatus = (entry.status || "Scheduled").trim();
+    const statusLower = rawStatus.toLowerCase();
+    const isCompleted = statusLower === "completed" || statusLower === "conslt";
+    const isCheckedIn = statusLower === "checked in";
+    const isVitals = statusLower === "vitals";
+
     let isExpired = false;
-    const currentStatus = entry.status || "Scheduled";
-    if (currentStatus === "Scheduled" || currentStatus === "Rescheduled") {
+    if (statusLower === "scheduled" || statusLower === "rescheduled") {
       const date = entry.appointment_date;
       const time = entry.appointment_time;
       if (date && time) {
@@ -222,21 +227,65 @@ function buildHistory(appointments: AppointmentRow[]) {
       }
     }
 
-    const scheduledStatusLabel = isExpired ? "Expired" : "Scheduled";
+    if (isCompleted) {
+      items.push({
+        key: `${baseKey}-completed`,
+        label: "Completed",
+        status: "Completed",
+        date: entry.appointment_date ?? "",
+        time: entry.appointment_time ?? undefined,
+        endTime: entry.appointment_end_time ?? undefined,
+        note: `Consultation completed with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
+        variant: "green",
+        doctor: entry.doctor,
+        department: entry.department,
+        isPreviewable: true,
+      });
+    } else if (isCheckedIn) {
+      items.push({
+        key: `${baseKey}-checked-in`,
+        label: "Checked In",
+        status: "Checked In",
+        date: entry.appointment_date ?? "",
+        time: entry.appointment_time ?? undefined,
+        endTime: entry.appointment_end_time ?? undefined,
+        note: `Checked in for appointment with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
+        variant: "green",
+        doctor: entry.doctor,
+        department: entry.department,
+        isPreviewable: true,
+      });
+    } else if (isVitals) {
+      items.push({
+        key: `${baseKey}-vitals`,
+        label: "Vitals Recorded",
+        status: "Vitals Recorded",
+        date: entry.appointment_date ?? "",
+        time: entry.appointment_time ?? undefined,
+        endTime: entry.appointment_end_time ?? undefined,
+        note: `Vitals recorded for appointment with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
+        variant: "green",
+        doctor: entry.doctor,
+        department: entry.department,
+        isPreviewable: true,
+      });
+    } else if (statusLower !== "cancelled") {
+      const scheduledStatusLabel = isExpired ? "Expired" : "Scheduled";
 
-    items.push({
-      key: `${baseKey}-scheduled`,
-      label: scheduledStatusLabel,
-      status: scheduledStatusLabel,
-      date: entry.appointment_date ?? "",
-      time: entry.appointment_time ?? undefined,
-      endTime: entry.appointment_end_time ?? undefined,
-      note: `${entry.doctor ? `Booked with ${entry.doctor}` : "Appointment booked"}${entry.department ? ` - ${entry.department}` : ""}`,
-      variant: hasRescheduleHistory ? "red" : isExpired ? "gray" : "green",
-      doctor: entry.doctor,
-      department: entry.department,
-      isPreviewable: !isExpired,
-    });
+      items.push({
+        key: `${baseKey}-scheduled`,
+        label: scheduledStatusLabel,
+        status: scheduledStatusLabel,
+        date: entry.appointment_date ?? "",
+        time: entry.appointment_time ?? undefined,
+        endTime: entry.appointment_end_time ?? undefined,
+        note: `${entry.doctor ? `Booked with ${entry.doctor}` : "Appointment booked"}${entry.department ? ` - ${entry.department}` : ""}`,
+        variant: hasRescheduleHistory ? "red" : isExpired ? "gray" : "green",
+        doctor: entry.doctor,
+        department: entry.department,
+        isPreviewable: !isExpired,
+      });
+    }
 
     for (const historyEntry of entry.reschedule_history ?? []) {
       items.push({
@@ -301,21 +350,32 @@ export default function PatientProfilePage(props: { searchParams?: { patientId?:
   useEffect(() => {
     async function loadProfile() {
       let activePatientId = patientId;
-      if (!activePatientId && typeof window !== "undefined") {
-        activePatientId = window.localStorage.getItem("patientPhone") ?? undefined;
+      let storedPhone = "";
+      let storedName = "";
+      if (typeof window !== "undefined") {
+        storedPhone = window.localStorage.getItem("patientPhone") ?? "";
+        storedName = window.localStorage.getItem("patientName") ?? "";
+        if (!activePatientId) {
+          activePatientId = storedPhone || storedName || undefined;
+        }
       }
       if (!activePatientId) return;
       setIsLoading(true);
       setErrorMessage("");
       try {
-        const patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(activePatientId)}`);
+        let patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(activePatientId)}`);
+        if (patientRows.length === 0 && storedPhone && storedPhone !== activePatientId) {
+          patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(storedPhone)}`);
+        }
         const pRow = patientRows.map(normalizePatientRow)[0] ?? null;
         
-        const actualPatientId = pRow?.patient_id || activePatientId;
-        const actualPhone = pRow?.mobile || activePatientId;
+        const actualPatientId = pRow?.patient_id || pRow?.mobile || storedPhone || activePatientId;
+        const actualName = pRow?.patient_name || storedName;
+        const apptQuery = new URLSearchParams({ patientId: actualPatientId });
+        if (actualName) apptQuery.set("patientName", actualName);
 
         const [appointmentRows, notificationRows] = await Promise.all([
-          loadRows(hname, `/appointments?patientId=${encodeURIComponent(actualPatientId)}`),
+          loadRows(hname, `/appointments?${apptQuery.toString()}`),
           loadRows(hname, `/appointments?notificationsFor=${encodeURIComponent(actualPatientId)}`),
         ]);
 
@@ -426,7 +486,11 @@ export default function PatientProfilePage(props: { searchParams?: { patientId?:
           <section className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
             <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Appointment History</p>
             <div className="mt-4 space-y-3">
-              {history.length > 0 ? history.map((item) => {
+              {isLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand-200 border-t-brand-500" />
+                </div>
+              ) : history.length > 0 ? history.map((item) => {
                 const badgeClasses = item.variant === "green"
                   ? "bg-emerald-100 text-emerald-700"
                   : item.variant === "red"
