@@ -126,12 +126,12 @@ function normalizeAppointmentRow(row: RawRow): AppointmentRow {
     transferred_at: readText(row, ["transferred_at", "transferredAt"]) || null,
     reschedule_history: Array.isArray(history)
       ? history.map((entry) => ({
-          fromDate: String((entry as Record<string, unknown>).fromDate ?? ""),
-          fromTime: String((entry as Record<string, unknown>).fromTime ?? ""),
-          toDate: String((entry as Record<string, unknown>).toDate ?? ""),
-          toTime: String((entry as Record<string, unknown>).toTime ?? ""),
-          updatedAt: String((entry as Record<string, unknown>).updatedAt ?? ""),
-        }))
+        fromDate: String((entry as Record<string, unknown>).fromDate ?? ""),
+        fromTime: String((entry as Record<string, unknown>).fromTime ?? ""),
+        toDate: String((entry as Record<string, unknown>).toDate ?? ""),
+        toTime: String((entry as Record<string, unknown>).toTime ?? ""),
+        updatedAt: String((entry as Record<string, unknown>).updatedAt ?? ""),
+      }))
       : null,
   };
 }
@@ -208,7 +208,7 @@ function buildHistory(appointments: AppointmentRow[]) {
   for (const entry of appointments) {
     const baseKey = String(entry.id ?? `${entry.appointment_date}-${entry.appointment_time}`);
     const hasRescheduleHistory = Array.isArray(entry.reschedule_history) && entry.reschedule_history.length > 0;
-    
+
     const rawStatus = (entry.status || "Scheduled").trim();
     const statusLower = rawStatus.toLowerCase();
     const isCompleted = statusLower === "completed" || statusLower === "conslt";
@@ -216,349 +216,351 @@ function buildHistory(appointments: AppointmentRow[]) {
     const isVitals = statusLower === "vitals";
 
     let isExpired = false;
-    if (statusLower === "scheduled" || statusLower === "rescheduled") {
-      const date = entry.appointment_date;
-      const time = entry.appointment_time;
-      if (date && time) {
-        const apptDate = new Date(`${date}T${time}`);
-        if (!isNaN(apptDate.getTime()) && apptDate < new Date()) {
-          isExpired = true;
+      if (statusLower === "scheduled" || statusLower === "rescheduled") {
+        const date = entry.appointment_date;
+        const time = entry.appointment_time;
+        if (date && time) {
+          const apptDate = new Date(`${date}T${time}`);
+          if (!isNaN(apptDate.getTime()) && apptDate < new Date()) {
+            isExpired = true;
+          }
         }
+      }
+
+      if (isCompleted) {
+        items.push({
+          key: `${baseKey}-completed`,
+          label: "Completed",
+          status: "Completed",
+          date: entry.appointment_date ?? "",
+          time: entry.appointment_time ?? undefined,
+          endTime: entry.appointment_end_time ?? undefined,
+          note: `Consultation completed with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
+          variant: "green",
+          doctor: entry.doctor,
+          department: entry.department,
+          isPreviewable: true,
+        });
+      } else if (isCheckedIn) {
+        items.push({
+          key: `${baseKey}-checked-in`,
+          label: "Checked In",
+          status: "Checked In",
+          date: entry.appointment_date ?? "",
+          time: entry.appointment_time ?? undefined,
+          endTime: entry.appointment_end_time ?? undefined,
+          note: `Checked in for appointment with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
+          variant: "green",
+          doctor: entry.doctor,
+          department: entry.department,
+          isPreviewable: true,
+        });
+      } else if (isVitals) {
+        items.push({
+          key: `${baseKey}-vitals`,
+          label: "Vitals Recorded",
+          status: "Vitals Recorded",
+          date: entry.appointment_date ?? "",
+          time: entry.appointment_time ?? undefined,
+          endTime: entry.appointment_end_time ?? undefined,
+          note: `Vitals recorded for appointment with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
+          variant: "green",
+          doctor: entry.doctor,
+          department: entry.department,
+          isPreviewable: true,
+        });
+      } else if (statusLower !== "cancelled") {
+        const scheduledStatusLabel = isExpired ? "Expired" : "Scheduled";
+
+        items.push({
+          key: `${baseKey}-scheduled`,
+          label: scheduledStatusLabel,
+          status: scheduledStatusLabel,
+          date: entry.appointment_date ?? "",
+          time: entry.appointment_time ?? undefined,
+          endTime: entry.appointment_end_time ?? undefined,
+          note: `${entry.doctor ? `Booked with ${entry.doctor}` : "Appointment booked"}${entry.department ? ` - ${entry.department}` : ""}`,
+          variant: hasRescheduleHistory ? "red" : isExpired ? "gray" : "green",
+          doctor: entry.doctor,
+          department: entry.department,
+          isPreviewable: !isExpired,
+        });
+      }
+
+      for (const historyEntry of entry.reschedule_history ?? []) {
+        items.push({
+          key: `${baseKey}-rescheduled-${historyEntry.updatedAt ?? historyEntry.toDate ?? ""}`,
+          label: "Rescheduled",
+          status: "Rescheduled",
+          date: historyEntry.toDate ?? "",
+          time: historyEntry.toTime ?? undefined,
+          endTime: undefined,
+          note: `Moved from ${formatDisplayDate(historyEntry.fromDate ?? "")}${historyEntry.fromTime ? ` at ${formatDisplayTime(historyEntry.fromTime)}` : ""}`,
+          variant: "green",
+          doctor: entry.doctor,
+          department: entry.department,
+          isPreviewable: true,
+        });
+      }
+
+      if ((entry.status ?? "").toLowerCase() === "cancelled") {
+        items.push({
+          key: `${baseKey}-cancelled`,
+          label: "Cancelled",
+          status: "Cancelled",
+          date: entry.appointment_date ?? "",
+          time: entry.appointment_time ?? undefined,
+          endTime: entry.appointment_end_time ?? undefined,
+          note: buildCancellationNote(entry),
+          variant: "red",
+        });
+      }
+
+      if (entry.transferred_from_doctor || entry.transferred_to_doctor) {
+        items.push({
+          key: `${baseKey}-transferred`,
+          label: "Transferred",
+          status: "Transferred",
+          date: entry.appointment_date ?? "",
+          time: entry.appointment_time ?? undefined,
+          endTime: entry.appointment_end_time ?? undefined,
+          note: `Moved from ${entry.transferred_from_doctor || "previous doctor"} to ${entry.doctor || entry.transferred_to_doctor || "new doctor"}`,
+          variant: "gray",
+          doctor: entry.doctor,
+          department: entry.department,
+          isPreviewable: true,
+        });
       }
     }
 
-    if (isCompleted) {
-      items.push({
-        key: `${baseKey}-completed`,
-        label: "Completed",
-        status: "Completed",
-        date: entry.appointment_date ?? "",
-        time: entry.appointment_time ?? undefined,
-        endTime: entry.appointment_end_time ?? undefined,
-        note: `Consultation completed with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
-        variant: "green",
-        doctor: entry.doctor,
-        department: entry.department,
-        isPreviewable: true,
-      });
-    } else if (isCheckedIn) {
-      items.push({
-        key: `${baseKey}-checked-in`,
-        label: "Checked In",
-        status: "Checked In",
-        date: entry.appointment_date ?? "",
-        time: entry.appointment_time ?? undefined,
-        endTime: entry.appointment_end_time ?? undefined,
-        note: `Checked in for appointment with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
-        variant: "green",
-        doctor: entry.doctor,
-        department: entry.department,
-        isPreviewable: true,
-      });
-    } else if (isVitals) {
-      items.push({
-        key: `${baseKey}-vitals`,
-        label: "Vitals Recorded",
-        status: "Vitals Recorded",
-        date: entry.appointment_date ?? "",
-        time: entry.appointment_time ?? undefined,
-        endTime: entry.appointment_end_time ?? undefined,
-        note: `Vitals recorded for appointment with ${entry.doctor || "Doctor"}${entry.department ? ` - ${entry.department}` : ""}`,
-        variant: "green",
-        doctor: entry.doctor,
-        department: entry.department,
-        isPreviewable: true,
-      });
-    } else if (statusLower !== "cancelled") {
-      const scheduledStatusLabel = isExpired ? "Expired" : "Scheduled";
-
-      items.push({
-        key: `${baseKey}-scheduled`,
-        label: scheduledStatusLabel,
-        status: scheduledStatusLabel,
-        date: entry.appointment_date ?? "",
-        time: entry.appointment_time ?? undefined,
-        endTime: entry.appointment_end_time ?? undefined,
-        note: `${entry.doctor ? `Booked with ${entry.doctor}` : "Appointment booked"}${entry.department ? ` - ${entry.department}` : ""}`,
-        variant: hasRescheduleHistory ? "red" : isExpired ? "gray" : "green",
-        doctor: entry.doctor,
-        department: entry.department,
-        isPreviewable: !isExpired,
-      });
-    }
-
-    for (const historyEntry of entry.reschedule_history ?? []) {
-      items.push({
-        key: `${baseKey}-rescheduled-${historyEntry.updatedAt ?? historyEntry.toDate ?? ""}`,
-        label: "Rescheduled",
-        status: "Rescheduled",
-        date: historyEntry.toDate ?? "",
-        time: historyEntry.toTime ?? undefined,
-        endTime: undefined,
-        note: `Moved from ${formatDisplayDate(historyEntry.fromDate ?? "")}${historyEntry.fromTime ? ` at ${formatDisplayTime(historyEntry.fromTime)}` : ""}`,
-        variant: "green",
-        doctor: entry.doctor,
-        department: entry.department,
-        isPreviewable: true,
-      });
-    }
-
-    if ((entry.status ?? "").toLowerCase() === "cancelled") {
-      items.push({
-        key: `${baseKey}-cancelled`,
-        label: "Cancelled",
-        status: "Cancelled",
-        date: entry.appointment_date ?? "",
-        time: entry.appointment_time ?? undefined,
-        endTime: entry.appointment_end_time ?? undefined,
-        note: buildCancellationNote(entry),
-        variant: "red",
-      });
-    }
-
-    if (entry.transferred_from_doctor || entry.transferred_to_doctor) {
-      items.push({
-        key: `${baseKey}-transferred`,
-        label: "Transferred",
-        status: "Transferred",
-        date: entry.appointment_date ?? "",
-        time: entry.appointment_time ?? undefined,
-        endTime: entry.appointment_end_time ?? undefined,
-        note: `Moved from ${entry.transferred_from_doctor || "previous doctor"} to ${entry.doctor || entry.transferred_to_doctor || "new doctor"}`,
-        variant: "gray",
-        doctor: entry.doctor,
-        department: entry.department,
-        isPreviewable: true,
-      });
-    }
+    return items.sort((left, right) => `${right.date} ${right.time ?? ""}`.localeCompare(`${left.date} ${left.time ?? ""}`));
   }
 
-  return items.sort((left, right) => `${right.date} ${right.time ?? ""}`.localeCompare(`${left.date} ${left.time ?? ""}`));
-}
+  export default function PatientProfilePage(props: { searchParams?: { patientId?: string }; onClose?: () => void }) {
+    const params = useParams();
+    const hname = params?.Hname as string;
+    const patientId = props.searchParams?.patientId;
+    const [patient, setPatient] = useState<PatientRow | null>(null);
+    const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
+    const [notifications, setNotifications] = useState<NotificationRow[]>([]);
+    const [isLoading, setIsLoading] = useState(false);
+    const [errorMessage, setErrorMessage] = useState("");
+    const [previewItem, setPreviewItem] = useState<HistoryItem | null>(null);
 
-export default function PatientProfilePage(props: { searchParams?: { patientId?: string }; onClose?: () => void }) {
-  const params = useParams();
-  const hname = params?.Hname as string;
-  const patientId = props.searchParams?.patientId;
-  const [patient, setPatient] = useState<PatientRow | null>(null);
-  const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
-  const [notifications, setNotifications] = useState<NotificationRow[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [previewItem, setPreviewItem] = useState<HistoryItem | null>(null);
+    useEffect(() => {
+      async function loadProfile() {
+        let activePatientId = patientId;
+          let storedPhone = "";
+          let storedName = "";
+          if (typeof window !== "undefined") {
+            storedPhone = window.localStorage.getItem("patientPhone") ?? "";
+            storedName = window.localStorage.getItem("patientName") ?? "";
+            if (!activePatientId) {
+              activePatientId = storedPhone || storedName || undefined;
+            }
+          }
+          if (!activePatientId) return;
+          setIsLoading(true);
+          setErrorMessage("");
+          try {
+            let patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(activePatientId)}`);
+            if (patientRows.length === 0 && storedPhone && storedPhone !== activePatientId) {
+              patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(storedPhone)}`);
+            }
+            const pRow = patientRows.map(normalizePatientRow)[0] ?? null;
 
-  useEffect(() => {
-    async function loadProfile() {
-      let activePatientId = patientId;
-      let storedPhone = "";
-      let storedName = "";
-      if (typeof window !== "undefined") {
-        storedPhone = window.localStorage.getItem("patientPhone") ?? "";
-        storedName = window.localStorage.getItem("patientName") ?? "";
-        if (!activePatientId) {
-          activePatientId = storedPhone || storedName || undefined;
+            const actualPatientId = pRow?.patient_id || pRow?.mobile || storedPhone || activePatientId;
+            const actualName = pRow?.patient_name || storedName;
+            const apptQuery = new URLSearchParams({ patientId: actualPatientId });
+            if (actualName) apptQuery.set("patientName", actualName);
+
+            const [appointmentRows, notificationRows] = await Promise.all([
+              loadRows(hname, `/appointments?${apptQuery.toString()}`),
+              loadRows(hname, `/appointments?notificationsFor=${encodeURIComponent(actualPatientId)}`),
+            ]);
+
+            const phoneNotifications =
+              pRow?.mobile && pRow.mobile !== actualPatientId
+                ? await loadRows(hname, `/appointments?notificationsFor=${encodeURIComponent(pRow.mobile)}`)
+                : [];
+
+            const notificationMap = new Map(
+              [...notificationRows, ...phoneNotifications].map((row) => [String(row.id ?? `${row.title}-${row.created_at}`), row]),
+            );
+
+            setPatient(pRow);
+            setAppointments(appointmentRows.map(normalizeAppointmentRow));
+            setNotifications(Array.from(notificationMap.values()).map(normalizeNotificationRow));
+          } catch (err) {
+            throw err;
+          } finally {
+            setIsLoading(false);
+          }
         }
-      }
-      if (!activePatientId) return;
-      setIsLoading(true);
-      setErrorMessage("");
-      try {
-        let patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(activePatientId)}`);
-        if (patientRows.length === 0 && storedPhone && storedPhone !== activePatientId) {
-          patientRows = await loadRows(hname, `/forms/${PATIENT_TABLE}?id=${encodeURIComponent(storedPhone)}`);
-        }
-        const pRow = patientRows.map(normalizePatientRow)[0] ?? null;
-        
-        const actualPatientId = pRow?.patient_id || pRow?.mobile || storedPhone || activePatientId;
-        const actualName = pRow?.patient_name || storedName;
-        const apptQuery = new URLSearchParams({ patientId: actualPatientId });
-        if (actualName) apptQuery.set("patientName", actualName);
 
-        const [appointmentRows, notificationRows] = await Promise.all([
-          loadRows(hname, `/appointments?${apptQuery.toString()}`),
-          loadRows(hname, `/appointments?notificationsFor=${encodeURIComponent(actualPatientId)}`),
-        ]);
+        void loadProfile().catch((error) => setErrorMessage(error instanceof Error ? error.message : "Failed to load profile."));
+      }, [hname, patientId]);
 
-        const phoneNotifications =
-          pRow?.mobile && pRow.mobile !== actualPatientId
-            ? await loadRows(hname, `/appointments?notificationsFor=${encodeURIComponent(pRow.mobile)}`)
-            : [];
-            
-        const notificationMap = new Map(
-          [...notificationRows, ...phoneNotifications].map((row) => [String(row.id ?? `${row.title}-${row.created_at}`), row]),
-        );
+    const history = useMemo(() => buildHistory(appointments), [appointments]);
+    const doctorNotifications = useMemo(
+      () =>
+        appointments
+          .filter(
+            (entry) =>
+              (entry.status ?? "").toLowerCase() === "cancelled" &&
+              (entry.cancelled_by_role ?? "").toLowerCase() === "doctor",
+          )
+          .sort((left, right) => String(right.cancelled_at ?? right.updated_at ?? "").localeCompare(String(left.cancelled_at ?? left.updated_at ?? ""))),
+      [appointments],
+    );
+    const visibleNotifications = useMemo(
+      () => [
+        ...notifications,
+        ...doctorNotifications.map((entry) => ({
+          id: entry.id,
+          title: `${entry.cancelled_by_name || entry.doctor || "Doctor"} cancelled your appointment`,
+          message: `${entry.appointment_date ? formatDisplayDate(entry.appointment_date) : "-"}${entry.appointment_time ? ` at ${formatTimeRange(entry.appointment_time, entry.appointment_end_time)}` : ""}\n${buildCancellationNote(entry)}`,
+          is_read: false,
+          created_at: entry.cancelled_at ?? entry.updated_at ?? null,
+        })),
+      ].sort((left, right) => String(right.created_at ?? "").localeCompare(String(left.created_at ?? ""))),
+      [doctorNotifications, notifications],
+    );
 
-        setPatient(pRow);
-        setAppointments(appointmentRows.map(normalizeAppointmentRow));
-        setNotifications(Array.from(notificationMap.values()).map(normalizeNotificationRow));
-      } catch (err) {
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
-    void loadProfile().catch((error) => setErrorMessage(error instanceof Error ? error.message : "Failed to load profile."));
-  }, [hname, patientId]);
-
-  const history = useMemo(() => buildHistory(appointments), [appointments]);
-  const doctorNotifications = useMemo(
-    () =>
-      appointments
-        .filter(
-          (entry) =>
-            (entry.status ?? "").toLowerCase() === "cancelled" &&
-            (entry.cancelled_by_role ?? "").toLowerCase() === "doctor",
-        )
-        .sort((left, right) => String(right.cancelled_at ?? right.updated_at ?? "").localeCompare(String(left.cancelled_at ?? left.updated_at ?? ""))),
-    [appointments],
-  );
-  const visibleNotifications = useMemo(
-    () => [
-      ...notifications,
-      ...doctorNotifications.map((entry) => ({
-        id: entry.id,
-        title: `${entry.cancelled_by_name || entry.doctor || "Doctor"} cancelled your appointment`,
-        message: `${entry.appointment_date ? formatDisplayDate(entry.appointment_date) : "-"}${entry.appointment_time ? ` at ${formatTimeRange(entry.appointment_time, entry.appointment_end_time)}` : ""}\n${buildCancellationNote(entry)}`,
-        is_read: false,
-        created_at: entry.cancelled_at ?? entry.updated_at ?? null,
-      })),
-    ].sort((left, right) => String(right.created_at ?? "").localeCompare(String(left.created_at ?? ""))),
-    [doctorNotifications, notifications],
-  );
-
-  return (
-    <PatientProfileLayout activeTab="history" hname={hname}>
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Patient Profile</p>
-          <h1 className="mt-1 text-2xl font-semibold text-gray-800 dark:text-white/90">{patient?.patient_name ?? "Patient"}</h1>
-          <p className="mt-1 text-sm text-gray-500">{patient?.mobile ?? "-"}</p>
-        </div>
-        {props.onClose && (
-          <button type="button" onClick={() => props.onClose?.()} className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700">
-            Back
-          </button>
-        )}
-      </div>
-
-      {errorMessage ? <div className="rounded-lg border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">{errorMessage}</div> : null}
-
-      <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-        <section className="space-y-6 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
-          <div className="space-y-4 text-sm">
-            <div><p className="text-gray-500">Patient ID</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.patient_id || "Pending Check-In"}</p></div>
-            <div><p className="text-gray-500">Email</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.email ?? "-"}</p></div>
-            <div><p className="text-gray-500">Patient Type</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.patient_type ?? "-"}</p></div>
-            <div><p className="text-gray-500">Profession</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.profession ?? "-"}</p></div>
-            <div><p className="text-gray-500">Last Visit Doctor</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.last_visit_doctor_name ?? "-"}</p></div>
-            <div><p className="text-gray-500">Appointments</p><p className="font-medium text-gray-800 dark:text-white/90">{appointments.length}</p></div>
+    return (
+      <PatientProfileLayout activeTab="history" hname={hname}>
+        <div className="mx-auto max-w-6xl space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Patient Profile</p>
+              <h1 className="mt-1 text-2xl font-semibold text-gray-800 dark:text-white/90">{patient?.patient_name ?? "Patient"}</h1>
+              <p className="mt-1 text-sm text-gray-500">{patient?.mobile ?? "-"}</p>
+            </div>
+            {props.onClose && (
+              <button type="button" onClick={() => props.onClose?.()} className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700">
+                Back
+              </button>
+            )}
           </div>
 
-          <div className="rounded-xl bg-gray-50 p-4 dark:bg-gray-900">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Address</p>
-            <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{patient?.address ?? "-"}</p>
-            <p className="mt-2 text-sm text-gray-500">
-              {[patient?.city, patient?.state, patient?.country].filter(Boolean).join(", ") || "-"}
-            </p>
-          </div>
-        </section>
+          {errorMessage ? <div className="rounded-lg border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">{errorMessage}</div> : null}
 
-        <section className="space-y-6">
-          {visibleNotifications.length > 0 ? (
-            <div className="rounded-2xl border border-red-200 bg-red-50 p-5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-red-600">Notifications</p>
-              <div className="mt-4 space-y-3">
-                {visibleNotifications.map((entry) => (
-                  <div key={`notification-${entry.id ?? entry.created_at ?? entry.title}`} className="rounded-xl border border-red-200 bg-white p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium text-red-700">{entry.title || "Notification"}</p>
-                      {!entry.is_read ? <span className="rounded-full bg-red-100 px-2 py-1 text-[11px] font-semibold uppercase text-red-700">Unread</span> : null}
-                    </div>
-                    <p className="mt-2 whitespace-pre-line text-sm text-red-600">{entry.message || "-"}</p>
+          <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+            <section className="space-y-6 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+              <div className="space-y-4 text-sm">
+                <div><p className="text-gray-500">Patient ID</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.patient_id || "Pending Check-In"}</p></div>
+                <div><p className="text-gray-500">Email</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.email ?? "-"}</p></div>
+                <div><p className="text-gray-500">Patient Type</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.patient_type ?? "-"}</p></div>
+                <div><p className="text-gray-500">Profession</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.profession ?? "-"}</p></div>
+                <div><p className="text-gray-500">Last Visit Doctor</p><p className="font-medium text-gray-800 dark:text-white/90">{patient?.last_visit_doctor_name ?? "-"}</p></div>
+                <div><p className="text-gray-500">Appointments</p><p className="font-medium text-gray-800 dark:text-white/90">{appointments.length}</p></div>
+              </div>
+
+              <div className="rounded-xl bg-gray-50 p-4 dark:bg-gray-900">
+                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Address</p>
+                <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{patient?.address ?? "-"}</p>
+                <p className="mt-2 text-sm text-gray-500">
+                  {[patient?.city, patient?.state, patient?.country].filter(Boolean).join(", ") || "-"}
+                </p>
+              </div>
+            </section>
+
+            <section className="space-y-6">
+              {visibleNotifications.length > 0 ? (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-5">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-red-600">Notifications</p>
+                  <div className="mt-4 space-y-3">
+                    {visibleNotifications.map((entry) => (
+                      <div key={`notification-${entry.id ?? entry.created_at ?? entry.title}`} className="rounded-xl border border-red-200 bg-white p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-medium text-red-700">{entry.title || "Notification"}</p>
+                          {!entry.is_read ? <span className="rounded-full bg-red-100 px-2 py-1 text-[11px] font-semibold uppercase text-red-700">Unread</span> : null}
+                        </div>
+                        <p className="mt-2 whitespace-pre-line text-sm text-red-600">{entry.message || "-"}</p>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </div>
+              ) : null}
+
+              <section className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Appointment History</p>
+                <div className="mt-4 space-y-3">
+                    {
+                      isLoading ? (
+                        <div className="flex items-center justify-center py-8">
+                          <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand-200 border-t-brand-500" />
+                        </div>
+                      ) : history.length > 0 ? history.map((item) => {
+                        const badgeClasses = item.variant === "green"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : item.variant === "red"
+                            ? "bg-red-100 text-red-700"
+                            : "bg-gray-100 text-gray-600";
+                        const isClickable = item.isPreviewable && (item.status === "Scheduled" || item.status === "Rescheduled");
+
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => isClickable && setPreviewItem(item)}
+                            className={`w-full text-left rounded-xl border border-gray-200 p-4 dark:border-gray-800 ${isClickable ? "cursor-pointer hover:border-brand-300 hover:bg-brand-50/50" : ""}`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-medium text-gray-800 dark:text-white/90">
+                                {item.label} - {formatDisplayDate(item.date)}{item.time ? ` at ${formatTimeRange(item.time, item.endTime)}` : ""}
+                              </p>
+                              <span className={`rounded-full px-2 py-1 text-[11px] font-medium uppercase ${badgeClasses}`}>
+                                {item.status}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-sm text-gray-500">{item.note}</p>
+                          </button>
+                        );
+                      }) : <p className="text-sm text-gray-500">No history yet.</p>
+                    }
+            </div>
+              </section>
+            </section>
+          </div>
+          {previewItem ? (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+              <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-900">
+                <div className="mb-4 flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Preview</p>
+                    <h2 className="mt-1 text-xl font-semibold text-gray-900 dark:text-white/90">{previewItem.status} Appointment</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewItem(null)}
+                    className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="grid gap-4">
+                  <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
+                    <p className="text-sm uppercase tracking-wide text-gray-500">Doctor</p>
+                    <p className="mt-1 text-base font-medium text-gray-900 dark:text-white/90">{previewItem.doctor ?? "Not specified"}</p>
+                    <p className="mt-1 text-sm text-gray-500">{previewItem.department ?? "Department not available"}</p>
+                  </div>
+                  <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
+                    <p className="text-sm uppercase tracking-wide text-gray-500">Booked Slot</p>
+                    <p className="mt-1 text-base font-medium text-gray-900 dark:text-white/90">{formatDisplayDate(previewItem.date)}</p>
+                    {previewItem.time ? (
+                      <p className="mt-1 text-sm text-gray-500">{formatTimeRange(previewItem.time, previewItem.endTime)}</p>
+                    ) : null}
+                  </div>
+                  <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
+                    <p className="text-sm uppercase tracking-wide text-gray-500">Note</p>
+                    <p className="mt-1 text-sm text-gray-700 dark:text-gray-200">{previewItem.note}</p>
+                  </div>
+                </div>
               </div>
             </div>
           ) : null}
-
-          <section className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Appointment History</p>
-            <div className="mt-4 space-y-3">
-              {isLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand-200 border-t-brand-500" />
-                </div>
-              ) : history.length > 0 ? history.map((item) => {
-                const badgeClasses = item.variant === "green"
-                  ? "bg-emerald-100 text-emerald-700"
-                  : item.variant === "red"
-                    ? "bg-red-100 text-red-700"
-                    : "bg-gray-100 text-gray-600";
-                const isClickable = item.isPreviewable && (item.status === "Scheduled" || item.status === "Rescheduled");
-
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => isClickable && setPreviewItem(item)}
-                    className={`w-full text-left rounded-xl border border-gray-200 p-4 dark:border-gray-800 ${isClickable ? "cursor-pointer hover:border-brand-300 hover:bg-brand-50/50" : ""}`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium text-gray-800 dark:text-white/90">
-                        {item.label} - {formatDisplayDate(item.date)}{item.time ? ` at ${formatTimeRange(item.time, item.endTime)}` : ""}
-                      </p>
-                      <span className={`rounded-full px-2 py-1 text-[11px] font-medium uppercase ${badgeClasses}`}>
-                        {item.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-sm text-gray-500">{item.note}</p>
-                  </button>
-                );
-              }) : <p className="text-sm text-gray-500">No history yet.</p>}
-            </div>
-          </section>
-        </section>
-      </div>
-      {previewItem ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-900">
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Preview</p>
-                <h2 className="mt-1 text-xl font-semibold text-gray-900 dark:text-white/90">{previewItem.status} Appointment</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewItem(null)}
-                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                Close
-              </button>
-            </div>
-            <div className="grid gap-4">
-              <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
-                <p className="text-sm uppercase tracking-wide text-gray-500">Doctor</p>
-                <p className="mt-1 text-base font-medium text-gray-900 dark:text-white/90">{previewItem.doctor ?? "Not specified"}</p>
-                <p className="mt-1 text-sm text-gray-500">{previewItem.department ?? "Department not available"}</p>
-              </div>
-              <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
-                <p className="text-sm uppercase tracking-wide text-gray-500">Booked Slot</p>
-                <p className="mt-1 text-base font-medium text-gray-900 dark:text-white/90">{formatDisplayDate(previewItem.date)}</p>
-                {previewItem.time ? (
-                  <p className="mt-1 text-sm text-gray-500">{formatTimeRange(previewItem.time, previewItem.endTime)}</p>
-                ) : null}
-              </div>
-              <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
-                <p className="text-sm uppercase tracking-wide text-gray-500">Note</p>
-                <p className="mt-1 text-sm text-gray-700 dark:text-gray-200">{previewItem.note}</p>
-              </div>
-            </div>
-          </div>
         </div>
-      ) : null}
-    </div>
-    </PatientProfileLayout>
-  );
-}
+      </PatientProfileLayout>
+    );
+  }
