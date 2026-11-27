@@ -49,34 +49,35 @@ function collectOpenKeys(
 
 function getSectionIcon(title: string) {
   switch (title) {
-    case "Masters":
-      return <GridIcon />;
+    case "Patients":
+      return <GroupIcon />;
+    case "Appointments & Queue":
+    case "Schedule":
+      return <CalenderIcon />;
+    case "Clinical Management":
+    case "Doctor Consultation":
+    case "Consultant Doctor Management":
+      return <UserCircleIcon />;
     case "Pharmacy":
       return <BoxIcon />;
     case "Billing":
-      return <DollarLineIcon />;
     case "Pricing":
       return <DollarLineIcon />;
-    case "Discount Schema":
-      return <DocsIcon />;
-    case "Queue Management":
-      return <GroupIcon />;
-    case "Doctor Consultation":
-      return <UserCircleIcon />;
-    case "Book Appointment":
-      return <CalenderIcon />;
-    case "Clinical Masters":
-      return <GroupIcon />;
-    case "Consultant Doctor Management":
-      return <UserCircleIcon />;
+    case "Bed & Facility Management":
     case "Lab Hospital Facility Masters":
       return <BoxCubeIcon />;
-    case "Schedule":
-      return <CalenderIcon />;
-    case "Manage Users":
-      return <GroupIcon />;
+    case "Reports":
+    case "Discount Schema":
+      return <DocsIcon />;
+    case "Administration":
     case "Settings":
       return <SettingsIcon />;
+    case "Masters":
+      return <GridIcon />;
+    case "Queue Management":
+    case "Clinical Masters":
+    case "Manage Users":
+      return <GroupIcon />;
     default:
       return <FolderIcon />;
   }

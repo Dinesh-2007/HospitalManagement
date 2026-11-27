@@ -142,7 +142,9 @@ function StatCard({
                                               className="flex flex-1 items-center gap-2 text-left"
                                             >
                                               <svg
-                                                    }`}
+                                                className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                                                  isOpen ? "rotate-90" : ""
+                                                }`}
                         fill="none"
                         viewBox="0 0 24 24"
                         stroke="currentColor"

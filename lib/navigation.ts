@@ -86,42 +86,41 @@ export const mastersData: NavigationSection[] = [
 
 export const navigation: NavigationSection[] = [
   {
-    title: "Masters",
-    href: "/masters",
+    title: "Patients",
+    items: [
+      { title: "Patient Registration", href: "/patient-registration" },
+      { title: "Patient Login", href: "/patient-login" },
+      { title: "Check in", href: "/checkin" },
+      { title: "Records", href: "/records" },
+    ],
   },
   {
-    title: "Patient Login",
-    href: "/patient-login",
+    title: "Appointments & Queue",
+    items: [
+      { title: "Schedule", href: "/doctor-schedule" },
+      {
+        title: "Queue Management",
+        items: [
+          { title: "Out Patient", href: "/queue-management/out-patient" },
+          { title: "In Patient", href: "/queue-management/in-patient" },
+        ],
+      },
+    ],
   },
   {
-    title: "Check in",
-    href: "/checkin",
+    title: "Clinical Management",
+    items: [
+      { title: "Patient Vitals", href: "/patient-vitals" },
+      { title: "Doctor Consultation", href: "/doctor-consultation" },
+      { title: "Care Plans", href: "/bed-management/care-plan" },
+    ],
   },
-  {
-    title: "Patient Vitals",
-    href: "/patient-vitals"
-  },
-  {
-    title: "Doctor Consultation",
-    href: "/doctor-consultation",
-  },
-  {
-    title: "Schedule",
-    href: "/doctor-schedule",
-  },
-
   {
     title: "Pharmacy",
     items: [
-      {
-        title: "Pharmacy Dispensing",
-        href: "/pharmacy-dispensing",
-      },
+      { title: "Pharmacy Dispensing", href: "/pharmacy-dispensing" },
       { title: "Pricing", href: "/pricing" },
-      {
-        title: "Discount Schema",
-        href: "/discount-schema",
-      },
+      { title: "Discount Schema", href: "/discount-schema" },
     ],
   },
   {
@@ -132,42 +131,25 @@ export const navigation: NavigationSection[] = [
       { title: "Discharge Billing", href: "/billing/discharge-billing" },
     ],
   },
-
   {
-    title: "Bed Management",
+    title: "Bed & Facility Management",
     items: [
       { title: "Infrastructure Setup", href: "/bed-management/infrastructure" },
       { title: "Bed Allocation", href: "/bed-management/allocation" },
       { title: "Clinical Discharge", href: "/bed-management/discharge" },
-      { title: "Care Plans", href: "/bed-management/care-plan" },
       { title: "Housekeeping", href: "/housekeeping" },
-      { title: "Reports", href: "/bed-management/reports" },
     ],
   },
-
   {
-    title: "Records",
-    href: "/records",
+    title: "Reports",
+    href: "/bed-management/reports",
   },
   {
-    title: "Manage Users",
-    href: "/manage-users",
-    isAdminOnly: true,
-  },
-  {
-    title: "Settings",
-    href: "/settings",
-    isAdminOnly: true,
-  },
-  {
-    title: "Queue Management",
+    title: "Administration",
     items: [
-      { title: "Out Patient", href: "/queue-management/out-patient" },
-      { title: "In Patient", href: "/queue-management/in-patient" },
+      { title: "Masters", href: "/masters" },
+      { title: "Manage Users", href: "/manage-users", isAdminOnly: true },
+      { title: "Settings", href: "/settings", isAdminOnly: true },
     ],
-  },
-  {
-    title: "Patient Registration",
-    href: "/patient-registration",
   },
 ];
