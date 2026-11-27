@@ -90,14 +90,6 @@ export default function BedPage() {
       { id: "floorName", label: "Floor", type: "text", maxLength: 200 },
       { id: "departmentName", label: "Department", type: "text", maxLength: 200 },
       { id: "wardName", label: "Ward Name", type: "text", maxLength: 200 },
-      { id: "activeFrom", label: "Active From", type: "datetime-local" },
-      { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-      {
-        id: "inactiveReason",
-        label: "Inactive Reason",
-        type: "textarea",
-        fullWidth: true,
-      },
     ],
     [wardOptions, bedTypeOptions],
   );

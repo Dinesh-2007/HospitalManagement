@@ -48,18 +48,6 @@ export default function FloorMasterPage() {
         type: "select",
         options: buildingOptions,
       },
-      { id: "activeFrom", label: "Active From", type: "datetime-local" },
-      {
-        id: "inactiveDateFrom",
-        label: "Inactivate Date From",
-        type: "datetime-local",
-      },
-      {
-        id: "inactiveReason",
-        label: "Inactivate Reason",
-        type: "textarea",
-        fullWidth: true,
-      },
     ],
     [buildingOptions]
   );

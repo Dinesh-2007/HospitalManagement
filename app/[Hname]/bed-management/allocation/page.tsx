@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
+import { FormattedDateTime } from "../../../../components/ui/formatted-date-time";
 import { bedStatusColor } from "../../../../lib/infrastructure";
 import { fetchInfrastructure, postInfrastructureAction, searchPatients } from "@/lib/api";
 import { getCurrentUser } from "../../../../app/actions/user";
@@ -307,50 +308,50 @@ export default function BedAllocationPage() {
           await postInfrastructureAction(hname, "resetCleaning").catch(() => { });
 
           // Migrate existing beds to the new [BuildCode][FloorNum]R[RoomNum]B[BedIndex] ID format
-          await postInfrastructureAction(hname, "migrateBedIds").catch(() => {});
+          await postInfrastructureAction(hname, "migrateBedIds").catch(() => { });
 
           const data = await fetchInfrastructure<HierarchyData>(hname, { action: "hierarchy" });
           if (!active) return;
           setHierarchy(data);
-        const blds = data.buildings ?? [];
+          const blds = data.buildings ?? [];
 
-        // No buildings or multiple → show block selection
-        if (blds.length === 0 || blds.length >= 2) {
-          setCurrentStep("block");
-          return;
-        }
+          // No buildings or multiple → show block selection
+          if (blds.length === 0 || blds.length >= 2) {
+            setCurrentStep("block");
+            return;
+          }
 
-        // Single building → auto-skip & cascade
-        const b = blds[0];
-        setSelectedBuilding(b);
+          // Single building → auto-skip & cascade
+          const b = blds[0];
+          setSelectedBuilding(b);
 
-        const fls = floorsOf(data, b);
-        if (fls.length >= 2) {
-          setCurrentStep("floor");
-          return;
-        }
-        const f = fls[0] ?? null;
-        setSelectedFloor(f);
+          const fls = floorsOf(data, b);
+          if (fls.length >= 2) {
+            setCurrentStep("floor");
+            return;
+          }
+          const f = fls[0] ?? null;
+          setSelectedFloor(f);
 
-        const ds = deptsOf(data, f, b);
-        if (ds.length >= 2) {
-          setCurrentStep("department");
-          return;
-        }
-        const d = ds.length === 1 ? String(ds[0].department_name) : "";
-        setSelectedDepartment(d);
-        if (!d) {
+          const ds = deptsOf(data, f, b);
+          if (ds.length >= 2) {
+            setCurrentStep("department");
+            return;
+          }
+          const d = ds.length === 1 ? String(ds[0].department_name) : "";
+          setSelectedDepartment(d);
+          if (!d) {
+            setCurrentStep("beds");
+            return;
+          }
+
+          const ws = wardsOf(data, d, f, b);
+          if (ws.length >= 2) {
+            setCurrentStep("ward");
+            return;
+          }
+          setSelectedWard(ws.length === 1 ? String(ws[0].ward_type) : "");
           setCurrentStep("beds");
-          return;
-        }
-
-        const ws = wardsOf(data, d, f, b);
-        if (ws.length >= 2) {
-          setCurrentStep("ward");
-          return;
-        }
-        setSelectedWard(ws.length === 1 ? String(ws[0].ward_type) : "");
-        setCurrentStep("beds");
         } catch { /* ignore */ } finally {
           if (active) setIsLoading(false);
         }
@@ -556,12 +557,12 @@ export default function BedAllocationPage() {
   const currentBeds =
     hierarchy && selectedBuilding && selectedWard
       ? bedsOfWard(
-          hierarchy,
-          selectedWard,
-          selectedDepartment,
-          selectedBuilding,
-          selectedFloor,
-        )
+        hierarchy,
+        selectedWard,
+        selectedDepartment,
+        selectedBuilding,
+        selectedFloor,
+      )
       : [];
 
   const bedsByRoom = useMemo(() => {
@@ -1168,9 +1169,9 @@ export default function BedAllocationPage() {
                         <h4 className="text-base font-semibold text-gray-800 dark:text-white/90 flex items-center gap-2">
                           <span className="h-3 w-3 rounded-full bg-green-500 animate-pulse" />
                           Allocating:{" "}
-                            <span className="font-mono text-brand-600 dark:text-brand-400">
-                              {bedLabel(selectedBed)}
-                            </span>
+                          <span className="font-mono text-brand-600 dark:text-brand-400">
+                            {bedLabel(selectedBed)}
+                          </span>
                         </h4>
                         <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                           {selectedBed.room_name
@@ -1436,11 +1437,10 @@ export default function BedAllocationPage() {
                                     }}
                                   />
                                   <span
-                                    className={`text-xs font-bold font-mono truncate max-w-full leading-tight ${
-                                      isAvail
+                                    className={`text-xs font-bold font-mono truncate max-w-full leading-tight ${isAvail
                                         ? "text-gray-800 dark:text-white/90"
                                         : "text-gray-400 dark:text-gray-500"
-                                    }`}
+                                      }`}
                                   >
                                     {bedLabel(bed)}
                                   </span>
@@ -1536,7 +1536,7 @@ export default function BedAllocationPage() {
                       const pName = String(p.patient_name || p.appt_patient_name || "Unknown");
                       const mobile = String(p.patient_phone || p.mobile || "-");
                       const doc = String(p.doctor_name || p.doctor || "-");
-                      const created = p.created_at ? new Date(p.created_at).toLocaleString() : "-";
+                      const created = <FormattedDateTime value={p.created_at} mode="datetime" multiline />;
 
                       return (
                         <tr key={String(p.id)} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/20 transition-colors">

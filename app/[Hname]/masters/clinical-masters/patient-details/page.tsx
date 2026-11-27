@@ -159,14 +159,6 @@ export default function PatientDetailsPage() {
       options: ["Spouse", "Child", "Parent", "Sibling"],
       note: "",
     },
-    { id: "activeFrom", label: "Active From", type: "datetime-local" },
-    { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-    {
-      id: "inactiveReason",
-      label: "Inactive Reason",
-      type: "textarea",
-      fullWidth: true,
-    },
   ], [countries, states, cities, patientTypeOptions]);
 
   return (

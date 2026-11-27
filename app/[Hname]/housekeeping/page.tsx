@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
+import { FormattedDateTime } from "../../../components/ui/formatted-date-time";
 import { getCurrentUser } from "../../../app/actions/user";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
 
@@ -41,7 +42,7 @@ export default function HousekeepingPage() {
     if (!hname) return;
     getCurrentUser(hname).then((user) => {
       if (user) setCurrentUser(user);
-    }).catch(() => {});
+    }).catch(() => { });
   }, [hname]);
 
   const loadTasks = useCallback(async () => {
@@ -189,13 +190,12 @@ export default function HousekeepingPage() {
                   return (
                     <div
                       key={task.id}
-                      className={`rounded-xl border p-5 space-y-3 transition ${
-                        isPending
+                      className={`rounded-xl border p-5 space-y-3 transition ${isPending
                           ? "border-amber-200 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/10"
                           : isInProgress
-                          ? "border-blue-200 bg-blue-50/40 dark:border-blue-900/50 dark:bg-blue-950/10"
-                          : "border-gray-200 bg-gray-50/40 dark:border-gray-800 dark:bg-white/[0.02]"
-                      }`}
+                            ? "border-blue-200 bg-blue-50/40 dark:border-blue-900/50 dark:bg-blue-950/10"
+                            : "border-gray-200 bg-gray-50/40 dark:border-gray-800 dark:bg-white/[0.02]"
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -207,13 +207,12 @@ export default function HousekeepingPage() {
                           </h4>
                         </div>
                         <span
-                          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
-                            isPending
+                          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${isPending
                               ? "bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300"
                               : isInProgress
-                              ? "bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300"
-                              : "bg-green-100 text-green-800 dark:bg-green-900/60 dark:text-green-300"
-                          }`}
+                                ? "bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300"
+                                : "bg-green-100 text-green-800 dark:bg-green-900/60 dark:text-green-300"
+                            }`}
                         >
                           {task.status}
                         </span>
@@ -221,9 +220,9 @@ export default function HousekeepingPage() {
 
                       <div className="text-xs text-gray-600 dark:text-gray-400 space-y-1">
                         <p>📍 Location: Floor {task.floor_name}, {task.building_name}</p>
-                        <p>🕒 Vacated: {new Date(task.vacated_at).toLocaleString()}</p>
+                        <p>🕒 Vacated: <FormattedDateTime value={task.vacated_at} /></p>
                         {task.assigned_to && <p>👤 Assigned to: <strong className="text-gray-800 dark:text-gray-200">{task.assigned_to}</strong></p>}
-                        {task.completed_by && <p>✅ Completed by: {task.completed_by} at {task.completed_at ? new Date(task.completed_at).toLocaleTimeString() : ""}</p>}
+                        {task.completed_by && <p>✅ Completed by: {task.completed_by} at <FormattedDateTime value={task.completed_at} /></p>}
                       </div>
 
                       <div className="pt-2 flex items-center gap-2">

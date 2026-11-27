@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { PageLayout } from "../../../../../components/page-layout";
+import { formatDateOnly } from "../../../../../lib/date-format";
 
 import { PencilIcon, TrashBinIcon } from "../../../../../components/icons";
 import {
@@ -184,47 +185,47 @@ export default function ConsultantDoctorSchedulePage() {
     });
   };
 
-const fromMinutes = timeToMinutes(form.availableTimeFrom);
-const toMinutes = timeToMinutes(form.availableTimeTo);
-const slotMinutes = parseInt(form.timeSlotMinutes, 10);
+  const fromMinutes = timeToMinutes(form.availableTimeFrom);
+  const toMinutes = timeToMinutes(form.availableTimeTo);
+  const slotMinutes = parseInt(form.timeSlotMinutes, 10);
 
-const timeWindowMinutes = useMemo(() => {
-  if (fromMinutes !== null && toMinutes !== null && toMinutes > fromMinutes) return toMinutes - fromMinutes;
-  return null;
-}, [fromMinutes, toMinutes]);
+  const timeWindowMinutes = useMemo(() => {
+    if (fromMinutes !== null && toMinutes !== null && toMinutes > fromMinutes) return toMinutes - fromMinutes;
+    return null;
+  }, [fromMinutes, toMinutes]);
 
-const slotsPerDay = useMemo(() => {
-  if (timeWindowMinutes !== null && !isNaN(slotMinutes) && slotMinutes > 0) return Math.floor(timeWindowMinutes / slotMinutes);
-  return null;
-}, [timeWindowMinutes, slotMinutes]);
+  const slotsPerDay = useMemo(() => {
+    if (timeWindowMinutes !== null && !isNaN(slotMinutes) && slotMinutes > 0) return Math.floor(timeWindowMinutes / slotMinutes);
+    return null;
+  }, [timeWindowMinutes, slotMinutes]);
 
-const timeError = useMemo(() => {
-  if (fromMinutes !== null && toMinutes !== null && toMinutes <= fromMinutes) return "Available Time To must be after Available Time From.";
-  return null;
-}, [fromMinutes, toMinutes]);
+  const timeError = useMemo(() => {
+    if (fromMinutes !== null && toMinutes !== null && toMinutes <= fromMinutes) return "Available Time To must be after Available Time From.";
+    return null;
+  }, [fromMinutes, toMinutes]);
 
-const dateError = useMemo(() => {
-  if (form.appointmentFromDate && form.appointmentToDate) {
-    if (new Date(form.appointmentToDate) < new Date(form.appointmentFromDate)) return "Appointment To Date must be on or after From Date.";
-  }
-  return null;
-}, [form.appointmentFromDate, form.appointmentToDate]);
+  const dateError = useMemo(() => {
+    if (form.appointmentFromDate && form.appointmentToDate) {
+      if (new Date(form.appointmentToDate) < new Date(form.appointmentFromDate)) return "Appointment To Date must be on or after From Date.";
+    }
+    return null;
+  }, [form.appointmentFromDate, form.appointmentToDate]);
 
-const toggleDay = (day: Day) => {
-  setForm(prev => ({
-    ...prev,
-    daysAvailable: prev.daysAvailable.includes(day)
-      ? prev.daysAvailable.filter(d => d !== day)
-      : [...prev.daysAvailable, day],
-  }));
-};
+  const toggleDay = (day: Day) => {
+    setForm(prev => ({
+      ...prev,
+      daysAvailable: prev.daysAvailable.includes(day)
+        ? prev.daysAvailable.filter(d => d !== day)
+        : [...prev.daysAvailable, day],
+    }));
+  };
 
-const resetForm = () => {
-  setForm(EMPTY_FORM);
-  setEditingId(null);
-  setSubmitError(null);
-  setSubmitMessage(null);
-};
+  const resetForm = () => {
+    setForm(EMPTY_FORM);
+    setEditingId(null);
+    setSubmitError(null);
+    setSubmitMessage(null);
+  };
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -495,9 +496,9 @@ const resetForm = () => {
                           <div className="flex justify-between gap-2">
                             <span className="text-gray-500 dark:text-gray-400 shrink-0">Date Range</span>
                             <span className="font-medium text-right">
-                              {new Date(form.appointmentFromDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                              {formatDateOnly(form.appointmentFromDate)}
                               {" → "}
-                              {new Date(form.appointmentToDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                              {formatDateOnly(form.appointmentToDate)}
                             </span>
                           </div>
                         )}
@@ -605,79 +606,79 @@ const resetForm = () => {
             </form>
           )}
 
-        {/* Records Table */}
-        {!isShowingForm && (
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-base font-medium text-gray-800 dark:text-white/90">Saved Schedules</h3>
-              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                All consultant doctor schedules stored in the system.
-              </p>
-            </div>
-            {isLoadingRecords ? (
-              <p className="text-sm text-gray-500 dark:text-gray-400">Loading saved records...</p>
-            ) : records.length === 0 ? (
-              <p className="text-sm text-gray-500 dark:text-gray-400">No schedules saved yet.</p>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800">
-                <table className="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-800">
-                  <thead className="bg-gray-50 dark:bg-gray-800/50">
-                    <tr>
-                      {["ID", "Schedule No", "Doctor", "From Date", "To Date", "Time From", "Time To", "Slot (min)", "Days", "Actions"].map(h => (
-                        <th key={h} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 bg-white dark:divide-gray-800 dark:bg-transparent">
-                    {records.map((rec, idx) => {
-                      const daysRaw = rec.days_available ?? rec.daysAvailable;
-                      let daysDisplay = "";
-                      if (Array.isArray(daysRaw)) daysDisplay = daysRaw.join(", ");
-                      else if (typeof daysRaw === "string") {
-                        try { const p = JSON.parse(daysRaw); daysDisplay = Array.isArray(p) ? p.join(", ") : daysRaw; } catch { daysDisplay = daysRaw; }
-                      }
-                      return (
-                        <tr key={String(rec.id ?? idx)} className="hover:bg-gray-50/50 dark:hover:bg-gray-900/30">
-                          <td className="px-4 py-3 text-gray-500">{String(rec.id ?? "-")}</td>
-                          <td className="px-4 py-3">{String(rec.schedule_no ?? rec.scheduleNo ?? "-")}</td>
-                          <td className="px-4 py-3 font-medium">{String(rec.consultant_doctor_name ?? rec.consultantDoctorName ?? "-")}</td>
-                          <td className="px-4 py-3">{String(rec.appointment_from_date ?? rec.appointmentFromDate ?? "-").slice(0, 10)}</td>
-                          <td className="px-4 py-3">{String(rec.appointment_to_date ?? rec.appointmentToDate ?? "-").slice(0, 10)}</td>
-                          <td className="px-4 py-3">{String(rec.available_time_from ?? rec.availableTimeFrom ?? "-")}</td>
-                          <td className="px-4 py-3">{String(rec.available_time_to ?? rec.availableTimeTo ?? "-")}</td>
-                          <td className="px-4 py-3 text-center">{String(rec.time_slot_minutes ?? rec.timeSlotMinutes ?? "-")}</td>
-                          <td className="px-4 py-3 max-w-xs truncate text-xs text-gray-600 dark:text-gray-400">{daysDisplay || "-"}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleEdit(rec)}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-brand-300 text-brand-600 transition hover:bg-brand-50 dark:border-brand-800 dark:text-brand-300 dark:hover:bg-brand-500/10"
-                                title="Edit"
-                              >
-                                <PencilIcon className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(Number(rec.id))}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-300 text-red-600 transition hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-500/10"
-                                title="Delete"
-                              >
-                                <TrashBinIcon className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+          {/* Records Table */}
+          {!isShowingForm && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-base font-medium text-gray-800 dark:text-white/90">Saved Schedules</h3>
+                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  All consultant doctor schedules stored in the system.
+                </p>
               </div>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  </PageLayout>
-);
+              {isLoadingRecords ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">Loading saved records...</p>
+              ) : records.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">No schedules saved yet.</p>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800">
+                  <table className="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-800">
+                    <thead className="bg-gray-50 dark:bg-gray-800/50">
+                      <tr>
+                        {["ID", "Schedule No", "Doctor", "From Date", "To Date", "Time From", "Time To", "Slot (min)", "Days", "Actions"].map(h => (
+                          <th key={h} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 bg-white dark:divide-gray-800 dark:bg-transparent">
+                      {records.map((rec, idx) => {
+                        const daysRaw = rec.days_available ?? rec.daysAvailable;
+                        let daysDisplay = "";
+                        if (Array.isArray(daysRaw)) daysDisplay = daysRaw.join(", ");
+                        else if (typeof daysRaw === "string") {
+                          try { const p = JSON.parse(daysRaw); daysDisplay = Array.isArray(p) ? p.join(", ") : daysRaw; } catch { daysDisplay = daysRaw; }
+                        }
+                        return (
+                          <tr key={String(rec.id ?? idx)} className="hover:bg-gray-50/50 dark:hover:bg-gray-900/30">
+                            <td className="px-4 py-3 text-gray-500">{String(rec.id ?? "-")}</td>
+                            <td className="px-4 py-3">{String(rec.schedule_no ?? rec.scheduleNo ?? "-")}</td>
+                            <td className="px-4 py-3 font-medium">{String(rec.consultant_doctor_name ?? rec.consultantDoctorName ?? "-")}</td>
+                            <td className="px-4 py-3">{String(rec.appointment_from_date ?? rec.appointmentFromDate ?? "-").slice(0, 10)}</td>
+                            <td className="px-4 py-3">{String(rec.appointment_to_date ?? rec.appointmentToDate ?? "-").slice(0, 10)}</td>
+                            <td className="px-4 py-3">{String(rec.available_time_from ?? rec.availableTimeFrom ?? "-")}</td>
+                            <td className="px-4 py-3">{String(rec.available_time_to ?? rec.availableTimeTo ?? "-")}</td>
+                            <td className="px-4 py-3 text-center">{String(rec.time_slot_minutes ?? rec.timeSlotMinutes ?? "-")}</td>
+                            <td className="px-4 py-3 max-w-xs truncate text-xs text-gray-600 dark:text-gray-400">{daysDisplay || "-"}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEdit(rec)}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-brand-300 text-brand-600 transition hover:bg-brand-50 dark:border-brand-800 dark:text-brand-300 dark:hover:bg-brand-500/10"
+                                  title="Edit"
+                                >
+                                  <PencilIcon className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDelete(Number(rec.id))}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-300 text-red-600 transition hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-500/10"
+                                  title="Delete"
+                                >
+                                  <TrashBinIcon className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    </PageLayout>
+  );
 }

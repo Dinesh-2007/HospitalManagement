@@ -12,18 +12,6 @@ const roomPurposeFields: MastersFormField[] = [
     maxLength: 500,
     pattern: "[a-zA-Z\\s]*",
   },
-  { id: "activeFrom", label: "Active From", type: "datetime-local" },
-  {
-    id: "inactiveDateFrom",
-    label: "Inactivate Date From",
-    type: "datetime-local",
-  },
-  {
-    id: "inactiveReason",
-    label: "Inactivate Reason",
-    type: "textarea",
-    fullWidth: true,
-  },
 ];
 
 export default function RoomPurposePage() {

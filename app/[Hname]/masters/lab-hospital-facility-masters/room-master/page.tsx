@@ -94,14 +94,6 @@ export default function RoomMasterPage() {
       { id: "floorName", label: "Floor", type: "text", maxLength: 200 },
       { id: "departmentName", label: "Department", type: "text", maxLength: 200 },
       { id: "wardName", label: "Ward", type: "text", maxLength: 200 },
-      { id: "activeFrom", label: "Active From", type: "datetime-local" },
-      { id: "inactiveDateFrom", label: "Inactivate Date From", type: "datetime-local" },
-      {
-        id: "inactiveReason",
-        label: "Inactivate Reason",
-        type: "textarea",
-        fullWidth: true,
-      },
     ],
     [roomTypeOptions, roomPurposeOptions],
   );

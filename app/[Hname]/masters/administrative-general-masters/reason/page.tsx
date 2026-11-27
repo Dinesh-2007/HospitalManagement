@@ -21,26 +21,6 @@ const reasonFields: MastersFormField[] = [
     maxLength: 120,
     note: "",
   },
-  {
-    id: "activeFrom",
-    label: "Active From",
-    type: "datetime-local",
-    note: "Date Time",
-  },
-  {
-    id: "inactiveDateFrom",
-    label: "Inactive Date From",
-    type: "datetime-local",
-    note: "Date Time",
-  },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    placeholder: "Enter inactive reason",
-    maxLength: 250,
-    fullWidth: true,
-  },
 ];
 
 export default function AdministrativeReasonPage() {

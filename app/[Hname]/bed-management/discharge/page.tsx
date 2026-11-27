@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
+import { FormattedDateTime } from "../../../../components/ui/formatted-date-time";
 import { getCurrentUser } from "../../../../app/actions/user";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
 
@@ -56,7 +57,7 @@ export default function ClinicalDischargePage() {
     if (!hname) return;
     getCurrentUser(hname).then((user) => {
       if (user) setCurrentUser(user);
-    }).catch(() => {});
+    }).catch(() => { });
   }, [hname]);
 
   const loadAdmissions = useCallback(async () => {
@@ -199,11 +200,10 @@ export default function ClinicalDischargePage() {
                         key={adm.id}
                         type="button"
                         onClick={() => setSelectedAdmission(adm)}
-                        className={`w-full rounded-xl border p-4 text-left transition flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
-                          isSelected
+                        className={`w-full rounded-xl border p-4 text-left transition flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${isSelected
                             ? "border-brand-500 bg-brand-50/70 dark:border-brand-500 dark:bg-brand-500/10 shadow-sm"
                             : "border-gray-200 hover:border-brand-300 dark:border-gray-800 dark:hover:border-gray-700"
-                        }`}
+                          }`}
                       >
                         <div>
                           <div className="flex items-center gap-2">
@@ -222,7 +222,7 @@ export default function ClinicalDischargePage() {
                             Length of Stay: ~{days} {days === 1 ? "day" : "days"}
                           </span>
                           <p className="text-xs text-gray-400 mt-1">
-                            Admitted: {new Date(adm.allocated_at).toLocaleDateString()}
+                            Admitted: <FormattedDateTime value={adm.allocated_at} />
                           </p>
                         </div>
                       </button>

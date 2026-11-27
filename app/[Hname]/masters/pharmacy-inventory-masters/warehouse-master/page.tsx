@@ -32,23 +32,6 @@ const warehouseFields: MastersFormField[] = [
     type: "select",
     options: ["Central", "Regional", "Store", "Transit"],
   },
-  {
-    id: "activeFrom",
-    label: "Active From",
-    type: "datetime-local",
-  },
-  {
-    id: "inactiveDateFrom",
-    label: "Inactive Date From",
-    type: "datetime-local",
-  },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    placeholder: "Enter inactive reason",
-    fullWidth: true,
-  },
 ];
 
 export default function WarehouseMasterPage() {

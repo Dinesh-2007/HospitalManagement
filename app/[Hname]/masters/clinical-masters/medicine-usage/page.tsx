@@ -20,19 +20,6 @@ const medicineUsageFields: MastersFormField[] = [
     note: "",
   },
   { id: "remarks", label: "Remarks", type: "textarea", fullWidth: true },
-  { id: "activeFrom", label: "Active From", type: "datetime-local" },
-  {
-    id: "inactiveFrom",
-    label: "Inactive From",
-    type: "datetime-local",
-    note: "Initially it's Empty",
-  },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    fullWidth: true,
-  },
 ];
 
 export default function MedicineUsagePage() {

@@ -148,14 +148,6 @@ export default function ItemMasterPage() {
         type: "display",
         placeholder: "Auto display",
       },
-      { id: "activeFrom", label: "Active From", type: "datetime-local" },
-      { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-      {
-        id: "inactiveReason",
-        label: "Inactive Reason",
-        type: "textarea",
-        fullWidth: true,
-      },
     ],
     [itemCategoryOptions, uomOptions, manufacturerOptions],
   );

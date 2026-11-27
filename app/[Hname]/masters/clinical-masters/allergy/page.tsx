@@ -89,14 +89,6 @@ export default function AllergyPage() {
         options: symptomOptions,
         size: "medium",
       },
-      { id: "activeFrom", label: "Active From", type: "datetime-local" },
-      { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-      {
-        id: "inactiveReason",
-        label: "Inactive Reason",
-        type: "textarea",
-        fullWidth: true,
-      },
     ],
     [hname, symptomOptions]
   );

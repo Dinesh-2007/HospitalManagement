@@ -8,14 +8,6 @@ const wardFields: MastersFormField[] = [
   { id: "description", label: "Description", type: "text", maxLength: 500, pattern: "[a-zA-Z\\s]*" },
   { id: "rate", label: "Rate", type: "number" },
   { id: "remarks", label: "Remarks", type: "textarea", fullWidth: true },
-  { id: "activeFrom", label: "Active From", type: "datetime-local" },
-  { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    fullWidth: true,
-  },
 ];
 
 export default function WardPage() {

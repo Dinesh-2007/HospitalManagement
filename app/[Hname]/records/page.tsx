@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import { getCurrentUserRole } from "../../actions/user";
 import { DatePicker } from "../../../components/date-picker";
+import { FormattedDateTime } from "../../../components/ui/formatted-date-time";
 import { tableNameFromCardTitle } from "../../../lib/master-form-table";
 import { useHospitalCurrency } from "../../../components/context/HospitalCurrencyContext";
 import { apiRequest, fetchBillingHistory, fetchPatientRecords as fetchPatientRecordsApi, tenantApiUrl } from "@/lib/api";
@@ -629,7 +630,7 @@ function DetailPanel({ row, hname, onClose }: DetailPanelProps) {
                                                 <div className="flex flex-wrap items-start justify-between gap-2 border-b border-gray-100 pb-3 dark:border-gray-800">
                                                     <div>
                                                         <h4 className="font-bold text-gray-900 dark:text-white">{bill.invoice_number}</h4>
-                                                        <p className="text-xs text-gray-500">Date: {bill.created_at ? new Date(bill.created_at).toLocaleDateString("en-IN") : "—"}</p>
+                                                        <p className="text-xs text-gray-500">Date: <FormattedDateTime value={bill.created_at} /></p>
                                                     </div>
                                                     <div className="flex gap-2">
                                                         <span className={`px-2 py-0.5 rounded text-xs font-semibold ${bill.billing_type === "Pharmacy"
@@ -946,11 +947,10 @@ export default function RecordsPage() {
                                                             ) : "-"}
                                                         </td>
                                                         <td className="px-5 py-4">
-                                                            <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold uppercase ${
-                                                                row.patient_type === 'IP' 
-                                                                    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300' 
+                                                            <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold uppercase ${row.patient_type === 'IP'
+                                                                    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
                                                                     : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                                                            }`}>
+                                                                }`}>
                                                                 {row.patient_type === "walk-in" ? "OP" : (row.patient_type || "OP")}
                                                             </span>
                                                         </td>
@@ -1036,11 +1036,10 @@ export default function RecordsPage() {
                                                         </td>
                                                         <td className="px-5 py-4 text-gray-600 max-w-[300px] truncate">{row.diagnosisName || "N/A"}</td>
                                                         <td className="px-5 py-4">
-                                                            <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold uppercase ${
-                                                                row.patientType === 'IP' 
-                                                                    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300' 
+                                                            <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold uppercase ${row.patientType === 'IP'
+                                                                    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
                                                                     : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                                                            }`}>
+                                                                }`}>
                                                                 {row.patientType === "walk-in" ? "OP" : (row.patientType || "OP")}
                                                             </span>
                                                         </td>

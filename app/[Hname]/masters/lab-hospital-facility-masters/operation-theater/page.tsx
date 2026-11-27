@@ -8,14 +8,6 @@ const operationTheaterFields: MastersFormField[] = [
   { id: "description", label: "Description", type: "text", maxLength: 500, pattern: "[a-zA-Z\\s]*" },
   { id: "location", label: "Location", type: "text", maxLength: 255 },
   { id: "ratePerDay", label: "Rate Per Day", type: "number" },
-  { id: "activeFrom", label: "Active From", type: "datetime-local" },
-  { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    fullWidth: true,
-  },
 ];
 
 export default function OperationTheaterPage() {

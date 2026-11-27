@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { Country, State, City } from "country-state-city";
 import { validateDateOfBirth } from "../../../lib/date-validation";
+import { formatDateTime } from "../../../lib/date-format";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
@@ -1392,7 +1393,7 @@ export default function CheckInPage() {
                 <span className="font-mono">{checkInResult.patientId}</span>
               </div>
             </div>
-            <p className="text-xs text-gray-500 mt-8">Generated on {new Date().toLocaleString()}</p>
+            <p className="text-xs text-gray-500 mt-8">Generated on {formatDateTime(new Date(), timezone)}</p>
           </div>
         )}
       </div>

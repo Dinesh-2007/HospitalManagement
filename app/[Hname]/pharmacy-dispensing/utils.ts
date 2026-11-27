@@ -113,13 +113,10 @@ export function formatMoney(value: number): string {
   return value.toFixed(2);
 }
 
+import { formatDateOnly } from "@/lib/date-format";
+
 export function formatDate(value?: string | null): string {
-  if (!value) return "—";
-  try {
-    return new Date(value).toLocaleDateString("en-IN");
-  } catch {
-    return value;
-  }
+  return formatDateOnly(value);
 }
 
 export function normalizeText(value: unknown): string {

@@ -12,28 +12,6 @@ const diseaseFields: MastersFormField[] = [
     maxLength: 500,
     fullWidth: true,
   },
-  {
-    id: "standardValueMinimum",
-    label: "Standard Value - Minimum",
-    type: "number",
-    min: 0,
-    size: "small",
-  },
-  {
-    id: "standardValueMaximum",
-    label: "Standard Value - Maximum",
-    type: "number",
-    min: 0,
-    size: "small",
-  },
-  { id: "activeFrom", label: "Active From", type: "datetime-local" },
-  { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    fullWidth: true,
-  },
 ];
 
 export default function DiseasePage() {

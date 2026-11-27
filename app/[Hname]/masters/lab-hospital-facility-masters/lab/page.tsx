@@ -12,14 +12,6 @@ const labFields: MastersFormField[] = [
     maxLength: 500,
     pattern: "[a-zA-Z\\s]*",
   },
-  { id: "activeFrom", label: "Active From", type: "datetime-local" },
-  { id: "inactiveFrom", label: "Inactive From", type: "datetime-local" },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    fullWidth: true,
-  },
 ];
 
 export default function LabPage() {

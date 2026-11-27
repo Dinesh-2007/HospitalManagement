@@ -63,7 +63,7 @@ export default function CarePlanDashboardPage() {
     const params = useParams();
     const hname = params?.Hname as string;
 
-    const { todayDate: tzTodayDate } = useHospitalTimezone();
+    const { todayDate: tzTodayDate, formatDateTime } = useHospitalTimezone();
     const [targetDate, setTargetDate] = useState<string>("");
     const [currentUser, setCurrentUser] = useState<string>("");
 
@@ -376,8 +376,8 @@ export default function CarePlanDashboardPage() {
                                         <div
                                             key={idx}
                                             className={`flex flex-col md:flex-row items-start md:items-center justify-between p-4 rounded-xl border transition gap-4 ${isExecuted
-                                                    ? "border-green-100 bg-green-50/20 dark:border-green-800/20 dark:bg-green-950/5"
-                                                    : "border-gray-200 bg-gray-50/20 dark:border-gray-800 dark:bg-transparent"
+                                                ? "border-green-100 bg-green-50/20 dark:border-green-800/20 dark:bg-green-950/5"
+                                                : "border-gray-200 bg-gray-50/20 dark:border-gray-800 dark:bg-transparent"
                                                 }`}
                                         >
                                             <div className="space-y-1">
@@ -431,7 +431,7 @@ export default function CarePlanDashboardPage() {
                                                                 .join(", ") || "None"}
                                                         </div>
                                                         <div className="text-[10px] text-gray-400">
-                                                            Logged by {plan.execution.executed_by} at {new Date(plan.execution.executed_at).toLocaleTimeString()}
+                                                            Logged by {plan.execution.executed_by} at {formatDateTime(plan.execution.executed_at)}
                                                         </div>
                                                     </div>
                                                 )}

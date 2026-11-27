@@ -80,7 +80,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out).
 - `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`.
 - `components/page-layout.tsx`, `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
-- `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `input-field.tsx`, `label.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.
+- `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `formatted-date-time.tsx`, `input-field.tsx`, `label.tsx`, `multi-select.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.
 - `components/icons/`: React SVG icon components exported via `components/icons/index.tsx` (includes `SettingsIcon`).
 - `components/profile/page.tsx`: Doctor personal & professional profile editor.
 
@@ -92,4 +92,5 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - `lib/currency.ts` & `lib/timezone.ts`: Server-side hospital settings lookup from Main DB (`hospitals`).
 - `lib/phone.ts`: `splitPhoneNumber` and phone normalization helpers.
 - `lib/salutation.ts`: `withSalutation` helper for display names.
+- `lib/date-format.ts`: Client-safe centralized date/time formatting (`formatDateOnly`, `formatDateTime`, `splitDateTimeParts`, `formatTimeOnly`) using each hospital's configured IANA timezone.
 - `lib/date-validation.ts`: DOB & date string validators.

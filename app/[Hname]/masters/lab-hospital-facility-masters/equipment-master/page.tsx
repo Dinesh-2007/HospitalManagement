@@ -29,27 +29,6 @@ const equipmentMasterFields: MastersFormField[] = [
     step: "0.01",
     note: "Number",
   },
-  {
-    id: "activeFrom",
-    label: "Active From",
-    type: "datetime-local",
-    note: "Date Time",
-  },
-  {
-    id: "inactiveDateFrom",
-    label: "Inactive Date From",
-    type: "datetime-local",
-    note: "Date Time",
-  },
-  {
-    id: "inactiveReason",
-    label: "Inactive Reason",
-    type: "textarea",
-    placeholder: "Enter inactive reason",
-    maxLength: 250,
-    note: "Free Text",
-    fullWidth: true,
-  },
 ];
 
 export default function EquipmentMasterPage() {

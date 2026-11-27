@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, PencilIcon, TrashBinIcon } from "./icons";
+import { FormattedDateTime } from "./ui/formatted-date-time";
 import { PAGE_REGISTRY, type PageEntry } from "../lib/page-registry";
 import { useRBAC } from "./context/RBACContext";
 import {
@@ -499,9 +500,7 @@ export function ManageUsersPanel({ hname, onGoToRoles }: ManageUsersPanelProps) 
                             )}
                           </td>
                           <td className="px-4 py-4 text-sm text-gray-500 dark:text-gray-400">
-                            {user.created_at
-                              ? new Date(user.created_at).toLocaleDateString()
-                              : "-"}
+                            <FormattedDateTime value={user.created_at} mode="datetime" multiline />
                           </td>
                           <td className="px-4 py-4">
                             <div className="flex items-center justify-end gap-2">
@@ -538,11 +537,10 @@ export function ManageUsersPanel({ hname, onGoToRoles }: ManageUsersPanelProps) 
                                       void openOverrides(user);
                                     }
                                   }}
-                                  className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-medium transition ${
-                                    overrideUserId === user.id
+                                  className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-medium transition ${overrideUserId === user.id
                                       ? "border-brand-500 bg-brand-500 text-white"
                                       : "border-brand-200 bg-brand-50 text-brand-600 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-900/20 dark:text-brand-400"
-                                  }`}
+                                    }`}
                                 >
                                   <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
@@ -628,11 +626,10 @@ export function ManageUsersPanel({ hname, onGoToRoles }: ManageUsersPanelProps) 
                             className="h-4 w-4 rounded border-gray-300 text-brand-500 focus:ring-brand-500"
                           />
                           <span
-                            className={`text-sm ${
-                              isDenied
+                            className={`text-sm ${isDenied
                                 ? "text-red-500 line-through dark:text-red-400"
                                 : "text-gray-700 dark:text-gray-300"
-                            }`}
+                              }`}
                           >
                             {page.label}
                           </span>

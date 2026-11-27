@@ -3,6 +3,12 @@
 import type React from "react";
 import { createContext, useContext, useEffect, useState } from "react";
 import { fetchHospitalTimezone } from "@/lib/api";
+import {
+  DEFAULT_HOSPITAL_TIMEZONE,
+  formatDateOnly as formatDateOnlyUtil,
+  formatDateTime as formatDateTimeUtil,
+  splitDateTimeParts as splitDateTimePartsUtil,
+} from "@/lib/date-format";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -19,6 +25,12 @@ type TimezoneContextType = {
   country: string;
   /** Whether the timezone has been loaded from the server */
   isLoaded: boolean;
+  /** Formats a timestamp in the hospital's timezone as "27 Nov 2026, 03:40 PM" */
+  formatDateTime: (value: unknown) => string;
+  /** Formats a date-only value as "27 Nov 2026" without timezone conversion */
+  formatDateOnly: (value: unknown) => string;
+  /** Splits a timestamp into `{ date, time }` in the hospital's timezone */
+  splitDateTimeParts: (value: unknown) => { date: string; time: string } | null;
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -48,6 +60,9 @@ const HospitalTimezoneContext = createContext<TimezoneContextType>({
   todayDate: computeTodayInTimezone(DEFAULT_TIMEZONE),
   country: "India",
   isLoaded: false,
+  formatDateTime: (value) => formatDateTimeUtil(value, DEFAULT_HOSPITAL_TIMEZONE),
+  formatDateOnly: (value) => formatDateOnlyUtil(value),
+  splitDateTimeParts: (value) => splitDateTimePartsUtil(value, DEFAULT_HOSPITAL_TIMEZONE),
 });
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
@@ -84,10 +99,20 @@ export function HospitalTimezoneProvider({ hname, children }: ProviderProps) {
   }, [hname]);
 
   return (
-    <HospitalTimezoneContext.Provider value={{ timezone, todayDate, country, isLoaded }}>
-      {children}
-    </HospitalTimezoneContext.Provider>
-  );
+      <HospitalTimezoneContext.Provider
+        value={{
+          timezone,
+          todayDate,
+          country,
+          isLoaded,
+          formatDateTime: (value) => formatDateTimeUtil(value, timezone),
+          formatDateOnly: (value) => formatDateOnlyUtil(value),
+          splitDateTimeParts: (value) => splitDateTimePartsUtil(value, timezone),
+        }}
+      >
+        {children}
+      </HospitalTimezoneContext.Provider>
+      );
 }
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
@@ -96,9 +121,9 @@ export function HospitalTimezoneProvider({ hname, children }: ProviderProps) {
  * Returns the hospital's timezone and today's date.
  *
  * @example
- * const { todayDate, timezone } = useHospitalTimezone();
- * // todayDate: "2026-07-09" (in hospital local time)
- */
-export function useHospitalTimezone(): TimezoneContextType {
+ * const {todayDate, timezone} = useHospitalTimezone();
+      * // todayDate: "2026-07-09" (in hospital local time)
+      */
+      export function useHospitalTimezone(): TimezoneContextType {
   return useContext(HospitalTimezoneContext);
 }

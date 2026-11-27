@@ -18,6 +18,10 @@ import { PhoneInputField } from "./ui/phone-input";
 import { comparePhoneNumbers } from "../lib/phone";
 import { validateDateOfBirth } from "../lib/date-validation";
 import { DatePicker } from "./date-picker";
+import { MultiSelect } from "./ui/multi-select";
+import { FormattedDateTime } from "./ui/formatted-date-time";
+import { useHospitalTimezone } from "./context/HospitalTimezoneContext";
+import { isDateOnlyString, isTimestampString } from "../lib/date-format";
 
 const HIDDEN_FIELD_NOTES = new Set([
   "character",
@@ -216,6 +220,7 @@ export function MastersFormPage({
   const tableName = tableNameFromCardTitle(cardTitle);
   const params = useParams();
   const hname = decodeURIComponent((params?.Hname as string) ?? "");
+  const { formatDateTime, formatDateOnly } = useHospitalTimezone();
 
   const loadRecords = useCallback(async (options?: { silent?: boolean }) => {
     if (!hname) return;
@@ -400,16 +405,16 @@ export function MastersFormPage({
       const wasEditing = editingRecordId !== null;
       const saved = editingRecordId
         ? await updateFormRow<SavedRecord>(hname, tableName, {
-            id: editingRecordId,
-            cardTitle,
-            fields: apiFields,
-            values,
-          })
+          id: editingRecordId,
+          cardTitle,
+          fields: apiFields,
+          values,
+        })
         : await createFormRow<SavedRecord>(hname, tableName, {
-            cardTitle,
-            fields: apiFields,
-            values,
-          });
+          cardTitle,
+          fields: apiFields,
+          values,
+        });
 
       if (saved?.row) {
         const savedRow = saved.row;
@@ -474,21 +479,21 @@ export function MastersFormPage({
     const query = filterQuery.trim().toLowerCase();
     const filtered = query
       ? records.filter((record) => {
-          const colsToCheck =
-            filterColumn !== "all" && recordColumns.includes(filterColumn)
-              ? [filterColumn]
-              : recordColumns;
-          return colsToCheck.some((col) => {
-            const val = record[col];
-            if (val === null || val === undefined) return false;
-            const text = Array.isArray(val)
-              ? val.join(", ")
-              : typeof val === "object"
-                ? JSON.stringify(val)
-                : String(val);
-            return text.toLowerCase().includes(query);
-          });
-        })
+        const colsToCheck =
+          filterColumn !== "all" && recordColumns.includes(filterColumn)
+            ? [filterColumn]
+            : recordColumns;
+        return colsToCheck.some((col) => {
+          const val = record[col];
+          if (val === null || val === undefined) return false;
+          const text = Array.isArray(val)
+            ? val.join(", ")
+            : typeof val === "object"
+              ? JSON.stringify(val)
+              : String(val);
+          return text.toLowerCase().includes(query);
+        });
+      })
       : records;
 
     const dir = sortDirection === "asc" ? 1 : -1;
@@ -621,6 +626,12 @@ export function MastersFormPage({
                           if (Array.isArray(val)) {
                             return val.filter(Boolean).join(", ") || "—";
                           }
+                          if (field.type === "datetime-local") {
+                            return formatDateTime(val);
+                          }
+                          if (field.type === "date") {
+                            return formatDateOnly(val);
+                          }
                           return val || "—";
                         })()}
                       </div>
@@ -642,25 +653,13 @@ export function MastersFormPage({
                         ))}
                       </select>
                     ) : field.type === "multiselect" ? (
-                      <select
+                      <MultiSelect
                         id={field.id}
-                        name={field.id}
-                        multiple
-                        value={Array.isArray(formValues[field.id]) ? formValues[field.id] : []}
-                        onChange={(e) =>
-                          updateFieldValue(
-                            field,
-                            Array.from(e.target.selectedOptions, (option) => option.value),
-                          )
-                        }
-                        className="min-h-28 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:focus:border-brand-800"
-                      >
-                        {(field.options ?? []).map((option) => (
-                          <option key={option} value={option}>
-                            {option}
-                          </option>
-                        ))}
-                      </select>
+                        options={field.options ?? []}
+                        value={Array.isArray(fieldVal) ? fieldVal : []}
+                        onChange={(nextValues) => updateFieldValue(field, nextValues)}
+                        placeholder={field.placeholder ?? `Select ${field.label}`}
+                      />
                     ) : field.type === "checkbox" ? (
                       <div className="space-y-2">
                         {(field.options ?? []).map((option) => (
@@ -756,8 +755,8 @@ export function MastersFormPage({
                           updateFieldValue(field, val);
                         }}
                         className={`h-11 w-full rounded-lg border bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:outline-hidden focus:ring-3 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30 ${hasError
-                            ? "border-red-500 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500"
-                            : "border-gray-300 focus:border-brand-300 focus:ring-brand-500/10 dark:border-gray-700 dark:focus:border-brand-800"
+                          ? "border-red-500 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500"
+                          : "border-gray-300 focus:border-brand-300 focus:ring-brand-500/10 dark:border-gray-700 dark:focus:border-brand-800"
                           }`}
                       />
                     )}
@@ -884,11 +883,10 @@ export function MastersFormPage({
                   <button
                     type="button"
                     onClick={() => setShowFilterBar((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                      showFilterBar || hasActiveFilter
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${showFilterBar || hasActiveFilter
                         ? "border-brand-500 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-500/10 dark:text-brand-300"
                         : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-white/5"
-                    }`}
+                      }`}
                   >
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
@@ -1036,6 +1034,53 @@ export function MastersFormPage({
                       <tr key={`${String(record.id ?? index)}-${index}`}>
                         {recordColumns.map((column) => {
                           const value = record[column];
+                          const matchedField = fields.find(
+                            (f) => f.id === column || columnNameFromFieldId(f.id) === column,
+                          );
+                          const isDateOnlyColumn = matchedField?.type === "date" || isDateOnlyString(value);
+                          const isDateTimeColumn =
+                            matchedField?.type === "datetime-local" ||
+                            column === "created_at" ||
+                            column === "updated_at" ||
+                            column === "active_from" ||
+                            column === "inactive_from" ||
+                            column === "inactive_date_from" ||
+                            column.endsWith("_at") ||
+                            isTimestampString(value);
+
+                          if (value === null || value === undefined || value === "") {
+                            return (
+                              <td
+                                key={`${index}-${column}`}
+                                className="px-4 py-3 text-gray-700 dark:text-gray-300"
+                              >
+                                —
+                              </td>
+                            );
+                          }
+
+                          if (isDateOnlyColumn && !isDateTimeColumn) {
+                            return (
+                              <td
+                                key={`${index}-${column}`}
+                                className="px-4 py-3 whitespace-nowrap text-gray-700 dark:text-gray-300"
+                              >
+                                <FormattedDateTime value={value} mode="date" />
+                              </td>
+                            );
+                          }
+
+                          if (isDateTimeColumn) {
+                            return (
+                              <td
+                                key={`${index}-${column}`}
+                                className="px-4 py-3 text-gray-700 dark:text-gray-300"
+                              >
+                                <FormattedDateTime value={value} mode="datetime" multiline />
+                              </td>
+                            );
+                          }
+
                           const displayValue = Array.isArray(value)
                             ? value.join(", ")
                             : typeof value === "object" && value !== null
@@ -1050,8 +1095,8 @@ export function MastersFormPage({
                               {displayValue === null ||
                                 displayValue === undefined ||
                                 displayValue === ""
-                                ? "-"
-                                : String(displayValue)}
+                                  ? "—"
+                                  : String(displayValue)}
                             </td>
                           );
                         })}

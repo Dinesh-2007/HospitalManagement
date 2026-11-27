@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
+import { FormattedDateTime } from "../../../components/ui/formatted-date-time";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import {
@@ -819,7 +820,7 @@ export default function PharmacyDispensingPage() {
                                     {bill.token_number || "—"}
                                   </td>
                                   <td className="px-2.5 py-2 text-slate-600 dark:text-gray-300">
-                                    {bill.created_at ? new Date(bill.created_at).toLocaleDateString("en-IN") : "—"}
+                                    <FormattedDateTime value={bill.created_at} mode="datetime" multiline />
                                   </td>
                                   <td className="px-2.5 py-2 text-slate-600 dark:text-gray-300">
                                     {bill.payment_status || "—"}
@@ -1173,9 +1174,9 @@ export default function PharmacyDispensingPage() {
                 ) : (() => {
                   const filteredBills = billsDateFilter
                     ? dispensingBills.filter((bill) => {
-                        if (!bill.created_at) return false;
-                        return new Date(bill.created_at).toISOString().slice(0, 10) === billsDateFilter;
-                      })
+                      if (!bill.created_at) return false;
+                      return new Date(bill.created_at).toISOString().slice(0, 10) === billsDateFilter;
+                    })
                     : dispensingBills;
                   return filteredBills.length === 0 ? (
                     <p className="py-8 text-center text-sm text-slate-500 dark:text-gray-400">

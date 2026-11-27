@@ -73,23 +73,6 @@ const patientTypeFields: MastersFormField[] = [
     type: "select",
     options: ["Medical Director", "Admin Manager", "Finance Manager"],
   },
-  {
-    id: "activeFrom",
-    label: "Active From",
-    type: "datetime-local",
-  },
-  {
-    id: "inactiveFrom",
-    label: "Inactivate From",
-    type: "datetime-local",
-  },
-  {
-    id: "inactiveReason",
-    label: "Inactivate Reason",
-    type: "textarea",
-    placeholder: "Enter reason if the type is inactive",
-    fullWidth: true,
-  },
 ];
 
 export default function PatientTypePage() {

@@ -5,6 +5,7 @@ import { Country, State, City } from "country-state-city";
 import { useParams } from "next/navigation";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
 import { PhoneInputField } from "../../../components/ui/phone-input";
+import { FormattedDateTime } from "../../../components/ui/formatted-date-time";
 import { validateDateOfBirth } from "../../../lib/date-validation";
 import { patientSignIn, updatePatient } from "@/lib/api";
 
@@ -245,8 +246,8 @@ export default function PatientProfilePage() {
               <h2 className="text-2xl font-bold text-gray-900 dark:text-white">{patientData.patientName}</h2>
               <p className="text-sm text-gray-500">
                 {originalData.activeFrom
-                  ? `Member since ${new Date(originalData.activeFrom).toLocaleDateString()}`
-                  : "Patient Member"}
+                    ? <>Member since <FormattedDateTime value={originalData.activeFrom} /></>
+                    : "Patient Member"}
               </p>
             </div>
           </div>
@@ -264,8 +265,8 @@ export default function PatientProfilePage() {
               setError(null);
             }}
             className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-all active:scale-95 shadow-md ${isEditing
-                ? "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
-                : "bg-brand-500 text-white hover:bg-brand-600 shadow-brand-500/30"
+              ? "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
+              : "bg-brand-500 text-white hover:bg-brand-600 shadow-brand-500/30"
               }`}
           >
             {isEditing ? (
@@ -349,7 +350,7 @@ export default function PatientProfilePage() {
                 <div>
                   <label className={labelCls}>Mobile Number</label>
                   <div className="pointer-events-none opacity-70">
-                    <PhoneInputField value={patientData.mobile} onChange={() => {}} />
+                    <PhoneInputField value={patientData.mobile} onChange={() => { }} />
                   </div>
                 </div>
                 <div>
