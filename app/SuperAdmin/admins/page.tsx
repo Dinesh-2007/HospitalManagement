@@ -115,171 +115,174 @@ export default function SuperAdminsPage() {
 
   return (
     <SuperAdminShell>
-      <div className="min-h-screen bg-slate-950 px-6 py-8">
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold text-white">Super Admins</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Manage platform administrator accounts and rotate your password.
-          </p>
-        </div>
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Super Admins</h1>
+                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  Manage platform administrator accounts and rotate your password.
+                </p>
+              </div>
 
-        {message && (
-          <div className="mb-6 rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3 text-sm text-green-400">
-            {message}
-          </div>
+              {message && (
+                  <div className="rounded-xl border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-700 dark:border-success-800/40 dark:bg-success-900/20 dark:text-success-300">
+                    {message}
+                  </div>
         )}
-        {error && (
-          <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-            {error}
-          </div>
+                  {error && (
+                      <div className="rounded-xl border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700 dark:border-error-800/40 dark:bg-error-900/20 dark:text-error-300">
+                        {error}
+                      </div>
         )}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <form
-            onSubmit={handleCreate}
-            className="rounded-2xl border border-white/10 bg-white/[0.03] p-6"
-          >
-            <h2 className="mb-4 text-base font-semibold text-white">
-              Add Super Admin
-            </h2>
-            <div className="space-y-4">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-400">
-                  Username
-                </label>
-                <input
-                  type="text"
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="ops@hsms.io"
-                  required
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-400">
-                  Password (min. 8 characters)
-                </label>
-                <input
-                  type="password"
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isCreating}
-                className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
-              >
-                {isCreating ? "Creating..." : "Create Admin"}
-              </button>
-            </div>
-          </form>
+                      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                        {/* Add Super Admin Card */}
+                        <form
+                          onSubmit={handleCreate}
+                          className="rounded-2xl border border-gray-200 bg-white p-6 shadow-theme-xs dark:border-gray-800 dark:bg-gray-800"
+                        >
+                            <h2 className="mb-4 text-base font-semibold text-gray-900 dark:text-white">
+                              Add Super Admin
+                            </h2>
+                            <div className="space-y-4">
+                              <div>
+                                  <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                                    Username
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={newUsername}
+                                    onChange={(e) => setNewUsername(e.target.value)}
+                                    placeholder="ops@hsms.io"
+                                    required
+                                    className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+                                  />
+                              </div>
+                              <div>
+                                  <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                                    Password (min. 8 characters)
+                                  </label>
+                                  <input
+                                    type="password"
+                                    minLength={8}
+                                    value={newPassword}
+                                    onChange={(e) => setNewPassword(e.target.value)}
+                                    placeholder="••••••••"
+                                    required
+                                    className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+                                  />
+                              </div>
+                              <button
+                                type="submit"
+                                disabled={isCreating}
+                                className="rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-theme-xs transition hover:bg-brand-600 disabled:opacity-50"
+                              >
+                                {isCreating ? "Creating..." : "Create Admin"}
+                              </button>
+                            </div>
+                        </form>
 
-          <form
-            onSubmit={handleChangePassword}
-            className="rounded-2xl border border-white/10 bg-white/[0.03] p-6"
-          >
-            <h2 className="mb-4 text-base font-semibold text-white">
-              Change My Password
-            </h2>
-            <div className="space-y-4">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-400">
-                  Current Password
-                </label>
-                <input
-                  type="password"
-                  value={currentPw}
-                  onChange={(e) => setCurrentPw(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-400">
-                  New Password (min. 8 characters)
-                </label>
-                <input
-                  type="password"
-                  minLength={8}
-                  value={nextPw}
-                  onChange={(e) => setNextPw(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isChangingPw}
-                className="rounded-xl border border-violet-500/40 bg-violet-500/15 px-4 py-2 text-sm font-semibold text-violet-300 transition hover:bg-violet-500/25 disabled:opacity-50"
-              >
-                {isChangingPw ? "Updating..." : "Update Password"}
-              </button>
-            </div>
-          </form>
-        </div>
+                        {/* Change My Password Card */}
+                        <form
+                          onSubmit={handleChangePassword}
+                          className="rounded-2xl border border-gray-200 bg-white p-6 shadow-theme-xs dark:border-gray-800 dark:bg-gray-800"
+                        >
+                            <h2 className="mb-4 text-base font-semibold text-gray-900 dark:text-white">
+                              Change My Password
+                            </h2>
+                            <div className="space-y-4">
+                              <div>
+                                  <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                                    Current Password
+                                  </label>
+                                  <input
+                                    type="password"
+                                    value={currentPw}
+                                    onChange={(e) => setCurrentPw(e.target.value)}
+                                    placeholder="••••••••"
+                                    required
+                                    className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+                                  />
+                              </div>
+                              <div>
+                                  <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                                    New Password (min. 8 characters)
+                                  </label>
+                                  <input
+                                    type="password"
+                                    minLength={8}
+                                    value={nextPw}
+                                    onChange={(e) => setNextPw(e.target.value)}
+                                    placeholder="••••••••"
+                                    required
+                                    className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+                                  />
+                              </div>
+                              <button
+                                type="submit"
+                                disabled={isChangingPw}
+                                className="rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-theme-xs transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 disabled:opacity-50"
+                              >
+                                {isChangingPw ? "Updating..." : "Update Password"}
+                              </button>
+                            </div>
+                        </form>
+                      </div>
 
-        <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03]">
-          <div className="border-b border-white/10 px-5 py-4">
-            <h2 className="text-base font-semibold text-white">
-              Active Super Admin Accounts
-            </h2>
-          </div>
+                            {/* Active Super Admin Accounts List */}
+                            <div className="rounded-2xl border border-gray-200 bg-white shadow-theme-xs dark:border-gray-800 dark:bg-gray-800 overflow-hidden">
+                              <div className="border-b border-gray-100 dark:border-gray-700/60 px-5 py-4">
+                                <h2 className="text-base font-semibold text-gray-900 dark:text-white">
+                                  Active Super Admin Accounts
+                                </h2>
+                              </div>
 
-          {isLoading ? (
-            <div className="space-y-2 p-5">
-              {[1, 2].map((i) => (
-                <div key={i} className="h-12 animate-pulse rounded-xl bg-white/5" />
-              ))}
-            </div>
-          ) : (
-            <div className="divide-y divide-white/5">
-              {admins.map((admin) => {
-                const isSelf = admin.username === currentUsername;
-                return (
-                  <div
-                    key={admin.id}
-                    className="flex items-center justify-between px-5 py-3.5"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-white">
-                          {admin.username}
-                        </span>
-                        {isSelf && (
-                          <span className="rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-300">
+                              {isLoading ? (
+                                <div className="space-y-2 p-5">
+                                  {[1, 2].map((i) => (
+                <div key={i} className="h-12 animate-pulse rounded-xl bg-gray-100 dark:bg-gray-700" />
+                                  ))}
+                                </div>
+                              ) : (
+                                  <div className="divide-y divide-gray-100 dark:divide-gray-700/60">
+                                    {admins.map((admin) => {
+                                      const isSelf = admin.username === currentUsername;
+                                      return (
+                                        <div
+                                          key={admin.id}
+                                          className="flex items-center justify-between px-5 py-4"
+                                        >
+                                          <div>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-sm font-medium text-gray-900 dark:text-white">
+                                                  {admin.username}
+                                                </span>
+                                                {isSelf && (
+                          <span className="rounded-full bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:bg-brand-500/15 dark:border-brand-500/20 dark:text-brand-400">
                             You
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-500">
+                      <div className="text-xs text-gray-500 dark:text-gray-400">
                         Created {new Date(admin.created_at).toLocaleDateString()}
                       </div>
                     </div>
 
                     {!isSelf && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(admin)}
-                        className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                );
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => void handleDelete(admin)}
+                                                    className="rounded-lg border border-error-200 px-3 py-1.5 text-xs font-medium text-error-600 transition hover:bg-error-50 dark:border-error-800/40 dark:text-error-400 dark:hover:bg-error-900/20"
+                                                  >
+                                                    Remove
+                                                  </button>
+                                                )}
+                                            </div>
+                                            );
               })}
-            </div>
+                                          </div>
           )}
-        </div>
+                                        </div>
       </div>
-    </SuperAdminShell>
-  );
+                                </SuperAdminShell>
+                              );
 }
