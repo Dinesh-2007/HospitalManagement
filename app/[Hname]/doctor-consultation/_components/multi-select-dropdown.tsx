@@ -7,11 +7,13 @@ export function MultiSelectDropdown({
   value,
   onChange,
   placeholder = "Select...",
+  disabled = false,
 }: {
   options: string[];
   value: string;
   onChange: (val: string) => void;
   placeholder?: string;
+  disabled?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -34,6 +36,7 @@ export function MultiSelectDropdown({
   if (!Array.isArray(selected)) selected = [];
 
   const toggle = (opt: string) => {
+    if (disabled) return;
     const newSelected = selected.includes(opt)
       ? selected.filter((o) => o !== opt)
       : [...selected, opt];
@@ -42,6 +45,7 @@ export function MultiSelectDropdown({
 
   const removeSelected = (e: React.MouseEvent, opt: string) => {
     e.stopPropagation();
+    if (disabled) return;
     onChange(JSON.stringify(selected.filter((o) => o !== opt)));
   };
 
@@ -65,8 +69,11 @@ export function MultiSelectDropdown({
   return (
     <div className="relative" ref={dropdownRef}>
       <div
-        onClick={() => setIsOpen(!isOpen)}
-        className="min-h-10 w-full cursor-pointer rounded-lg border border-gray-300 bg-transparent px-3 py-1.5 text-sm focus-within:border-brand-500 focus-within:ring-1 focus-within:ring-brand-500 dark:border-gray-700 dark:bg-gray-900 flex flex-wrap items-center gap-1.5 justify-between"
+        onClick={() => { if (!disabled) setIsOpen(!isOpen); }}
+        className={`min-h-10 w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm flex flex-wrap items-center gap-1.5 justify-between ${disabled
+            ? "bg-gray-50 text-gray-500 cursor-not-allowed dark:border-gray-800 dark:bg-gray-900/50 dark:text-gray-400"
+            : "bg-transparent cursor-pointer focus-within:border-brand-500 focus-within:ring-1 focus-within:ring-brand-500 dark:border-gray-700 dark:bg-gray-900"
+          }`}
       >
         <div className="flex flex-wrap gap-1.5 items-center flex-1">
           {selected.length === 0 ? (
@@ -80,13 +87,15 @@ export function MultiSelectDropdown({
                 className="inline-flex items-center gap-1 rounded bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"
               >
                 {opt}
-                <button
-                  type="button"
-                  onClick={(e) => removeSelected(e, opt)}
-                  className="hover:text-brand-950 dark:hover:text-brand-100 font-bold"
-                >
-                  &times;
-                </button>
+                {!disabled && (
+                  <button
+                    type="button"
+                    onClick={(e) => removeSelected(e, opt)}
+                    className="hover:text-brand-950 dark:hover:text-brand-100 font-bold"
+                  >
+                    &times;
+                  </button>
+                )}
               </span>
             ))
           )}
@@ -137,7 +146,7 @@ export function MultiSelectDropdown({
                     <input
                       type="checkbox"
                       checked={isChecked}
-                      onChange={() => {}}
+                      onChange={() => { }}
                       className="h-4 w-4 rounded border-gray-300 text-brand-500 focus:ring-brand-500 dark:border-gray-600 dark:bg-gray-800 dark:checked:bg-brand-500"
                     />
                     <span className="text-gray-700 dark:text-gray-300">

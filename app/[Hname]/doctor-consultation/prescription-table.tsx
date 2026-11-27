@@ -14,17 +14,29 @@ type Medicine = {
   strength: string;
   uom: string;
   stock: number;
+  price?: number;
 };
 
 type ItemMasterRow = {
   id?: number | string | null;
   item_code?: string | null;
+  itemCode?: string | null;
   item_name?: string | null;
+  itemName?: string | null;
   item_category?: string | null;
+  itemCategory?: string | null;
   purchase_uom?: string | null;
+  purchaseUom?: string | null;
   sale_uom?: string | null;
+  saleUom?: string | null;
   medicine_combination?: string | null;
+  medicineCombination?: string | null;
   current_stock?: number | string | null;
+  currentStock?: number | string | null;
+  sales_price?: number | string | null;
+  salesPrice?: number | string | null;
+  last_purchase_price?: number | string | null;
+  lastPurchasePrice?: number | string | null;
 };
 
 type PrescriptionRow = {
@@ -53,6 +65,8 @@ type SerializedPrescriptionLine = {
   foodTiming: string;
   days: string;
   totalQty: string;
+  price?: number;
+  salesPrice?: number;
 };
 
 type PrescriptionTableProps = {
@@ -61,6 +75,7 @@ type PrescriptionTableProps = {
   isSended?: boolean;
   onSendToPharmacy?: () => void;
   isSubmitting?: boolean;
+  readOnly?: boolean;
 };
 
 const DEFAULT_FOOD_TIMING = "After Food";
@@ -163,6 +178,8 @@ function serializeRows(rows: PrescriptionRow[]): string {
     foodTiming: row.foodTiming,
     days: row.days,
     totalQty: row.totalQty,
+    price: row.medicine.price || 0,
+    salesPrice: row.medicine.price || 0,
   }));
   return JSON.stringify(serializedRows);
 }
@@ -177,19 +194,19 @@ function parseRows(value?: string): PrescriptionRow[] {
       const line = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {};
       const schedule =
         typeof line.morning === "boolean" ||
-        typeof line.afternoon === "boolean" ||
-        typeof line.night === "boolean"
+          typeof line.afternoon === "boolean" ||
+          typeof line.night === "boolean"
           ? {
-              morning: Boolean(line.morning),
-              afternoon: Boolean(line.afternoon),
-              night: Boolean(line.night),
-            }
+            morning: Boolean(line.morning),
+            afternoon: Boolean(line.afternoon),
+            night: Boolean(line.night),
+          }
           : typeof line.frequency === "string" && /^[01]{3}$/.test(line.frequency)
             ? {
-                morning: line.frequency[0] === "1",
-                afternoon: line.frequency[1] === "1",
-                night: line.frequency[2] === "1",
-              }
+              morning: line.frequency[0] === "1",
+              afternoon: line.frequency[1] === "1",
+              night: line.frequency[2] === "1",
+            }
             : buildEmptySchedule();
 
       const daysVal = typeof line.days === "string" ? line.days : (line.days ? String(line.days) : "");
@@ -197,6 +214,9 @@ function parseRows(value?: string): PrescriptionRow[] {
         typeof line.totalQty === "string"
           ? line.totalQty
           : (line.totalQty ? String(line.totalQty) : calculateTotalQty(schedule, daysVal));
+
+      const rawPrice = Number(line.price ?? line.salesPrice ?? line.perUnitPrice ?? 0);
+      const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
 
       return {
         id: crypto.randomUUID(),
@@ -217,6 +237,7 @@ function parseRows(value?: string): PrescriptionRow[] {
                 : "",
           strength: typeof line.strength === "string" ? line.strength : "",
           uom: typeof line.uom === "string" ? line.uom : "",
+          price,
         },
         schedule,
         foodTiming:
@@ -273,10 +294,12 @@ export function PrescriptionTable({
   isSended = false,
   onSendToPharmacy,
   isSubmitting = false,
+  readOnly = false,
 }: PrescriptionTableProps) {
   const params = useParams();
   const hname = params?.Hname as string;
   const [rows, setRows] = useState<PrescriptionRow[]>(() => parseRows(value));
+  const prevValueRef = useRef(value);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [medicineTypeOptions, setMedicineTypeOptions] = useState<string[]>(FALLBACK_MEDICINE_TYPE_OPTIONS);
   const [uomOptions, setUomOptions] = useState<string[]>(FALLBACK_UOM_OPTIONS);
@@ -292,189 +315,214 @@ export function PrescriptionTable({
   const [showMedicineSuggestions, setShowMedicineSuggestions] = useState(false);
   const autocompleteContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync rows if external value changes (e.g. consultation loaded)
+  // Sync rows if external value changes (e.g. consultation loaded, reset, switching patients)
   useEffect(() => {
-    if (!value) return;
-    const t = window.setTimeout(() => {
-      const parsed = parseRows(value);
-      if (parsed.length > 0 && rows.length === 0) {
-        setRows(parsed);
-      }
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [value, rows.length]);
+  if (value !== prevValueRef.current) {
+    prevValueRef.current = value;
+    setRows(parseRows(value));
+  }
+}, [value]);
 
-  // Load medicines, Item Category (Medicine Type), and Item UOM from Masters
-  useEffect(() => {
-    let isMounted = true;
+const updateRows = (newRows: PrescriptionRow[]) => {
+  setRows(newRows);
+  const serialized = serializeRows(newRows);
+  prevValueRef.current = serialized;
+  onChange?.(serialized);
+};
 
-    async function loadData() {
-      if (!hname) return;
-      setIsLoadingMedicines(true);
+// Load medicines, Item Category (Medicine Type), and Item UOM from Masters
+useEffect(() => {
+  let isMounted = true;
 
-      try {
-        const [rowsList, catRows, uomRows] = await Promise.all([
-          // 1. Medicines
-          fetchFormRows<ItemMasterRow>(hname, "item_master_medicine").catch(() => null),
-          // 2. Item Category (/masters/pharmacy-inventory-masters/item-category)
-          fetchFormRows<Record<string, unknown>>(hname, "item_category_master").catch(() => null),
-          // 3. Item UOM (/masters/pharmacy-inventory-masters/item-uom)
-          fetchFormRows<Record<string, unknown>>(hname, "uom_master").catch(() => null),
-        ]);
+  async function loadData() {
+    if (!hname) return;
+    setIsLoadingMedicines(true);
 
-        let loadedMedicines: Medicine[] = [];
+    try {
+      const [rowsList, catRows, uomRows] = await Promise.all([
+        // 1. Medicines
+        fetchFormRows<ItemMasterRow>(hname, "item_master_medicine").catch(() => null),
+        // 2. Item Category (/masters/pharmacy-inventory-masters/item-category)
+        fetchFormRows<Record<string, unknown>>(hname, "item_category_master").catch(() => null),
+        // 3. Item UOM (/masters/pharmacy-inventory-masters/item-uom)
+        fetchFormRows<Record<string, unknown>>(hname, "uom_master").catch(() => null),
+      ]);
 
-        if (rowsList) {
-          loadedMedicines = rowsList
-            .map((row, index) => {
-              const code = String(row.item_code ?? "").trim();
-              const name = String(row.item_name ?? "").trim();
+      let loadedMedicines: Medicine[] = [];
+
+      if (rowsList) {
+        loadedMedicines = rowsList
+            .map((row, index): Medicine | null => {
+              const code = String(row.item_code ?? row.itemCode ?? "").trim();
+              const name = String(row.item_name ?? row.itemName ?? "").trim();
               if (!name) return null;
+
+              const rawPrice = Number(
+                row.sales_price ??
+                row.salesPrice ??
+                row.last_purchase_price ??
+                row.lastPurchasePrice ??
+                0
+              );
+              const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
 
               return {
                 id: String((row.id ?? code) || `med-${index}`),
                 code,
                 name,
-                genericName: String(row.medicine_combination ?? "").trim(),
-                type: String(row.item_category ?? "").trim() || "Tablet",
+                genericName: String(row.medicine_combination ?? row.medicineCombination ?? "").trim(),
+                type: String(row.item_category ?? row.itemCategory ?? "").trim() || "Tablet",
                 strength: "",
-                uom: String(row.sale_uom ?? row.purchase_uom ?? "").trim() || "Tabs",
-                stock: Number(row.current_stock ?? 0) || 0,
-              } satisfies Medicine;
-            })
-            .filter((m): m is Medicine => m !== null);
+              uom: String(row.sale_uom ?? row.purchase_uom ?? row.saleUom ?? row.purchaseUom ?? "").trim() || "Tabs",
+                stock: Number(row.current_stock ?? row.currentStock ?? 0) || 0,
+                  price,
+              };
+          })
+          .filter((m): m is Medicine => m !== null);
 
-          if (isMounted) {
-            setMedicines(loadedMedicines);
-          }
-        }
-
-        // Process Item Category (Medicine Type) from item_category_master
-        if (catRows) {
-          const fetchedCats = catRows
-            .map((r) => String(r.group_name || r.groupName || r.name || r.item_category || "").trim())
-            .filter(Boolean);
-
-          // Merge with categories from loaded medicines and fallbacks
-          const medCats = loadedMedicines.map((m) => m.type).filter(Boolean);
-          const mergedCats = Array.from(new Set([...fetchedCats, ...medCats, ...FALLBACK_MEDICINE_TYPE_OPTIONS]));
-          if (mergedCats.length > 0 && isMounted) {
-            setMedicineTypeOptions(mergedCats);
-          }
-        } else if (loadedMedicines.length > 0 && isMounted) {
-          const medCats = loadedMedicines.map((m) => m.type).filter(Boolean);
-          setMedicineTypeOptions(Array.from(new Set([...medCats, ...FALLBACK_MEDICINE_TYPE_OPTIONS])));
-        }
-
-        // Process Item UOM from uom_master
-        if (uomRows) {
-          const fetchedUoms = uomRows
-            .map((r) => {
-              const code = String(r.uom_code || r.uomCode || r.name || r.code || "").trim();
-              return code;
-            })
-            .filter(Boolean);
-
-          const medUoms = loadedMedicines.map((m) => m.uom).filter(Boolean);
-          const mergedUoms = Array.from(new Set([...fetchedUoms, ...medUoms, ...FALLBACK_UOM_OPTIONS]));
-          if (mergedUoms.length > 0 && isMounted) {
-            setUomOptions(mergedUoms);
-          }
-        } else if (loadedMedicines.length > 0 && isMounted) {
-          const medUoms = loadedMedicines.map((m) => m.uom).filter(Boolean);
-          setUomOptions(Array.from(new Set([...medUoms, ...FALLBACK_UOM_OPTIONS])));
-        }
-      } catch (err) {
-        console.error("Failed to load medicines/UOMs/categories", err);
-      } finally {
         if (isMounted) {
-          setIsLoadingMedicines(false);
+          setMedicines(loadedMedicines);
         }
       }
-    }
 
-    void loadData();
-    return () => {
-      isMounted = false;
-    };
-  }, [hname]);
+      // Process Item Category (Medicine Type) from item_category_master
+      if (catRows) {
+        const fetchedCats = catRows
+          .map((r) => String(r.group_name || r.groupName || r.name || r.item_category || "").trim())
+          .filter(Boolean);
 
-  // Close medicine autocomplete dropdown when clicking outside
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (
-        autocompleteContainerRef.current &&
-        !autocompleteContainerRef.current.contains(e.target as Node)
-      ) {
-        setShowMedicineSuggestions(false);
+        // Merge with categories from loaded medicines and fallbacks
+        const medCats = loadedMedicines.map((m) => m.type).filter(Boolean);
+        const mergedCats = Array.from(new Set([...fetchedCats, ...medCats, ...FALLBACK_MEDICINE_TYPE_OPTIONS]));
+        if (mergedCats.length > 0 && isMounted) {
+          setMedicineTypeOptions(mergedCats);
+        }
+      } else if (loadedMedicines.length > 0 && isMounted) {
+        const medCats = loadedMedicines.map((m) => m.type).filter(Boolean);
+        setMedicineTypeOptions(Array.from(new Set([...medCats, ...FALLBACK_MEDICINE_TYPE_OPTIONS])));
+      }
+
+      // Process Item UOM from uom_master
+      if (uomRows) {
+        const fetchedUoms = uomRows
+          .map((r) => {
+            const code = String(r.uom_code || r.uomCode || r.name || r.code || "").trim();
+            return code;
+          })
+          .filter(Boolean);
+
+        const medUoms = loadedMedicines.map((m) => m.uom).filter(Boolean);
+        const mergedUoms = Array.from(new Set([...fetchedUoms, ...medUoms, ...FALLBACK_UOM_OPTIONS]));
+        if (mergedUoms.length > 0 && isMounted) {
+          setUomOptions(mergedUoms);
+        }
+      } else if (loadedMedicines.length > 0 && isMounted) {
+        const medUoms = loadedMedicines.map((m) => m.uom).filter(Boolean);
+        setUomOptions(Array.from(new Set([...medUoms, ...FALLBACK_UOM_OPTIONS])));
+      }
+    } catch (err) {
+      console.error("Failed to load medicines/UOMs/categories", err);
+    } finally {
+      if (isMounted) {
+        setIsLoadingMedicines(false);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  }
 
-  // Filtered medicines for autocomplete (prefix match first, then substring)
-  const matchingMedicines = useMemo(() => {
-    const q = medicineSearchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const startsWithMatches: Medicine[] = [];
-    const containsMatches: Medicine[] = [];
+  void loadData();
+  return () => {
+    isMounted = false;
+  };
+}, [hname]);
 
-    for (const m of medicines) {
-      const name = m.name.toLowerCase();
-      const code = m.code.toLowerCase();
-      const generic = m.genericName.toLowerCase();
-
-      if (name.startsWith(q) || code.startsWith(q)) {
-        startsWithMatches.push(m);
-      } else if (name.includes(q) || code.includes(q) || generic.includes(q)) {
-        containsMatches.push(m);
-      }
+// Close medicine autocomplete dropdown when clicking outside
+useEffect(() => {
+  function handleClickOutside(e: MouseEvent) {
+    if (
+      autocompleteContainerRef.current &&
+      !autocompleteContainerRef.current.contains(e.target as Node)
+    ) {
+      setShowMedicineSuggestions(false);
     }
+  }
+  document.addEventListener("mousedown", handleClickOutside);
+  return () => document.removeEventListener("mousedown", handleClickOutside);
+}, []);
 
-    return [...startsWithMatches, ...containsMatches].slice(0, 10);
-  }, [medicines, medicineSearchQuery]);
+// Filtered medicines for autocomplete (prefix match first, then substring)
+const matchingMedicines = useMemo(() => {
+  const q = medicineSearchQuery.trim().toLowerCase();
+  if (!q) return [];
+  const startsWithMatches: Medicine[] = [];
+  const containsMatches: Medicine[] = [];
 
-  // Open modal in "Add" mode
-  const handleOpenAddModal = () => {
-    if (isSended) return;
-    const initial = emptyFormState(medicineTypeOptions[0] || "Tablet", uomOptions[0] || "Tabs");
-    setModalForm(initial);
-    setMedicineSearchQuery("");
-    setShowMedicineSuggestions(false);
-    setFormError("");
-    setIsModalOpen(true);
-  };
+  for (const m of medicines) {
+    const name = m.name.toLowerCase();
+    const code = m.code.toLowerCase();
+    const generic = m.genericName.toLowerCase();
 
-  // Open modal in "Edit" mode
-  const handleOpenEditModal = (row: PrescriptionRow) => {
-    if (isSended) return;
-    setModalForm({
-      id: row.id,
-      name: row.medicine.name,
-      code: row.medicine.code,
-      genericName: row.medicine.genericName,
-      type: row.medicine.type || medicineTypeOptions[0] || "Tablet",
-      uom: row.medicine.uom || uomOptions[0] || "Tabs",
-      strength: row.medicine.strength || "",
-      morning: row.schedule.morning,
-      afternoon: row.schedule.afternoon,
-      night: row.schedule.night,
-      foodTiming: row.foodTiming || DEFAULT_FOOD_TIMING,
-      days: row.days || "5",
-      totalQty: row.totalQty || calculateTotalQty(row.schedule, row.days),
-      stock: row.medicine.stock,
-    });
-    setMedicineSearchQuery(row.medicine.name);
-    setShowMedicineSuggestions(false);
-    setFormError("");
-    setIsModalOpen(true);
-  };
+    if (name.startsWith(q) || code.startsWith(q)) {
+      startsWithMatches.push(m);
+    } else if (name.includes(q) || code.includes(q) || generic.includes(q)) {
+      containsMatches.push(m);
+    }
+  }
 
-  // When medicine is selected from suggestions
-  const handleSelectMedicine = (med: Medicine) => {
-    setModalForm((prev) => {
-      const updated = {
+  return [...startsWithMatches, ...containsMatches].slice(0, 10);
+}, [medicines, medicineSearchQuery]);
+
+// Open modal in "Add" mode
+const handleOpenAddModal = () => {
+  if (isSended || readOnly) return;
+  const initial = emptyFormState(medicineTypeOptions[0] || "Tablet", uomOptions[0] || "Tabs");
+  initial.morning = true;
+  initial.night = true;
+  initial.totalQty = calculateTotalQty({ morning: true, afternoon: false, night: true }, initial.days) || "10";
+  setModalForm(initial);
+  setMedicineSearchQuery("");
+  setShowMedicineSuggestions(false);
+  setFormError("");
+  setIsModalOpen(true);
+};
+
+// Open modal in "Edit" mode
+const handleOpenEditModal = (row: PrescriptionRow) => {
+  if (isSended || readOnly) return;
+  setModalForm({
+    id: row.id,
+    name: row.medicine.name,
+    code: row.medicine.code,
+    genericName: row.medicine.genericName,
+    type: row.medicine.type || medicineTypeOptions[0] || "Tablet",
+    uom: row.medicine.uom || uomOptions[0] || "Tabs",
+    strength: row.medicine.strength || "",
+    morning: row.schedule.morning,
+    afternoon: row.schedule.afternoon,
+    night: row.schedule.night,
+    foodTiming: row.foodTiming || DEFAULT_FOOD_TIMING,
+    days: row.days || "5",
+    totalQty: row.totalQty || calculateTotalQty(row.schedule, row.days),
+    stock: row.medicine.stock,
+  });
+  setMedicineSearchQuery(row.medicine.name);
+  setShowMedicineSuggestions(false);
+  setFormError("");
+  setIsModalOpen(true);
+};
+
+// When medicine is selected from suggestions
+const handleSelectMedicine = (med: Medicine) => {
+  setModalForm((prev) => {
+      const morning = prev.morning || (!prev.afternoon && !prev.night);
+      const night = prev.night || (!prev.morning && !prev.afternoon);
+      const schedule = {
+        morning,
+        afternoon: prev.afternoon,
+        night,
+      };
+      const days = prev.days || "5";
+      const totalQty = prev.totalQty || calculateTotalQty(schedule, days) || "10";
+      return {
         ...prev,
         name: med.name,
         code: med.code,
@@ -483,370 +531,383 @@ export function PrescriptionTable({
         uom: med.uom || prev.uom || uomOptions[0] || "Tabs",
         strength: med.strength || prev.strength || "",
         stock: med.stock,
-      };
-      const schedule = {
-        morning: updated.morning,
-        afternoon: updated.afternoon,
-        night: updated.night,
-      };
-      updated.totalQty = calculateTotalQty(schedule, updated.days);
-      return updated;
-    });
-    setMedicineSearchQuery(med.name);
-    setShowMedicineSuggestions(false);
-  };
-
-  // Auto-calculate quantity on days / schedule changes in modal
-  const handleModalScheduleChange = (
-    key: "morning" | "afternoon" | "night",
-    value: boolean
-  ) => {
-    setModalForm((prev) => {
-      const schedule = {
-        morning: key === "morning" ? value : prev.morning,
-        afternoon: key === "afternoon" ? value : prev.afternoon,
-        night: key === "night" ? value : prev.night,
-      };
-      return {
-        ...prev,
-        [key]: value,
-        totalQty: calculateTotalQty(schedule, prev.days),
+        morning: schedule.morning,
+        afternoon: schedule.afternoon,
+        night: schedule.night,
+        totalQty,
       };
     });
-  };
+  setMedicineSearchQuery(med.name);
+  setShowMedicineSuggestions(false);
+};
 
-  const handleModalDaysChange = (daysVal: string) => {
-    setModalForm((prev) => {
-      const schedule = {
-        morning: prev.morning,
-        afternoon: prev.afternoon,
-        night: prev.night,
-      };
-      return {
-        ...prev,
-        days: daysVal,
-        totalQty: calculateTotalQty(schedule, daysVal),
-      };
-    });
-  };
-
-  // Save Modal Form (Add or Edit) - Prevent any form reload!
-  const handleSaveModal = (e?: React.SyntheticEvent) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    const medName = modalForm.name.trim() || medicineSearchQuery.trim();
-    if (!medName) {
-      setFormError("Please enter or select a medicine name.");
-      return;
-    }
-
+// Auto-calculate quantity on days / schedule changes in modal
+const handleModalScheduleChange = (
+  key: "morning" | "afternoon" | "night",
+  value: boolean
+) => {
+  setModalForm((prev) => {
     const schedule = {
-      morning: modalForm.morning,
-      afternoon: modalForm.afternoon,
-      night: modalForm.night,
+      morning: key === "morning" ? value : prev.morning,
+      afternoon: key === "afternoon" ? value : prev.afternoon,
+      night: key === "night" ? value : prev.night,
     };
-
-    const finalTotalQty =
-      modalForm.totalQty.trim() || calculateTotalQty(schedule, modalForm.days) || "1";
-
-    const medicineObj: Medicine = {
-      id: modalForm.code || modalForm.id || `med-${Date.now()}`,
-      code: modalForm.code,
-      name: medName,
-      genericName: modalForm.genericName.trim(),
-      type: modalForm.type.trim() || medicineTypeOptions[0] || "Tablet",
-      strength: modalForm.strength.trim(),
-      uom: modalForm.uom.trim() || uomOptions[0] || "Tabs",
-      stock: modalForm.stock ?? 0,
+    return {
+      ...prev,
+      [key]: value,
+      totalQty: calculateTotalQty(schedule, prev.days),
     };
+  });
+};
 
-    if (modalForm.id) {
-      // Edit existing row
-      const updatedRows = rows.map((r) =>
-        r.id === modalForm.id
-          ? {
-              ...r,
-              medicine: medicineObj,
-              schedule,
-              foodTiming: modalForm.foodTiming,
-              days: modalForm.days,
-              totalQty: finalTotalQty,
-            }
-          : r
-      );
-      setRows(updatedRows);
-      onChange?.(serializeRows(updatedRows));
-    } else {
-      // Add new row
-      const newRow: PrescriptionRow = {
-        id: crypto.randomUUID(),
-        medicine: medicineObj,
-        schedule,
-        foodTiming: modalForm.foodTiming,
-        days: modalForm.days,
-        totalQty: finalTotalQty,
-      };
-      const updatedRows = [...rows, newRow];
-      setRows(updatedRows);
-      onChange?.(serializeRows(updatedRows));
-    }
+const handleModalDaysChange = (daysVal: string) => {
+  setModalForm((prev) => {
+    const schedule = {
+      morning: prev.morning,
+      afternoon: prev.afternoon,
+      night: prev.night,
+    };
+    return {
+      ...prev,
+      days: daysVal,
+      totalQty: calculateTotalQty(schedule, daysVal),
+    };
+  });
+};
 
-    setIsModalOpen(false);
+// Save Modal Form (Add or Edit) - Prevent any form reload!
+const handleSaveModal = (e?: React.SyntheticEvent) => {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const medName = modalForm.name.trim() || medicineSearchQuery.trim();
+  if (!medName) {
+    setFormError("Please enter or select a medicine name.");
+    return;
+  }
+
+  const schedule = {
+    morning: modalForm.morning,
+    afternoon: modalForm.afternoon,
+    night: modalForm.night,
   };
 
-  // Delete row
-  const handleDeleteRow = (rowId: string) => {
-    if (isSended) return;
-    const updatedRows = rows.filter((r) => r.id !== rowId);
-    setRows(updatedRows);
-    onChange?.(serializeRows(updatedRows));
+  const finalTotalQty =
+    modalForm.totalQty.trim() || calculateTotalQty(schedule, modalForm.days) || "1";
+
+  const matchedMed = medicines.find(
+    (m) =>
+      m.name.toLowerCase() === medName.toLowerCase() ||
+      (modalForm.code && m.code.toLowerCase() === modalForm.code.toLowerCase())
+  );
+
+  const medicineObj: Medicine = {
+    id: modalForm.code || modalForm.id || `med-${Date.now()}`,
+    code: modalForm.code || matchedMed?.code || "",
+    name: medName,
+    genericName: modalForm.genericName.trim() || matchedMed?.genericName || "",
+    type: modalForm.type.trim() || matchedMed?.type || medicineTypeOptions[0] || "Tablet",
+    strength: modalForm.strength.trim() || matchedMed?.strength || "",
+    uom: modalForm.uom.trim() || matchedMed?.uom || uomOptions[0] || "Tabs",
+    stock: modalForm.stock ?? matchedMed?.stock ?? 0,
+    price: matchedMed?.price ?? 0,
   };
 
-  return (
-    <div className="mt-6 space-y-4">
-      {/* Header and Top Action Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h4 className="text-base font-semibold text-gray-800 dark:text-white/90">
-            Prescription Table
-          </h4>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            {rows.length} {rows.length === 1 ? "medicine" : "medicines"} prescribed
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {!isSended && onSendToPharmacy && (
-            <button
-              type="button"
-              onClick={onSendToPharmacy}
-              disabled={isSubmitting || rows.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500 bg-white px-3.5 py-2 text-xs font-semibold text-brand-600 shadow-xs hover:bg-brand-50 transition disabled:opacity-50 dark:bg-gray-900 dark:hover:bg-gray-800"
-            >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-              </svg>
-              Send to Pharmacy
-            </button>
-          )}
-          {isSended ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 border border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-400 dark:border-emerald-800/40">
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              Sent to Pharmacy
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={handleOpenAddModal}
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-brand-600 disabled:opacity-50"
-            >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-              </svg>
-              Add Medicine
-            </button>
-          )}
-        </div>
+  if (modalForm.id) {
+    // Edit existing row
+    const updatedRows = rows.map((r) =>
+      r.id === modalForm.id
+        ? {
+          ...r,
+          medicine: medicineObj,
+          schedule,
+          foodTiming: modalForm.foodTiming,
+          days: modalForm.days,
+          totalQty: finalTotalQty,
+        }
+        : r
+    );
+    updateRows(updatedRows);
+  } else {
+    // Add new row
+    const newRow: PrescriptionRow = {
+      id: crypto.randomUUID(),
+      medicine: medicineObj,
+      schedule,
+      foodTiming: modalForm.foodTiming,
+      days: modalForm.days,
+      totalQty: finalTotalQty,
+    };
+    const updatedRows = [...rows, newRow];
+    updateRows(updatedRows);
+  }
+
+  setIsModalOpen(false);
+};
+
+// Delete row
+const handleDeleteRow = (rowId: string) => {
+  if (isSended || readOnly) return;
+  const updatedRows = rows.filter((r) => r.id !== rowId);
+  updateRows(updatedRows);
+};
+
+return (
+  <div className="mt-6 space-y-4">
+    {/* Header and Top Action Buttons */}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h4 className="text-base font-semibold text-gray-800 dark:text-white/90">
+          Prescription Table
+        </h4>
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          {rows.length} {rows.length === 1 ? "medicine" : "medicines"} prescribed
+        </p>
       </div>
+      <div className="flex items-center gap-2">
+          {!isSended && !readOnly && onSendToPharmacy && (
+        <button
+          type="button"
+          onClick={onSendToPharmacy}
+          disabled={isSubmitting || rows.length === 0}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500 bg-white px-3.5 py-2 text-xs font-semibold text-brand-600 shadow-xs hover:bg-brand-50 transition disabled:opacity-50 dark:bg-gray-900 dark:hover:bg-gray-800"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+          </svg>
+          Send to Pharmacy
+        </button>
+          )}
+        {isSended ? (
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 border border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-400 dark:border-emerald-800/40">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+            </svg>
+            Sent to Pharmacy
+          </span>
+        ) : readOnly ? (
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-600 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700">
+            Prescription Finalized
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={handleOpenAddModal}
+            disabled={isSubmitting}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-brand-600 disabled:opacity-50"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            Add Medicine
+          </button>
+        )}
+      </div>
+    </div>
 
-      {/* Clean Read-only Prescription Table */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-800 dark:bg-gray-900">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-left text-xs dark:divide-gray-800">
-            <thead className="bg-gray-50/80 font-semibold uppercase tracking-wider text-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
+    {/* Clean Read-only Prescription Table */}
+    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-800 dark:bg-gray-900">
+      <div className="overflow-x-auto">
+        <table className="min-w-full divide-y divide-gray-200 text-left text-xs dark:divide-gray-800">
+          <thead className="bg-gray-50/80 font-semibold uppercase tracking-wider text-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
+            <tr>
+              <th scope="col" className="w-8 px-2.5 py-2 text-center">#</th>
+              <th scope="col" className="px-2.5 py-2">Medicine Name</th>
+              <th scope="col" className="px-2.5 py-2">Type</th>
+              <th scope="col" className="px-2.5 py-2">Generic Name</th>
+              <th scope="col" className="px-2.5 py-2">UOM</th>
+              <th scope="col" className="px-2.5 py-2">Strength</th>
+              <th scope="col" className="px-2.5 py-2">Schedule</th>
+              <th scope="col" className="px-2.5 py-2">Food Timing</th>
+              <th scope="col" className="px-2.5 py-2 text-center">Days</th>
+              <th scope="col" className="px-2.5 py-2 text-center">Total Qty</th>
+              {!isSended && !readOnly && <th scope="col" className="w-16 px-2.5 py-2 text-right">Actions</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+            {rows.length === 0 ? (
               <tr>
-                <th scope="col" className="w-8 px-2.5 py-2 text-center">#</th>
-                <th scope="col" className="px-2.5 py-2">Medicine Name</th>
-                <th scope="col" className="px-2.5 py-2">Type</th>
-                <th scope="col" className="px-2.5 py-2">Generic Name</th>
-                <th scope="col" className="px-2.5 py-2">UOM</th>
-                <th scope="col" className="px-2.5 py-2">Strength</th>
-                <th scope="col" className="px-2.5 py-2">Schedule</th>
-                <th scope="col" className="px-2.5 py-2">Food Timing</th>
-                <th scope="col" className="px-2.5 py-2 text-center">Days</th>
-                <th scope="col" className="px-2.5 py-2 text-center">Total Qty</th>
-                {!isSended && <th scope="col" className="w-16 px-2.5 py-2 text-right">Actions</th>}
+                <td
+                  colSpan={isSended || readOnly ? 10 : 11}
+                  className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400"
+                >
+                  <div className="mx-auto flex max-w-sm flex-col items-center justify-center">
+                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-brand-50 text-brand-500 dark:bg-brand-900/20">
+                      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                      </svg>
+                    </div>
+                    <p className="font-medium text-gray-700 dark:text-gray-200">No medicines prescribed yet</p>
+                    <p className="mt-1 text-xs text-gray-400">
+                      Click &ldquo;Add Medicine&rdquo; to prescribe medication for this patient.
+                    </p>
+                      {!isSended && !readOnly && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAddModal}
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-brand-600 transition"
+                    >
+                      + Add Medicine
+                    </button>
+                      )}
+                  </div>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-              {rows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={isSended ? 10 : 11}
-                    className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400"
+            ) : (
+              rows.map((row, index) => {
+                return (
+                  <tr
+                    key={row.id}
+                    className="group transition hover:bg-gray-50/70 dark:hover:bg-gray-800/40"
                   >
-                    <div className="mx-auto flex max-w-sm flex-col items-center justify-center">
-                      <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-brand-50 text-brand-500 dark:bg-brand-900/20">
-                        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-                        </svg>
+                    {/* Line Number */}
+                    <td className="px-2.5 py-2 text-center text-xs font-medium text-gray-400 dark:text-gray-500">
+                      {index + 1}
+                    </td>
+
+                    {/* Medicine Name */}
+                    <td className="px-2.5 py-2 font-medium text-gray-900 dark:text-white">
+                      {row.medicine.name || "—"}
+                    </td>
+
+                    {/* Medicine Type */}
+                    <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
+                      {row.medicine.type || "Tablet"}
+                    </td>
+
+                    {/* Generic Name */}
+                    <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
+                      {row.medicine.genericName || "—"}
+                    </td>
+
+                    {/* UOM */}
+                    <td className="px-2.5 py-2 text-gray-700 dark:text-gray-300">
+                      {row.medicine.uom || "Tabs"}
+                    </td>
+
+                    {/* Strength */}
+                    <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
+                      {row.medicine.strength || "—"}
+                    </td>
+
+                    {/* Dosage Schedule */}
+                    <td className="px-2.5 py-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {row.schedule.morning && (
+                          <span className="inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200/60 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/40">
+                            Morning
+                          </span>
+                        )}
+                        {row.schedule.afternoon && (
+                          <span className="inline-flex items-center rounded-md bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-800 border border-orange-200/60 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800/40">
+                            Afternoon
+                          </span>
+                        )}
+                        {row.schedule.night && (
+                          <span className="inline-flex items-center rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-800 border border-indigo-200/60 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/40">
+                            Night
+                          </span>
+                        )}
+                        {!row.schedule.morning && !row.schedule.afternoon && !row.schedule.night && (
+                          <span className="text-gray-400">As needed</span>
+                        )}
                       </div>
-                      <p className="font-medium text-gray-700 dark:text-gray-200">No medicines prescribed yet</p>
-                      <p className="mt-1 text-xs text-gray-400">
-                        Click &ldquo;Add Medicine&rdquo; to prescribe medication for this patient.
-                      </p>
-                      {!isSended && (
+                    </td>
+
+                    {/* Food Timing */}
+                    <td className="px-2.5 py-2 text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                      {row.foodTiming || DEFAULT_FOOD_TIMING}
+                    </td>
+
+                    {/* Days */}
+                    <td className="px-2.5 py-2 text-center font-medium text-gray-800 dark:text-gray-200">
+                      {row.days ? `${row.days} d` : "—"}
+                    </td>
+
+                    {/* Total Qty */}
+                    <td className="px-2.5 py-2 text-center font-bold text-brand-600 dark:text-brand-400">
+                      {row.totalQty || "—"}
+                    </td>
+
+                    {/* Actions */}
+                      {!isSended && !readOnly && (
+                    <td className="px-2.5 py-2 text-right">
+                      <div className="flex items-center justify-end gap-1">
                         <button
                           type="button"
-                          onClick={handleOpenAddModal}
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-brand-600 transition"
+                          onClick={() => handleOpenEditModal(row)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:bg-brand-50 hover:text-brand-600 hover:border-brand-200 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                          title="Edit Medicine"
                         >
-                          + Add Medicine
+                          <PencilIcon className="h-3.5 w-3.5" />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRow(row.id)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-gray-200 bg-white text-red-500 transition hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:border-gray-700 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-red-950/30"
+                          title="Delete Medicine"
+                        >
+                          <TrashBinIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                rows.map((row, index) => {
-                  return (
-                    <tr
-                      key={row.id}
-                      className="group transition hover:bg-gray-50/70 dark:hover:bg-gray-800/40"
-                    >
-                      {/* Line Number */}
-                      <td className="px-2.5 py-2 text-center text-xs font-medium text-gray-400 dark:text-gray-500">
-                        {index + 1}
-                      </td>
-
-                      {/* Medicine Name */}
-                      <td className="px-2.5 py-2 font-medium text-gray-900 dark:text-white">
-                        {row.medicine.name || "—"}
-                      </td>
-
-                      {/* Medicine Type */}
-                      <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
-                        {row.medicine.type || "Tablet"}
-                      </td>
-
-                      {/* Generic Name */}
-                      <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
-                        {row.medicine.genericName || "—"}
-                      </td>
-
-                      {/* UOM */}
-                      <td className="px-2.5 py-2 text-gray-700 dark:text-gray-300">
-                        {row.medicine.uom || "Tabs"}
-                      </td>
-
-                      {/* Strength */}
-                      <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
-                        {row.medicine.strength || "—"}
-                      </td>
-
-                      {/* Dosage Schedule */}
-                      <td className="px-2.5 py-2">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {row.schedule.morning && (
-                            <span className="inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200/60 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/40">
-                              Morning
-                            </span>
-                          )}
-                          {row.schedule.afternoon && (
-                            <span className="inline-flex items-center rounded-md bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-800 border border-orange-200/60 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800/40">
-                              Afternoon
-                            </span>
-                          )}
-                          {row.schedule.night && (
-                            <span className="inline-flex items-center rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-800 border border-indigo-200/60 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/40">
-                              Night
-                            </span>
-                          )}
-                          {!row.schedule.morning && !row.schedule.afternoon && !row.schedule.night && (
-                            <span className="text-gray-400">As needed</span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Food Timing */}
-                      <td className="px-2.5 py-2 text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                        {row.foodTiming || DEFAULT_FOOD_TIMING}
-                      </td>
-
-                      {/* Days */}
-                      <td className="px-2.5 py-2 text-center font-medium text-gray-800 dark:text-gray-200">
-                        {row.days ? `${row.days} d` : "—"}
-                      </td>
-
-                      {/* Total Qty */}
-                      <td className="px-2.5 py-2 text-center font-bold text-brand-600 dark:text-brand-400">
-                        {row.totalQty || "—"}
-                      </td>
-
-                      {/* Actions */}
-                      {!isSended && (
-                        <td className="px-2.5 py-2 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditModal(row)}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:bg-brand-50 hover:text-brand-600 hover:border-brand-200 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
-                              title="Edit Medicine"
-                            >
-                              <PencilIcon className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRow(row.id)}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-gray-200 bg-white text-red-500 transition hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:border-gray-700 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-red-950/30"
-                              title="Delete Medicine"
-                            >
-                              <TrashBinIcon className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Add / Edit Prescription Modal Dialog (Using div, not form, to prevent page reloads) */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-900 border border-gray-100 dark:border-gray-800 animate-fadeIn my-8">
-            {/* Modal Header */}
-            <div className="mb-5 flex items-center justify-between border-b border-gray-100 pb-4 dark:border-gray-800">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/30 dark:text-brand-400">
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-                  </svg>
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                    {modalForm.id ? "Edit Prescription Item" : "Add Medicine to Prescription"}
-                  </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Search medicine or enter custom prescription details
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200 transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            {formError && (
-              <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-                {formError}
-              </div>
+                  </tr>
+                );
+              })
             )}
+          </tbody>
+        </table>
+      </div>
+    </div>
 
-            {/* Modal Form Content */}
-            <div className="space-y-4">
+    {/* Add / Edit Prescription Modal Dialog (Using div, not form, to prevent page reloads) */}
+    {isModalOpen && (
+      <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
+        <div className="relative w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-900 border border-gray-100 dark:border-gray-800 animate-fadeIn my-8">
+          {/* Modal Header */}
+          <div className="mb-5 flex items-center justify-between border-b border-gray-100 pb-4 dark:border-gray-800">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/30 dark:text-brand-400">
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                  {modalForm.id ? "Edit Prescription Item" : "Add Medicine to Prescription"}
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Search medicine or enter custom prescription details
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200 transition"
+            >
+              ✕
+            </button>
+          </div>
+
+          {formError && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+              {formError}
+            </div>
+          )}
+
+          {/* Modal Form Content */}
+            <div
+              className="space-y-4"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !showMedicineSuggestions) {
+                  e.preventDefault();
+                  handleSaveModal(e);
+                }
+              }}
+            >
               {/* Medicine Name with Autocomplete */}
               <div className="relative" ref={autocompleteContainerRef}>
                 <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
@@ -1007,19 +1068,17 @@ export function PrescriptionTable({
                       e.stopPropagation();
                       handleModalScheduleChange("morning", !modalForm.morning);
                     }}
-                    className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition ${
-                      modalForm.morning
+                    className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition ${modalForm.morning
                         ? "border-amber-400 bg-amber-50 text-amber-900 shadow-xs dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200"
                         : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
-                    }`}
+                      }`}
                   >
                     <span>Morning</span>
                     <span
-                      className={`ml-auto flex h-5 w-5 items-center justify-center rounded-full text-xs ${
-                        modalForm.morning
+                      className={`ml-auto flex h-5 w-5 items-center justify-center rounded-full text-xs ${modalForm.morning
                           ? "bg-amber-500 text-white"
                           : "border border-gray-300 text-transparent dark:border-gray-600"
-                      }`}
+                        }`}
                     >
                       ✓
                     </span>
@@ -1033,19 +1092,17 @@ export function PrescriptionTable({
                       e.stopPropagation();
                       handleModalScheduleChange("afternoon", !modalForm.afternoon);
                     }}
-                    className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition ${
-                      modalForm.afternoon
+                    className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition ${modalForm.afternoon
                         ? "border-orange-400 bg-orange-50 text-orange-900 shadow-xs dark:border-orange-600 dark:bg-orange-950/40 dark:text-orange-200"
                         : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
-                    }`}
+                      }`}
                   >
                     <span>Afternoon</span>
                     <span
-                      className={`ml-auto flex h-5 w-5 items-center justify-center rounded-full text-xs ${
-                        modalForm.afternoon
+                      className={`ml-auto flex h-5 w-5 items-center justify-center rounded-full text-xs ${modalForm.afternoon
                           ? "bg-orange-500 text-white"
                           : "border border-gray-300 text-transparent dark:border-gray-600"
-                      }`}
+                        }`}
                     >
                       ✓
                     </span>
@@ -1059,19 +1116,17 @@ export function PrescriptionTable({
                       e.stopPropagation();
                       handleModalScheduleChange("night", !modalForm.night);
                     }}
-                    className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition ${
-                      modalForm.night
+                    className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition ${modalForm.night
                         ? "border-indigo-400 bg-indigo-50 text-indigo-900 shadow-xs dark:border-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-200"
                         : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
-                    }`}
+                      }`}
                   >
                     <span>Night</span>
                     <span
-                      className={`ml-auto flex h-5 w-5 items-center justify-center rounded-full text-xs ${
-                        modalForm.night
+                      className={`ml-auto flex h-5 w-5 items-center justify-center rounded-full text-xs ${modalForm.night
                           ? "bg-indigo-600 text-white"
                           : "border border-gray-300 text-transparent dark:border-gray-600"
-                      }`}
+                        }`}
                     >
                       ✓
                     </span>
@@ -1151,6 +1206,6 @@ export function PrescriptionTable({
           </div>
         </div>
       )}
-    </div>
-  );
+      </div>
+    );
 }

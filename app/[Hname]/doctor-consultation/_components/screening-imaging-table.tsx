@@ -10,9 +10,11 @@ interface ScreeningImagingRow {
 export function ScreeningImagingTable({
   value,
   onChange,
+  readOnly = false,
 }: {
   value: string;
   onChange: (val: string) => void;
+  readOnly?: boolean;
 }) {
   let rows: ScreeningImagingRow[] = [];
   try {
@@ -105,20 +107,21 @@ export function ScreeningImagingTable({
               <th className="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300 w-72">
                 Document Attachment
               </th>
-              <th className="px-4 py-3 text-center font-semibold text-gray-700 dark:text-gray-300 w-24">
-                Action
-              </th>
+              {!readOnly && (
+                <th className="px-4 py-3 text-center font-semibold text-gray-700 dark:text-gray-300 w-24">
+                  Action
+                </th>
+              )}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 bg-white dark:divide-gray-800 dark:bg-transparent">
             {rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={5}
+                  colSpan={readOnly ? 4 : 5}
                   className="px-4 py-8 text-center text-gray-500 dark:text-gray-400"
                 >
-                  No screening or imaging documents added yet. Click &quot;+ Add
-                  Document Row&quot; to begin.
+                  No screening or imaging documents added yet.
                 </td>
               </tr>
             ) : (
@@ -133,6 +136,7 @@ export function ScreeningImagingTable({
                   <td className="px-4 py-3">
                     <div className="flex flex-col gap-1.5">
                       <select
+                        disabled={readOnly}
                         value={
                           ["ECG", "X-Ray", "Screening Echo"].includes(row.name)
                             ? row.name
@@ -146,7 +150,10 @@ export function ScreeningImagingTable({
                             val === "Others" ? "" : val,
                           );
                         }}
-                        className="h-9 w-full rounded-lg border border-gray-300 bg-transparent px-3 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                        className={`h-9 w-full rounded-lg border px-3 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 ${readOnly
+                            ? "bg-gray-50 text-gray-500 cursor-not-allowed border-gray-200 dark:border-gray-800 dark:bg-gray-900/50 dark:text-gray-400"
+                            : "border-gray-300 bg-transparent dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                          }`}
                       >
                         <option value="ECG">ECG</option>
                         <option value="X-Ray">X-Ray</option>
@@ -156,25 +163,33 @@ export function ScreeningImagingTable({
                       {!["ECG", "X-Ray", "Screening Echo"].includes(row.name) && (
                         <input
                           type="text"
+                          disabled={readOnly}
                           value={row.name}
                           onChange={(e) =>
                             handleUpdateRow(index, "name", e.target.value)
                           }
                           placeholder="Specify document name..."
-                          className="h-8 w-full rounded-md border border-gray-300 px-2.5 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                          className={`h-8 w-full rounded-md border px-2.5 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 ${readOnly
+                              ? "bg-gray-50 text-gray-500 cursor-not-allowed border-gray-200 dark:border-gray-800 dark:bg-gray-900/50 dark:text-gray-400"
+                              : "border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                            }`}
                         />
                       )}
                     </div>
                   </td>
                   <td className="px-4 py-3">
                     <textarea
+                      readOnly={readOnly}
                       value={row.notes}
                       onChange={(e) =>
                         handleUpdateRow(index, "notes", e.target.value)
                       }
                       placeholder="Enter findings, observations, or details..."
                       rows={2}
-                      className="w-full rounded-lg border border-gray-300 p-2.5 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                      className={`w-full rounded-lg border p-2.5 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 ${readOnly
+                          ? "bg-gray-50 text-gray-500 cursor-not-allowed border-gray-200 dark:border-gray-800 dark:bg-gray-900/50 dark:text-gray-400"
+                          : "border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                        }`}
                     />
                   </td>
                   <td className="px-4 py-3">
@@ -194,15 +209,19 @@ export function ScreeningImagingTable({
                           >
                             Download/View
                           </a>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFile(index)}
-                            className="text-[11px] font-semibold text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                          >
-                            Remove File
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFile(index)}
+                              className="text-[11px] font-semibold text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                            >
+                              Remove File
+                            </button>
+                          )}
                         </div>
                       </div>
+                    ) : readOnly ? (
+                      <span className="text-xs text-gray-400">No document attached</span>
                     ) : (
                       <label className="flex h-9 w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-gray-300 px-3 text-xs font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-800/50">
                         <svg
@@ -229,54 +248,59 @@ export function ScreeningImagingTable({
                       </label>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveRow(index)}
-                      className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500 dark:text-gray-500 dark:hover:bg-red-950/30 dark:hover:text-red-400 transition"
-                      title="Remove Row"
-                    >
-                      <svg
-                        className="h-4.5 w-4.5"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                        />
-                      </svg>
-                    </button>
-                  </td>
-                </tr>
-              ))
+                        {!readOnly && (
+                          <td className="px-4 py-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRow(index)}
+                              className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500 dark:text-gray-500 dark:hover:bg-red-950/30 dark:hover:text-red-400 transition"
+                              title="Remove Row"
+                            >
+                  <svg
+                    className="h-4.5 w-4.5"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                    />
+                  </svg>
+                </button>
+                    </td>
+                  )}
+        </tr>
+        ))
             )}
-          </tbody>
-        </table>
-      </div>
-      <button
-        type="button"
-        onClick={handleAddRow}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/50 px-3 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:border-brand-900/40 dark:bg-brand-950/20 dark:text-brand-300 dark:hover:bg-brand-950/40 transition"
-      >
-        <svg
-          className="h-4 w-4"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
+      </tbody>
+    </table>
+      </div >
+      {!readOnly && (
+        <button
+          type="button"
+          onClick={handleAddRow}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/50 px-3 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:border-brand-900/40 dark:bg-brand-950/20 dark:text-brand-300 dark:hover:bg-brand-950/40 transition"
         >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M12 4v16m8-8H4"
-          />
-        </svg>
-        Add Document Row
-      </button>
-    </div>
+          <svg
+            className="h-4 w-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 4v16m8-8H4"
+            />
+          </svg>
+          Add Document Row
+        </button >
+      )
+}
+    </div >
   );
 }

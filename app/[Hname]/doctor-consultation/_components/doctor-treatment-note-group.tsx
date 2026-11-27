@@ -6,10 +6,12 @@ export function DoctorTreatmentNoteGroup({
   doctors,
   value,
   onChange,
+  readOnly = false,
 }: {
   doctors: string[];
   value: string;
   onChange: (val: string) => void;
+  readOnly?: boolean;
 }) {
   let selected: { doctor: string; note: string }[] = [];
   try {
@@ -62,6 +64,7 @@ export function DoctorTreatmentNoteGroup({
           value={JSON.stringify(selectedDoctorNames)}
           onChange={handleDropdownChange}
           placeholder="Select Doctors..."
+          disabled={readOnly}
         />
       </div>
 
@@ -80,11 +83,15 @@ export function DoctorTreatmentNoteGroup({
                   {item.doctor}
                 </span>
                 <textarea
+                  readOnly={readOnly}
                   value={item.note}
                   onChange={(e) => updateDoctorNote(item.doctor, e.target.value)}
                   rows={2}
-                  className="w-full rounded-lg border border-gray-300 p-2.5 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
-                  placeholder={`Write treatment instructions/note by ${item.doctor}...`}
+                  className={`w-full rounded-lg border p-2.5 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500 ${readOnly
+                      ? "bg-gray-50 text-gray-500 cursor-not-allowed border-gray-200 dark:border-gray-800 dark:bg-gray-900/50 dark:text-gray-400"
+                      : "border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                    }`}
+                  placeholder={readOnly ? "No notes recorded" : `Write treatment instructions/note by ${item.doctor}...`}
                 />
               </div>
             ))}
