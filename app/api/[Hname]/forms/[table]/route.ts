@@ -51,7 +51,10 @@ export async function GET(
 
     const { searchParams } = new URL(request.url);
     const rows = await listFormRows(hname, safeTable, searchParams);
-    return NextResponse.json({ rows });
+    return NextResponse.json(
+      { rows },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
     return handleApiError(error, "forms GET", "Failed to fetch records.");
   }

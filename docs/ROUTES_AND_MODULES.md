@@ -31,8 +31,8 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 | `/pharmacy-dispensing` | `app/[Hname]/pharmacy-dispensing/page.tsx`, `utils.ts`, `_components/medicine-picker-modal.tsx` | Pharmacy dispensing from prescriptions + standalone walk-in pharmacy billing |
 | `/records` | `app/[Hname]/records/page.tsx` | Consolidated patient & visit history browser (vitals, consultations, pharmacy, billing) |
 | `/housekeeping` | `app/[Hname]/housekeeping/page.tsx` | Room & bed housekeeping cleaning status management |
-| `/manage-users` | `app/[Hname]/manage-users/page.tsx` | Admin staff user management, role assignment & per-user page overrides |
-| `/settings` | `app/[Hname]/settings/page.tsx` | Admin role creation & role-to-page permission configuration |
+| `/manage-users` | `app/[Hname]/manage-users/page.tsx` | Legacy direct route rendering `components/manage-users-panel.tsx` (also merged into `/settings` Users tab) |
+| `/settings` | `app/[Hname]/settings/page.tsx` | Admin Settings hub with Users (`components/manage-users-panel.tsx`), Roles, and Role Permissions tabs |
 | `/access-denied` | `app/[Hname]/access-denied/page.tsx` | Shown when user lacks RBAC access to a route |
 | `/feature-unavailable` | `app/[Hname]/feature-unavailable/page.tsx` | Shown when a module is restricted by SuperAdmin tenant feature gates |
 | `/pricing` | `app/[Hname]/pricing/page.tsx` | Hospital pricing & item/service rate management (`components/pricing-management-page.tsx`) |
@@ -57,7 +57,7 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 - `/bed-management/reports` (`reports/page.tsx`) — Bed occupancy, transfer audit & revenue reports
 
 ### Dynamic Masters (`app/[Hname]/masters/`)
-Most master screens are driven by `lib/navigation.ts` (`mastersData`) and rendered via `components/masters-form-page.tsx`, while `consultant-doctor-schedule` uses a custom schedule CRUD page:
+Most master screens are driven by `lib/navigation.ts` (`mastersData`) and rendered via `components/masters-form-page.tsx` (ascending default order, instant post-save refresh, and Filter/Sort controls), while `consultant-doctor-schedule` uses a custom schedule CRUD page:
 - `app/[Hname]/masters/page.tsx` & `[subgroup]/page.tsx` — Category/subgroup index cards.
 - **Accounts & Finance**: `account-type`, `bank-master`, `credit-card-type-master`, `currency`, `ledger-master`, `ledger-type`, `pay-mode`, `payment-terms`, `reason`, `sub-ledger-master`.
 - **Administrative & General**: `holiday-master`, `holiday-type`, `medical-certificate`, `reason`, `relationship`.

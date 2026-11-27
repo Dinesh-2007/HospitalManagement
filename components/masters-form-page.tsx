@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { PageLayout } from "./page-layout";
@@ -207,13 +207,21 @@ export function MastersFormPage({
     }
     return true;
   });
+  const [sortColumn, setSortColumn] = useState<string>("id");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const [showFilterBar, setShowFilterBar] = useState(false);
+  const [filterQuery, setFilterQuery] = useState("");
+  const [filterColumn, setFilterColumn] = useState<string>("all");
 
   const tableName = tableNameFromCardTitle(cardTitle);
   const params = useParams();
-  const hname = params?.Hname as string;
+  const hname = decodeURIComponent((params?.Hname as string) ?? "");
 
-  const loadRecords = useCallback(async () => {
-    setIsLoadingRecords(true);
+  const loadRecords = useCallback(async (options?: { silent?: boolean }) => {
+    if (!hname) return;
+    if (!options?.silent) {
+      setIsLoadingRecords(true);
+    }
 
     try {
       const rows = await fetchFormRows<SavedRecord>(hname, tableName);
@@ -223,7 +231,9 @@ export function MastersFormPage({
         error instanceof Error ? error.message : "Failed to load saved records.";
       setSubmitError(message);
     } finally {
-      setIsLoadingRecords(false);
+      if (!options?.silent) {
+        setIsLoadingRecords(false);
+      }
     }
   }, [tableName, hname]);
 
@@ -350,7 +360,8 @@ export function MastersFormPage({
         }
 
         setSubmitMessage("Record deleted successfully.");
-        await loadRecords();
+        setRecords((prev) => prev.filter((r) => Number(r.id) !== recordId));
+        await loadRecords({ silent: true });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Failed to delete record.";
@@ -386,18 +397,30 @@ export function MastersFormPage({
         id: f.id,
         type: f.type,
       }));
-      if (editingRecordId) {
-        await updateFormRow(hname, tableName, {
-          id: editingRecordId,
-          cardTitle,
-          fields: apiFields,
-          values,
-        });
-      } else {
-        await createFormRow(hname, tableName, {
-          cardTitle,
-          fields: apiFields,
-          values,
+      const wasEditing = editingRecordId !== null;
+      const saved = editingRecordId
+        ? await updateFormRow<SavedRecord>(hname, tableName, {
+            id: editingRecordId,
+            cardTitle,
+            fields: apiFields,
+            values,
+          })
+        : await createFormRow<SavedRecord>(hname, tableName, {
+            cardTitle,
+            fields: apiFields,
+            values,
+          });
+
+      if (saved?.row) {
+        const savedRow = saved.row;
+        setRecords((prev) => {
+          if (wasEditing) {
+            return prev.map((item) =>
+              Number(item.id) === Number(savedRow.id) ? savedRow : item,
+            );
+          }
+          const exists = prev.some((item) => Number(item.id) === Number(savedRow.id));
+          return exists ? prev : [...prev, savedRow];
         });
       }
 
@@ -409,11 +432,11 @@ export function MastersFormPage({
         setIsEditingMode(false);
       }
       setSubmitMessage(
-        editingRecordId
+        wasEditing
           ? `Updated successfully in ${tableName}.`
           : `Saved successfully to ${tableName}.`,
       );
-      await loadRecords();
+      await loadRecords({ silent: true });
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to save form values.";
@@ -428,18 +451,85 @@ export function MastersFormPage({
     await saveForm("save");
   }
 
-  const availableRecordColumns = new Set(
-    records.flatMap((record) => Object.keys(record)),
-  );
-  const recordColumns = [
-    "id",
-    ...fields.map((field) => columnNameFromFieldId(field.id)),
-    "created_at",
-    "updated_at",
-  ].filter(
-    (column, index, array) =>
-      array.indexOf(column) === index && availableRecordColumns.has(column),
-  );
+  const recordColumns = useMemo(() => {
+    const availableRecordColumns = new Set(
+      records.flatMap((record) => Object.keys(record)),
+    );
+    return [
+      "id",
+      ...fields.map((field) => columnNameFromFieldId(field.id)),
+      "created_at",
+      "updated_at",
+    ].filter(
+      (column, index, array) =>
+        array.indexOf(column) === index && availableRecordColumns.has(column),
+    );
+  }, [records, fields]);
+
+  const effectiveSortColumn = recordColumns.includes(sortColumn)
+    ? sortColumn
+    : recordColumns[0] ?? "id";
+
+  const displayedRecords = useMemo(() => {
+    const query = filterQuery.trim().toLowerCase();
+    const filtered = query
+      ? records.filter((record) => {
+          const colsToCheck =
+            filterColumn !== "all" && recordColumns.includes(filterColumn)
+              ? [filterColumn]
+              : recordColumns;
+          return colsToCheck.some((col) => {
+            const val = record[col];
+            if (val === null || val === undefined) return false;
+            const text = Array.isArray(val)
+              ? val.join(", ")
+              : typeof val === "object"
+                ? JSON.stringify(val)
+                : String(val);
+            return text.toLowerCase().includes(query);
+          });
+        })
+      : records;
+
+    const dir = sortDirection === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      const aVal = a[effectiveSortColumn];
+      const bVal = b[effectiveSortColumn];
+      const aEmpty = aVal === null || aVal === undefined || aVal === "";
+      const bEmpty = bVal === null || bVal === undefined || bVal === "";
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+
+      const aNum = Number(aVal);
+      const bNum = Number(bVal);
+      if (
+        !Number.isNaN(aNum) &&
+        !Number.isNaN(bNum) &&
+        typeof aVal !== "boolean" &&
+        typeof bVal !== "boolean" &&
+        String(aVal).trim() !== "" &&
+        String(bVal).trim() !== ""
+      ) {
+        return (aNum - bNum) * dir;
+      }
+
+      const aStr = Array.isArray(aVal) ? aVal.join(", ") : String(aVal);
+      const bStr = Array.isArray(bVal) ? bVal.join(", ") : String(bVal);
+      return aStr.localeCompare(bStr, undefined, { numeric: true, sensitivity: "base" }) * dir;
+    });
+  }, [records, recordColumns, filterQuery, filterColumn, effectiveSortColumn, sortDirection]);
+
+  const handleToggleColumnSort = (column: string) => {
+    if (effectiveSortColumn === column) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortColumn(column);
+      setSortDirection("asc");
+    }
+  };
+
+  const hasActiveFilter = filterQuery.trim().length > 0;
   const standardFieldCount = fields.filter((field) => !field.fullWidth).length;
   // Determine column count based on explicit prop or field count
   const shouldUseThreeColumns = columns === 3 || (columns === undefined && standardFieldCount >= 6);
@@ -776,15 +866,119 @@ export function MastersFormPage({
           </form>
         ) : (
           <div className="space-y-4">
-            <div>
-              <h3 className="text-base font-medium text-gray-800 dark:text-white/90">
-                Saved Records
-              </h3>
-              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                Latest entries stored in the{" "}
-                <span className="font-medium">{tableName}</span> table.
-              </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-base font-medium text-gray-800 dark:text-white/90">
+                  Saved Records
+                </h3>
+                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  {hasActiveFilter
+                    ? `Showing ${displayedRecords.length} of ${records.length} records in `
+                    : "Entries stored in the "}
+                  <span className="font-medium">{tableName}</span> table.
+                </p>
+              </div>
+
+              {records.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowFilterBar((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                      showFilterBar || hasActiveFilter
+                        ? "border-brand-500 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-500/10 dark:text-brand-300"
+                        : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-white/5"
+                    }`}
+                  >
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+                    </svg>
+                    Filter
+                    {hasActiveFilter ? (
+                      <span className="ml-0.5 rounded-full bg-brand-500 px-1.5 py-0.2 text-[10px] text-white">
+                        1
+                      </span>
+                    ) : null}
+                  </button>
+
+                  <div className="inline-flex items-center overflow-hidden rounded-lg border border-gray-300 bg-white dark:border-gray-700 dark:bg-gray-900">
+                    <select
+                      aria-label="Sort by column"
+                      value={effectiveSortColumn}
+                      onChange={(e) => setSortColumn(e.target.value)}
+                      className="bg-transparent px-2.5 py-2 text-xs font-medium text-gray-700 focus:outline-hidden dark:text-gray-300"
+                    >
+                      {recordColumns.map((col) => (
+                        <option key={col} value={col} className="dark:bg-gray-900">
+                          Sort: {col.replace(/_/g, " ")}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                      }
+                      title={sortDirection === "asc" ? "Ascending order" : "Descending order"}
+                      className="inline-flex items-center gap-1 border-l border-gray-300 px-2.5 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5"
+                    >
+                      {sortDirection === "asc" ? "Asc ↑" : "Desc ↓"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {showFilterBar && records.length > 0 && (
+              <div className="flex flex-col gap-2 rounded-xl border border-gray-200 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-white/[0.02] sm:flex-row sm:items-center">
+                <select
+                  aria-label="Filter column"
+                  value={filterColumn}
+                  onChange={(e) => setFilterColumn(e.target.value)}
+                  className="h-9 rounded-lg border border-gray-300 bg-white px-3 text-xs text-gray-700 focus:border-brand-300 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                >
+                  <option value="all">All columns</option>
+                  {recordColumns.map((col) => (
+                    <option key={col} value={col}>
+                      {col.replace(/_/g, " ")}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  placeholder="Type to filter records..."
+                  className="h-9 flex-1 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-300 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30"
+                />
+
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterQuery("");
+                      setFilterColumn("all");
+                    }}
+                    className="h-9 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-600 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
+
+            {submitMessage ? (
+              <p className="text-sm text-green-600 dark:text-green-400">
+                {submitMessage}
+              </p>
+            ) : null}
+
+            {submitError ? (
+              <p className="text-sm text-red-600 dark:text-red-400">
+                {submitError}
+              </p>
+            ) : null}
 
             {isLoadingRecords ? (
               <p className="text-sm text-gray-500 dark:text-gray-400">
@@ -794,6 +988,20 @@ export function MastersFormPage({
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 No records saved yet.
               </p>
+            ) : displayedRecords.length === 0 ? (
+              <div className="flex items-center justify-between rounded-lg border border-dashed border-gray-200 px-4 py-3 text-sm text-gray-500 dark:border-gray-800 dark:text-gray-400">
+                <span>No records match your current filter.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterQuery("");
+                    setFilterColumn("all");
+                  }}
+                  className="font-medium text-brand-600 hover:underline dark:text-brand-400"
+                >
+                  Clear filter
+                </button>
+              </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-800">
@@ -804,7 +1012,18 @@ export function MastersFormPage({
                           key={column}
                           className="px-4 py-3 text-left font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
                         >
-                          {column.replace(/_/g, " ")}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleColumnSort(column)}
+                            className="inline-flex items-center gap-1 uppercase tracking-wide transition hover:text-gray-800 dark:hover:text-white"
+                          >
+                            <span>{column.replace(/_/g, " ")}</span>
+                            {effectiveSortColumn === column ? (
+                              <span className="text-brand-500">
+                                {sortDirection === "asc" ? "↑" : "↓"}
+                              </span>
+                            ) : null}
+                          </button>
                         </th>
                       ))}
                       <th className="px-4 py-3 text-left font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
@@ -813,7 +1032,7 @@ export function MastersFormPage({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                    {records.map((record, index) => (
+                    {displayedRecords.map((record, index) => (
                       <tr key={`${String(record.id ?? index)}-${index}`}>
                         {recordColumns.map((column) => {
                           const value = record[column];

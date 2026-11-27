@@ -145,11 +145,12 @@ export const navigation: NavigationSection[] = [
     href: "/bed-management/reports",
   },
   {
-    title: "Administration",
-    items: [
-      { title: "Masters", href: "/masters" },
-      { title: "Manage Users", href: "/manage-users", isAdminOnly: true },
-      { title: "Settings", href: "/settings", isAdminOnly: true },
-    ],
+    title: "Masters",
+    href: "/masters",
+  },
+  {
+    title: "Settings",
+    href: "/settings",
+    isAdminOnly: true,
   },
 ];

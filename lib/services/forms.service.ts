@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import bcrypt from "bcrypt";
 import { getTenantDB } from "@/lib/db";
-import { tableExists } from "@/lib/db/helpers";
+import { invalidateSchemaHelperCache, tableExists } from "@/lib/db/helpers";
 import {
   ensureDynamicMasterTable,
   ensureTenantSchema,
@@ -194,7 +194,9 @@ export async function listFormRows(
       key === "limit" ||
       key === "offset" ||
       key === "page" ||
-      key === "pageSize"
+      key === "pageSize" ||
+      key === "sortBy" ||
+      key === "sortDir"
     ) {
       return;
     }
@@ -248,7 +250,7 @@ export async function listFormRows(
   const limitIdx = filterValues.length + 1;
   const offsetIdx = filterValues.length + 2;
   const rowsResult = await pool.query(
-    `SELECT * FROM ${quoteIdentifier(tableName)} ${whereClause} ORDER BY id DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+    `SELECT * FROM ${quoteIdentifier(tableName)} ${whereClause} ORDER BY id ASC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
     [...filterValues, limit, offset],
   );
   return rowsResult.rows;
@@ -297,6 +299,7 @@ export async function createFormRow(
   }
 
   await ensureDynamicMasterTable(pool, hname, tableName, fields);
+  invalidateSchemaHelperCache(pool);
 
   const insertableFields = fields.filter((field) =>
     Object.prototype.hasOwnProperty.call(values, field.id),
@@ -383,6 +386,7 @@ export async function updateFormRow(
   }
 
   await ensureDynamicMasterTable(pool, hname, tableName, fields);
+  invalidateSchemaHelperCache(pool);
 
   const updatableFields = fields.filter((field) =>
     Object.prototype.hasOwnProperty.call(values, field.id),

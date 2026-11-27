@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
+import { ManageUsersPanel } from "../../../components/manage-users-panel";
 import { PencilIcon, TrashBinIcon, PlusIcon } from "../../../components/icons";
 import { getAssignablePages, PAGE_GROUPS } from "../../../lib/page-registry";
 import type { PageEntry } from "../../../lib/page-registry";
@@ -43,12 +44,12 @@ function filterByGates(
   return result;
 }
 
-type Tab = "roles" | "permissions";
+type Tab = "users" | "roles" | "permissions";
 
 export default function SettingsPage() {
   const params = useParams();
   const hname = decodeURIComponent((params?.Hname as string) ?? "");
-  const [activeTab, setActiveTab] = useState<Tab>("roles");
+  const [activeTab, setActiveTab] = useState<Tab>("users");
   const { tenantFeatureGates } = useRBAC();
 
   const assignablePages = useMemo(
@@ -64,11 +65,22 @@ export default function SettingsPage() {
             Settings
           </h2>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Manage roles, permissions and access control for your hospital.
+            Manage users, roles, permissions and access control for your hospital.
           </p>
         </div>
 
         <div className="mb-6 flex w-fit gap-1 rounded-2xl bg-gray-100 p-1.5 dark:bg-gray-800">
+          <button
+            type="button"
+            onClick={() => setActiveTab("users")}
+            className={`rounded-xl px-5 py-2 text-sm font-semibold transition ${
+              activeTab === "users"
+                ? "bg-white text-gray-900 shadow dark:bg-gray-700 dark:text-white"
+                : "text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
+            }`}
+          >
+            Users
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab("roles")}
@@ -93,6 +105,12 @@ export default function SettingsPage() {
           </button>
         </div>
 
+        {activeTab === "users" && (
+          <ManageUsersPanel
+            hname={hname}
+            onGoToRoles={() => setActiveTab("roles")}
+          />
+        )}
         {activeTab === "roles" && <RolesTab hname={hname} />}
         {activeTab === "permissions" && (
           <PermissionsTab hname={hname} assignablePages={assignablePages} />
