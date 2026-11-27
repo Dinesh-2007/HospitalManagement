@@ -65,6 +65,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule` (custom schedule CRUD page with date-range day auto-detection, time window/slot calculation, and live schedule summary backed by `@/lib/api` form helpers for `consultant_doctor_schedule` and `consultant_doctor_master`), `department-master`.
 - **Lab & Hospital Facility**: `bed`, `bed-type`, `building-master`, `equipment-master`, `floor-master`, `lab`, `medicine-usage`, `operation-theater`, `room-master`, `room-purpose`, `room-type`, `ward`.
 - **Pharmacy & Inventory**: `assets`, `hospital-master`, `item-category`, `item-master`, `item-uom`, `manufacturer`, `medical-certificate`, `medicine-usage`, `service`, `warehouse-master`.
+- **Active/Inactive Lifecycle Fields**: Only `ledger-master`, `sub-ledger-master`, `consultant-doctor`, and `consultant-doctor-schedule` retain `activeFrom`, `inactiveFrom`, and `inactiveReason` form fields; all other masters omit them from the UI (existing DB columns remain intact for backward compatibility).
 
 ### Patient Self-Service Portal
 - **Public (`PUBLIC_TENANT_ROUTES`)**: `/book-appointment`, `/book-appointment/calendar`, `/patient-login`, `/patient-dashboard`, `/patient-book-appointment`.
