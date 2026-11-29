@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Country, State, City } from "country-state-city";
+import { useEffect, useState } from "react";
+import { useGeoLocationsByName } from "@/lib/hooks/use-geo-locations";
 import { useParams } from "next/navigation";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
 import { PhoneInputField } from "../../../components/ui/phone-input";
@@ -120,18 +120,11 @@ export default function PatientProfilePage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedCountryCode, setSelectedCountryCode] = useState("");
-  const [selectedStateCode, setSelectedStateCode] = useState("");
-
-  const countries = useMemo(() => Country.getAllCountries(), []);
-  const states = useMemo(
-    () => (selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : []),
-    [selectedCountryCode],
-  );
-  const cities = useMemo(
-    () => (selectedCountryCode && selectedStateCode ? City.getCitiesOfState(selectedCountryCode, selectedStateCode) : []),
-    [selectedCountryCode, selectedStateCode],
-  );
+  const { countries, states, cities } = useGeoLocationsByName({
+    countryName: patientData.country,
+    stateName: patientData.state,
+    enabled: isEditing,
+  });
 
   useEffect(() => {
     if (!hname) return;
@@ -145,15 +138,6 @@ export default function PatientProfilePage() {
           const values = fromRow(data.row ?? {});
           setPatientData(values);
           setOriginalData(values);
-
-          // Pre-set location codes if data exists
-          const country = countries.find(c => c.name === values.country);
-          if (country) {
-            setSelectedCountryCode(country.isoCode);
-            const stateList = State.getStatesOfCountry(country.isoCode);
-            const state = stateList.find(s => s.name === values.state);
-            if (state) setSelectedStateCode(state.isoCode);
-          }
         }
       } catch (e) {
         setError("Failed to load profile data.");
@@ -162,7 +146,7 @@ export default function PatientProfilePage() {
       }
     }
     void loadProfile();
-  }, [hname, countries]);
+  }, [hname]);
 
   const updateField = (field: keyof ProfileFormValues, value: string) => {
     setPatientData(prev => ({ ...prev, [field]: value }));
@@ -170,17 +154,12 @@ export default function PatientProfilePage() {
   };
 
   const handleCountryChange = (name: string) => {
-    const country = countries.find(c => c.name === name);
-    setSelectedCountryCode(country?.isoCode ?? "");
-    setSelectedStateCode("");
     updateField("country", name);
     updateField("state", "");
     updateField("city", "");
   };
 
   const handleStateChange = (name: string) => {
-    const state = states.find(s => s.name === name);
-    setSelectedStateCode(state?.isoCode ?? "");
     updateField("state", name);
     updateField("city", "");
   };

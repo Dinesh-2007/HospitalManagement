@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useSyncExternalStore } from "react";
-import { Country, State, City } from "country-state-city";
+import { useGeoLocations } from "@/lib/hooks/use-geo-locations";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   MastersFormPage,
@@ -38,9 +38,10 @@ export default function PatientRegistrationPage() {
   const localFirstName = nameParts[0] ?? "";
   const localLastName = nameParts.slice(1).join(" ");
 
-  const countries = Country.getAllCountries();
-  const states = selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : [];
-  const cities = selectedStateCode ? City.getCitiesOfState(selectedCountryCode, selectedStateCode) : [];
+  const { countries, states, cities } = useGeoLocations({
+    countryCode: selectedCountryCode,
+    stateCode: selectedStateCode,
+  });
 
   const countryNameToCode: Record<string, string> = {};
   countries.forEach((country) => {

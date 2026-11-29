@@ -1,6 +1,6 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 
-export async function ensureUsersSchema(pool: Pool): Promise<void> {
+export async function ensureUsersSchema(pool: Pool | PoolClient): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,

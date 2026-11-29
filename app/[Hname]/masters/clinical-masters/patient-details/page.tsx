@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Country, State, City } from "country-state-city";
+import { useGeoLocations } from "@/lib/hooks/use-geo-locations";
 import { useParams } from "next/navigation";
 import {
   MastersFormPage,
@@ -45,9 +45,10 @@ export default function PatientDetailsPage() {
     loadPatientTypes();
   }, [hname]);
 
-  const countries = Country.getAllCountries();
-  const states = selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : [];
-  const cities = selectedStateCode ? City.getCitiesOfState(selectedCountryCode, selectedStateCode) : [];
+  const { countries, states, cities } = useGeoLocations({
+    countryCode: selectedCountryCode,
+    stateCode: selectedStateCode,
+  });
 
   // Map country name to ISO code
   const countryNameToCode: { [key: string]: string } = {};

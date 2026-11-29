@@ -157,16 +157,24 @@ export async function signUserPermissionsJWT(
   );
 }
 
+export function validateUserPermissionsPayload(
+  payload: PermissionPayload | null,
+  expectedHname: string,
+  expectedUsername: string,
+): PermissionPayload | null {
+  if (!payload || payload.kind !== "perms") return null;
+  if (payload.hname !== expectedHname.trim().toLowerCase()) return null;
+  if (payload.sub !== expectedUsername) return null;
+  return payload;
+}
+
 export async function verifyUserPermissionsJWT(
   token: string | undefined | null,
   expectedHname: string,
   expectedUsername: string,
 ): Promise<PermissionPayload | null> {
   const payload = await verifyPermissionJWT(token);
-  if (!payload || payload.kind !== "perms") return null;
-  if (payload.hname !== expectedHname.trim().toLowerCase()) return null;
-  if (payload.sub !== expectedUsername) return null;
-  return payload;
+  return validateUserPermissionsPayload(payload, expectedHname, expectedUsername);
 }
 
 export async function signTenantGatesJWT(

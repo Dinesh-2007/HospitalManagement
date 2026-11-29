@@ -1,9 +1,9 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { quoteIdentifier } from "@/lib/master-form-table";
 
 const TABLE = quoteIdentifier("patient_registration");
 
-export async function ensurePatientsSchema(pool: Pool): Promise<void> {
+export async function ensurePatientsSchema(pool: Pool | PoolClient): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ${TABLE} (
       id BIGSERIAL PRIMARY KEY,
@@ -42,14 +42,17 @@ export async function ensurePatientsSchema(pool: Pool): Promise<void> {
     )
   `);
 
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS patient_id TEXT`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS dob DATE`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS gender TEXT`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS mobile TEXT`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS mobile_country_code TEXT`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS first_name TEXT`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS last_name TEXT`);
-  await pool.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS patient_type TEXT`);
+  await pool.query(`
+    ALTER TABLE ${TABLE}
+      ADD COLUMN IF NOT EXISTS patient_id TEXT,
+      ADD COLUMN IF NOT EXISTS dob DATE,
+      ADD COLUMN IF NOT EXISTS gender TEXT,
+      ADD COLUMN IF NOT EXISTS mobile TEXT,
+      ADD COLUMN IF NOT EXISTS mobile_country_code TEXT,
+      ADD COLUMN IF NOT EXISTS first_name TEXT,
+      ADD COLUMN IF NOT EXISTS last_name TEXT,
+      ADD COLUMN IF NOT EXISTS patient_type TEXT
+  `);
 
   await pool.query(
     `UPDATE ${TABLE} SET first_name = patient_name WHERE first_name IS NULL AND patient_name IS NOT NULL AND patient_name <> ''`,
@@ -63,13 +66,25 @@ export async function ensurePatientsSchema(pool: Pool): Promise<void> {
     // Constraint already exists or duplicate legacy rows prevent adding it
   }
 
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_patient_registration_mobile ON ${TABLE} (mobile)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_patient_registration_linked_pid ON ${TABLE} (linked_patient_id)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_patient_registration_name_lower ON ${TABLE} (LOWER(patient_name))`,
-  );
+  await Promise.all([
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_patient_registration_mobile ON ${TABLE} (mobile)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_patient_registration_linked_pid ON ${TABLE} (linked_patient_id)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_patient_registration_name_lower ON ${TABLE} (LOWER(patient_name))`,
+    ),
+    pool
+      .query(
+        `CREATE INDEX IF NOT EXISTS idx_patient_registration_mobile_digits ON ${TABLE} (regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'))`,
+      )
+      .catch(() => {}),
+    pool
+      .query(
+        `CREATE INDEX IF NOT EXISTS idx_patient_registration_full_name_lower ON ${TABLE} (LOWER(TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))))`,
+      )
+      .catch(() => {}),
+  ]);
 }

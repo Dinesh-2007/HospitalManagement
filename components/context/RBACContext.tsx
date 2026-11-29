@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
@@ -95,10 +96,11 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
     allowedPages: EMPTY_SET,
     tenantFeatureGates: EMPTY_SET,
   });
-  const [reloadNonce, setReloadNonce] = useState(0);
+  const hydratedHnameRef = useRef<string | null>(null);
 
   const applySnapshot = useCallback((snapshot: RBACSnapshot | null) => {
     if (!snapshot) {
+      hydratedHnameRef.current = null;
       setPermState((prev) => {
         if (prev.hname === null && prev.username === null) return prev;
         return {
@@ -113,6 +115,7 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    hydratedHnameRef.current = snapshot.hname;
     setPermState({
       hname: snapshot.hname,
       username: snapshot.username,
@@ -126,6 +129,7 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearPermissions = useCallback(() => {
+    hydratedHnameRef.current = null;
     setPermState({
       hname: null,
       username: null,
@@ -140,6 +144,7 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
     if (!hname) return;
     try {
       const data = await fetchMyPermissions(hname);
+      hydratedHnameRef.current = hname;
       setPermState({
         hname,
         username: data.username ?? null,
@@ -151,6 +156,7 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
         tenantFeatureGates: new Set(data.tenantFeatureGates ?? []),
       });
     } catch (error) {
+      hydratedHnameRef.current = null;
       setPermState({
         hname,
         username: null,
@@ -167,12 +173,13 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hname || !isStaffShellRoute) return;
-    if (permState.hname === hname && reloadNonce === 0) return;
+    if (permState.hname === hname || hydratedHnameRef.current === hname) return;
 
     let active = true;
     fetchMyPermissions(hname)
       .then((data) => {
         if (!active) return;
+        hydratedHnameRef.current = hname;
         setPermState({
           hname,
           username: data.username ?? null,
@@ -186,6 +193,7 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
       })
       .catch((error) => {
         if (!active) return;
+        hydratedHnameRef.current = null;
         setPermState({
           hname,
           username: null,
@@ -201,7 +209,7 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [hname, isStaffShellRoute, permState.hname, reloadNonce, router]);
+  }, [hname, isStaffShellRoute, permState.hname, router]);
 
   const isLoading = hname !== null && isStaffShellRoute && permState.hname !== hname;
   const username = !isLoading && permState.hname === hname ? permState.username : null;
@@ -215,7 +223,6 @@ export function RBACProvider({ children }: { children: React.ReactNode }) {
       : EMPTY_SET;
 
   const reload = useCallback(async () => {
-    setReloadNonce((n) => n + 1);
     await fetchPermissions();
   }, [fetchPermissions]);
 

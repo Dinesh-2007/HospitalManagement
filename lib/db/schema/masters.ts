@@ -36,7 +36,13 @@ function getColumnType(fieldType: DynamicFormField["type"]): string {
   }
 }
 
-const masterTableCache = new Map<string, Promise<void>>();
+declare global {
+  var __hsmsMasterTableCache: Map<string, Promise<void>> | undefined;
+}
+
+const masterTableCache =
+  globalThis.__hsmsMasterTableCache ?? new Map<string, Promise<void>>();
+globalThis.__hsmsMasterTableCache = masterTableCache;
 
 export async function ensureDynamicMasterTable(
   pool: Pool,
@@ -108,20 +114,36 @@ export async function ensureDynamicMasterTable(
     const existingColumns = new Set(
       existingColumnsResult.rows.map((row) => row.column_name),
     );
+    const hadTableColumns = existingColumns.size > 0;
 
+    const missingClauses: string[] = [];
+    const seenCols = new Set<string>();
     for (const field of fields) {
       const columnName = columnNameFromFieldId(field.id);
-      if (existingColumns.has(columnName)) continue;
-      await pool.query(
-        `ALTER TABLE ${quotedTable} ADD COLUMN IF NOT EXISTS ${quoteIdentifier(columnName)} ${getColumnType(field.type)}`,
+      if (existingColumns.has(columnName) || seenCols.has(columnName)) continue;
+      seenCols.add(columnName);
+      missingClauses.push(
+        `ADD COLUMN IF NOT EXISTS ${quoteIdentifier(columnName)} ${getColumnType(field.type)}`,
       );
     }
 
-    if (tableName === "doctor_consultation_entry" && !existingColumns.has("rno")) {
-      await pool.query(`ALTER TABLE ${quotedTable} ADD COLUMN IF NOT EXISTS rno TEXT`);
+    if (
+      tableName === "doctor_consultation_entry" &&
+      !existingColumns.has("rno") &&
+      !seenCols.has("rno")
+    ) {
+      missingClauses.push(`ADD COLUMN IF NOT EXISTS rno TEXT`);
     }
 
-    invalidateSchemaHelperCache(pool);
+    if (missingClauses.length > 0) {
+      await pool.query(
+        `ALTER TABLE ${quotedTable}\n        ${missingClauses.join(",\n        ")}`,
+      );
+    }
+
+    if (!hadTableColumns || missingClauses.length > 0) {
+      invalidateSchemaHelperCache(pool, tableName);
+    }
   })().catch((err) => {
     masterTableCache.delete(cacheKey);
     throw err;

@@ -36,14 +36,14 @@ PostgreSQL (Main DB + one Tenant DB per hospital)
 
 1. **Main Directory Database (`process.env.DB_NAME`)**: Stores the `hospitals` registry (`site_name`, `hospital_name`, `admin_mail`, `country`, `timezone`, `currency_code`, `currency_name`, `currency_symbol`).
 2. **Tenant Databases (`getSafeDbName(hname)`)**: `createTenantDbIfNotExists(hname)` creates a dedicated PostgreSQL database per hospital during account creation (`createHospitalTenant` in `lib/services/tenant.service.ts`), sanitizing identifiers via `name.toLowerCase().replace(/[^a-z0-9_]/g, "_")`.
-3. **Cached Tenant Pools**: `getTenantDB(hname)` caches one `pg.Pool` per sanitized DB name (`max: 20`, `idleTimeoutMillis: 30_000`, `connectionTimeoutMillis: 10_000`) and persists it on `globalThis.__tenantPools` in non-production to prevent connection leaks across HMR reloads.
-4. **Schema Bootstrapping**: `ensureMainSchema(pool)` and `ensureTenantSchema(pool, hname)` in `lib/db/schema/index.ts` coalesce concurrent initialization calls via in-flight `Promise` caches (evicting on failure so transient outages can recover).
+3. **Cached Tenant Pools**: `getTenantDB(hname)` caches one `pg.Pool` per sanitized DB name (`max: 6` per tenant / `8` main, `idleTimeoutMillis: 600_000`, `connectionTimeoutMillis: 25_000`, `keepAliveInitialDelayMillis: 10_000`, attached `error` handlers) on `globalThis.__tenantPools` across all environments. `app/[Hname]/layout.tsx` also triggers non-blocking `warmTenantPool(hname)` when a tenant exists (`config.exists`).
+4. **Schema Bootstrapping & Versioning**: `ensureMainSchema(pool)` and `ensureTenantSchema(pool, hname)` in `lib/db/schema/index.ts` store an integer version in `_hsms_schema_meta` so cold workers validate schema state with a single query instead of re-running 130+ DDL statements, while acquiring 1 dedicated `PoolClient` when migrations actually run and coalescing in-flight `Promise` calls on `globalThis`. Explicit re-initialization is exposed at `GET`/`POST /api/[Hname]/init`.
 
 ---
 
 ## 3. Authentication, RBAC & SuperAdmin Gates (`proxy.ts`, `lib/auth/session.ts`, `lib/auth/jwt.ts`)
 
-Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async function proxy(request)`). HSMS uses **Web Crypto (`globalThis.crypto.subtle`) HMAC-SHA256 signed tokens** stored in `HttpOnly`, `SameSite=Lax` cookies (`secure` when `NODE_ENV === "production"`), verifiable in both Proxy and Node handlers. Signing helpers live in `lib/auth/crypto.ts` (reading `AUTH_SECRET`, with `RBAC_JWT_SECRET` fallback).
+Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async function proxy(request)`). HSMS uses **Web Crypto (`globalThis.crypto.subtle`) HMAC-SHA256 signed tokens** stored in `HttpOnly`, `SameSite=Lax` cookies (`secure` when `NODE_ENV === "production"`), verifiable in both Proxy and Node handlers. Signing helpers live in `lib/auth/crypto.ts` (caching imported `CryptoKey` objects on `globalThis.__hsmsHmacKeyCache` and reading `AUTH_SECRET`, with `RBAC_JWT_SECRET` fallback), and `proxy.ts` verifies the 3 staff cookies concurrently via `Promise.all`.
 
 ### Cookie Types
 - **Staff session cookie**: `auth_<sanitized_hname>` (`kind: "staff"`, payload `{ kind, username, hname, role, exp }`, 7-day TTL). Issued by `loginAction` (`app/actions/auth.ts`).
@@ -62,14 +62,15 @@ Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async
   2. For non-core-admin routes (everything except `/manage-users` and `/settings`), enforce `tgates_<hname>` (`isPathPermitted`); licensed gaps redirect to `/{Hname}/feature-unavailable?path=...`.
   3. Enforce user-level RBAC: `/manage-users` and `/settings` require `permPayload.pages.includes("*")`; other routes require `isPathPermitted(permPayload, subPath)` or redirect to `/{Hname}/access-denied?path=...`.
 - **API Suspension, Module RBAC & Rate Limiting**:
-  - `requireStaffAuth(hname)` and `requireStaffOrPatientAuth(hname)` enforce live (30s-cached) `isTenantEnabled(hname)` returning `403` if suspended; public tenant endpoints (`appointments` `GET`/`POST`, `patient-auth` `POST`, `doctor-profile` `GET`, `forms` public `GET`) check `requireTenantEnabled(hname)`.
-  - `requireStaffModuleAccess(hname, allowedPrefixes)` enforces both tenant feature gates and user role/allow-deny overrides directly on domain API routes (`billing`, `dispense`, `vitals`, `check-in`, `infrastructure`, `patient-records`, `patient-search`, `doctor-profile`).
+  - `requireStaffAuth(hname)` and `requireStaffOrPatientAuth(hname)` enforce live (5-minute single-flight cached with mutation invalidation) `isTenantEnabled(hname)` returning `403` if suspended; public tenant endpoints (`appointments` `GET`/`POST`, `patient-auth` `POST`, `doctor-profile` `GET`, `forms` public `GET`) check `requireTenantEnabled(hname)`.
+  - `requireStaffModuleAccess(hname, allowedPrefixes)` and `requireTenantAdminAuth(hname)` enforce tenant feature gates (5-minute single-flight cache) and user RBAC/admin resolution (`resolveUserPermissions` / `isTenantAdmin`, 60-second `globalThis` single-flight cache invalidated immediately on user/role/override/tenant mutations).
   - `lib/auth/rate-limit.ts` (`checkRateLimit`) throttles authentication attempts on `/api/super-admin/auth`, `loginAction`, and `/api/[Hname]/patient-auth` (`429` with `Retry-After`).
   - `GET /api/[Hname]/my-permissions` re-signs fresh `perms_*` and `tgates_*` cookies so `proxy.ts` immediately reflects SuperAdmin or Tenant Admin changes.
 
 ### Client RBAC Filtering (`RBACContext` + `PAGE_REGISTRY`)
 - `lib/page-registry.ts` defines the canonical list of tenant page keys (`PAGE_REGISTRY`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
-- `components/context/RBACContext.tsx` loads `/api/[Hname]/my-permissions` via `fetchMyPermissions` and exposes `canAccess(pageKey)` to `components/sidebar.tsx` (filtering navigation entries), `app/[Hname]/settings/page.tsx`, and `app/[Hname]/manage-users/page.tsx`.
+- `app/[Hname]/layout.tsx` hydrates `RBACContext` (`getServerRBACSnapshot` + `RBACHydrator`, tracked via `hydratedHnameRef` to avoid duplicate `/api/[Hname]/my-permissions` client fetches after login) along with `HospitalTimezoneProvider` and `HospitalCurrencyProvider` from `getHospitalConfig(hname)` (`lib/hospital-config.ts`).
+- `components/context/RBACContext.tsx` exposes `canAccess(pageKey)` to `components/sidebar.tsx` (filtering navigation entries), `app/[Hname]/settings/page.tsx`, and `app/[Hname]/manage-users/page.tsx`, and refreshes from `/api/[Hname]/my-permissions` only when needed.
 
 ---
 

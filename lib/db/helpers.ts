@@ -6,6 +6,10 @@ const TRUE_TTL_MS = 5 * 60_000;
 const FALSE_TTL_MS = 60_000;
 
 const helperCache = new WeakMap<Pool | PoolClient, Map<string, HelperCacheEntry>>();
+const publicTablesCache = new WeakMap<
+  Pool | PoolClient,
+  { tables: Set<string>; expiresAt: number }
+>();
 
 function getPoolCache(pool: Pool | PoolClient): Map<string, HelperCacheEntry> {
   let map = helperCache.get(pool);
@@ -16,8 +20,45 @@ function getPoolCache(pool: Pool | PoolClient): Map<string, HelperCacheEntry> {
   return map;
 }
 
-export function invalidateSchemaHelperCache(pool: Pool | PoolClient): void {
-  helperCache.delete(pool);
+export async function getPublicTables(
+  pool: Pool | PoolClient,
+): Promise<Set<string>> {
+  const cached = publicTablesCache.get(pool);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.tables;
+  }
+
+  const res = await pool.query<{ tablename: string }>(
+    `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`,
+  );
+  const tables = new Set(res.rows.map((r) => r.tablename));
+  publicTablesCache.set(pool, { tables, expiresAt: Date.now() + TRUE_TTL_MS });
+  return tables;
+}
+
+export function invalidateSchemaHelperCache(
+  pool: Pool | PoolClient,
+  tableName?: string,
+): void {
+  if (!tableName) {
+    helperCache.delete(pool);
+    publicTablesCache.delete(pool);
+    return;
+  }
+  const tablesEntry = publicTablesCache.get(pool);
+  if (tablesEntry && !tablesEntry.tables.has(tableName)) {
+    publicTablesCache.delete(pool);
+  }
+  const cache = helperCache.get(pool);
+  if (!cache) return;
+  cache.delete(`table:${tableName}`);
+  const colPrefix = `col:${tableName}:`;
+  const genPrefix = `gen:${tableName}:`;
+  for (const key of cache.keys()) {
+    if (key.startsWith(colPrefix) || key.startsWith(genPrefix)) {
+      cache.delete(key);
+    }
+  }
 }
 
 export async function tableExists(

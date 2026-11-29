@@ -11,6 +11,7 @@ import { createHospitalTenant } from "@/lib/services/tenant.service";
 import { sanitizeAssignablePageKeys } from "@/lib/page-registry";
 import { clearCurrencyCache } from "@/lib/currency";
 import { clearTimezoneCache } from "@/lib/timezone";
+import { invalidateUserPermissionsCache } from "@/lib/services/rbac.service";
 import {
   ConflictError,
   NotFoundError,
@@ -18,7 +19,7 @@ import {
   ValidationError,
 } from "@/lib/api/response";
 
-const CACHE_TTL_MS = 30_000;
+const CACHE_TTL_MS = 5 * 60_000;
 const DUMMY_BCRYPT_HASH =
   "$2b$12$C6UzMDM.H6dfI/f/IKcEeO6V6b3pW8kQ2N2wKqzY6Kqv3W5v9eF6y";
 const SUPER_ADMIN_BOOTSTRAP_LOCK_ID = 74829103;
@@ -28,17 +29,23 @@ type CacheEntry<T> = { value: T; expiresAt: number };
 declare global {
   var __hsmsTenantEnabledCache: Map<string, CacheEntry<boolean>> | undefined;
   var __hsmsTenantGatesCache: Map<string, CacheEntry<string[]>> | undefined;
+  var __hsmsTenantEnabledInflight: Map<string, Promise<boolean>> | undefined;
+  var __hsmsTenantGatesInflight: Map<string, Promise<string[]>> | undefined;
 }
 
 const tenantEnabledCache =
   globalThis.__hsmsTenantEnabledCache ?? new Map<string, CacheEntry<boolean>>();
 const tenantGatesCache =
   globalThis.__hsmsTenantGatesCache ?? new Map<string, CacheEntry<string[]>>();
+const tenantEnabledInflight =
+  globalThis.__hsmsTenantEnabledInflight ?? new Map<string, Promise<boolean>>();
+const tenantGatesInflight =
+  globalThis.__hsmsTenantGatesInflight ?? new Map<string, Promise<string[]>>();
 
-if (process.env.NODE_ENV !== "production") {
-  globalThis.__hsmsTenantEnabledCache = tenantEnabledCache;
-  globalThis.__hsmsTenantGatesCache = tenantGatesCache;
-}
+globalThis.__hsmsTenantEnabledCache = tenantEnabledCache;
+globalThis.__hsmsTenantGatesCache = tenantGatesCache;
+globalThis.__hsmsTenantEnabledInflight = tenantEnabledInflight;
+globalThis.__hsmsTenantGatesInflight = tenantGatesInflight;
 
 function normalizeCacheKey(siteName: string): string {
   return siteName.trim().toLowerCase();
@@ -128,35 +135,46 @@ export async function authenticateSuperAdmin(
 
   await ensureMainSchema(pool);
 
-  await withTransaction(pool, async (client) => {
-    await client.query("SELECT pg_advisory_xact_lock($1)", [
-      SUPER_ADMIN_BOOTSTRAP_LOCK_ID,
-    ]);
-    const countRes = await client.query<{ count: string }>(
-      "SELECT COUNT(*) FROM super_admins",
-    );
-    const count = parseInt(countRes.rows[0]?.count ?? "0", 10);
-    if (count === 0) {
-      if (cleanPass.length < 8) {
-        throw new ValidationError(
-          "Initial Super Admin password must be at least 8 characters.",
-        );
-      }
-      const salt = await bcrypt.genSalt(12);
-      const hash = await bcrypt.hash(cleanPass, salt);
-      await client.query(
-        "INSERT INTO super_admins (username, password_hash) VALUES ($1, $2) ON CONFLICT (username) DO NOTHING",
-        [cleanUser, hash],
-      );
-    }
-  });
-
   const res = await pool.query<{ password_hash: string }>(
     "SELECT password_hash FROM super_admins WHERE username = $1 LIMIT 1",
     [cleanUser],
   );
   const record = res.rows[0];
   if (!record) {
+    const anyAdminRes = await pool.query<{ exists: number }>(
+      "SELECT 1 AS exists FROM super_admins LIMIT 1",
+    );
+    if (anyAdminRes.rowCount === 0) {
+      const bootstrapped = await withTransaction(pool, async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock($1)", [
+          SUPER_ADMIN_BOOTSTRAP_LOCK_ID,
+        ]);
+        const countRes = await client.query<{ count: string }>(
+          "SELECT COUNT(*) FROM super_admins",
+        );
+        const count = parseInt(countRes.rows[0]?.count ?? "0", 10);
+        if (count !== 0) {
+          return false;
+        }
+        if (cleanPass.length < 8) {
+          throw new ValidationError(
+            "Initial Super Admin password must be at least 8 characters.",
+          );
+        }
+        const salt = await bcrypt.genSalt(12);
+        const hash = await bcrypt.hash(cleanPass, salt);
+        await client.query(
+          "INSERT INTO super_admins (username, password_hash) VALUES ($1, $2) ON CONFLICT (username) DO NOTHING",
+          [cleanUser, hash],
+        );
+        return true;
+      });
+      if (bootstrapped) {
+        const token = await signSuperAdminJWT(cleanUser);
+        return { username: cleanUser, token };
+      }
+    }
+
     await bcrypt.compare(cleanPass, DUMMY_BCRYPT_HASH);
     throw new UnauthorizedError("Invalid credentials");
   }
@@ -244,17 +262,31 @@ export async function isTenantEnabled(siteName: string): Promise<boolean> {
     return cached.value;
   }
 
-  await ensureMainSchema(pool);
-  const res = await pool.query<{ is_enabled: boolean }>(
-    "SELECT is_enabled FROM tenant_settings WHERE site_name = $1 LIMIT 1",
-    [siteName],
-  );
-  const enabled = res.rows[0]?.is_enabled !== false;
-  tenantEnabledCache.set(cacheKey, {
-    value: enabled,
-    expiresAt: Date.now() + CACHE_TTL_MS,
-  });
-  return enabled;
+  const inflight = tenantEnabledInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const promise = (async () => {
+    try {
+      await ensureMainSchema(pool);
+      const res = await pool.query<{ is_enabled: boolean }>(
+        "SELECT is_enabled FROM tenant_settings WHERE site_name = $1 LIMIT 1",
+        [siteName],
+      );
+      const enabled = res.rows[0]?.is_enabled !== false;
+      tenantEnabledCache.set(cacheKey, {
+        value: enabled,
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      });
+      return enabled;
+    } finally {
+      tenantEnabledInflight.delete(cacheKey);
+    }
+  })();
+
+  tenantEnabledInflight.set(cacheKey, promise);
+  return promise;
 }
 
 export async function getTenantFeatureGates(siteName: string): Promise<string[]> {
@@ -264,17 +296,31 @@ export async function getTenantFeatureGates(siteName: string): Promise<string[]>
     return cached.value;
   }
 
-  await ensureMainSchema(pool);
-  const res = await pool.query<{ page_key: string }>(
-    "SELECT page_key FROM tenant_feature_gates WHERE site_name = $1 ORDER BY page_key",
-    [siteName],
-  );
-  const gates = res.rows.map((r) => r.page_key);
-  tenantGatesCache.set(cacheKey, {
-    value: gates,
-    expiresAt: Date.now() + CACHE_TTL_MS,
-  });
-  return gates;
+  const inflight = tenantGatesInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const promise = (async () => {
+    try {
+      await ensureMainSchema(pool);
+      const res = await pool.query<{ page_key: string }>(
+        "SELECT page_key FROM tenant_feature_gates WHERE site_name = $1 ORDER BY page_key",
+        [siteName],
+      );
+      const gates = res.rows.map((r) => r.page_key);
+      tenantGatesCache.set(cacheKey, {
+        value: gates,
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      });
+      return gates;
+    } finally {
+      tenantGatesInflight.delete(cacheKey);
+    }
+  })();
+
+  tenantGatesInflight.set(cacheKey, promise);
+  return promise;
 }
 
 export async function setTenantFeatureGates(
@@ -367,6 +413,7 @@ export async function deleteTenant(
     throw new NotFoundError("Tenant not found");
   }
   invalidateTenantCache(siteName);
+  invalidateUserPermissionsCache(siteName);
   clearTimezoneCache(siteName);
   clearCurrencyCache(siteName);
   await closeTenantPool(siteName);

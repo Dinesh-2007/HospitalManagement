@@ -37,6 +37,27 @@ export async function fetchFormRows<T = Record<string, unknown>>(
   return data.rows ?? [];
 }
 
+export async function fetchFormRowsBatch<T = Record<string, unknown>>(
+  hname: string,
+  tables: string[],
+  limit = 500,
+): Promise<Record<string, T[]>> {
+  const cleanTables = Array.from(
+    new Set(tables.map((t) => t.trim()).filter(Boolean)),
+  );
+  if (cleanTables.length === 0) return {};
+
+  const params = new URLSearchParams({
+    tables: cleanTables.join(","),
+    limit: String(limit),
+  });
+  const data = await apiRequest<{ tables?: Record<string, T[]> }>(
+    `${tenantApiUrl(hname, "/forms")}?${params.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+  return data.tables ?? {};
+}
+
 export async function createFormRow<T = Record<string, unknown>>(
   hname: string,
   table: string,

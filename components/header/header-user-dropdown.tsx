@@ -14,6 +14,7 @@ import { InputField } from "../ui/input-field";
 import { Label } from "../ui/label";
 import { PhoneInputField } from "../ui/phone-input";
 import { fetchDoctorProfile, saveDoctorProfile } from "@/lib/api";
+import { useGeoLocationsByName } from "@/lib/hooks/use-geo-locations";
 
 type EmergencyContact = {
   name: string;
@@ -257,9 +258,6 @@ export function HeaderUserDropdown() {
   const params = useParams();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : "HSMS";
   const { username: user, role, clearPermissions } = useRBAC();
-  const [geoModule, setGeoModule] = useState<
-    typeof import("country-state-city") | null
-  >(null);
   const [isDropdownOpen, setDropdownOpen] = useState(false);
   const [isChangePasswordModalOpen, setChangePasswordModalOpen] = useState(false);
   const [isProfileModalOpen, setProfileModalOpen] = useState(false);
@@ -269,18 +267,15 @@ export function HeaderUserDropdown() {
   const [profileForm, setProfileForm] = useState<ProfileFormState>(INITIAL_PROFILE_FORM);
   const isDoctor = role?.toLowerCase() === "doctor";
 
-  useEffect(() => {
-    if (!isDoctor || !isProfileModalOpen || geoModule) return;
-    let active = true;
-    import("country-state-city")
-      .then((mod) => {
-        if (active) setGeoModule(mod);
-      })
-      .catch(console.error);
-    return () => {
-      active = false;
-    };
-  }, [isDoctor, isProfileModalOpen, geoModule]);
+  const {
+    countries: geoCountries,
+    states: geoStates,
+    cities: geoCities,
+  } = useGeoLocationsByName({
+    countryName: profileForm.country,
+    stateName: profileForm.state,
+    enabled: isDoctor && isProfileModalOpen,
+  });
 
   useEffect(() => {
     async function loadDoctorProfile() {
@@ -386,45 +381,22 @@ export function HeaderUserDropdown() {
         if (field.optionGroup === "country") {
           return {
             ...field,
-            options: geoModule
-              ? geoModule.Country.getAllCountries().map((item) => item.name)
-              : LOVS.country,
+            options:
+              geoCountries.length > 0
+                ? geoCountries.map((item) => item.name)
+                : LOVS.country,
           };
         }
         if (field.optionGroup === "state") {
           return {
             ...field,
-            options:
-              geoModule && profileForm.country
-                ? geoModule.State.getStatesOfCountry(
-                    geoModule.Country.getAllCountries().find(
-                      (item) => item.name === profileForm.country,
-                    )?.isoCode ?? "",
-                  ).map((item) => item.name)
-                : [],
+            options: geoStates.map((item) => item.name),
           };
         }
         if (field.optionGroup === "city") {
-          const selectedCountry = geoModule
-            ? geoModule.Country.getAllCountries().find(
-                (item) => item.name === profileForm.country,
-              )
-            : undefined;
-          const selectedState =
-            geoModule && selectedCountry
-              ? geoModule.State.getStatesOfCountry(selectedCountry.isoCode).find(
-                  (item) => item.name === profileForm.state,
-                )
-              : undefined;
           return {
             ...field,
-            options:
-              geoModule && selectedCountry && selectedState
-                ? geoModule.City.getCitiesOfState(
-                    selectedCountry.isoCode,
-                    selectedState.isoCode,
-                  ).map((item) => item.name)
-                : [],
+            options: geoCities.map((item) => item.name),
           };
         }
         if (field.optionGroup === "employeeType") {
@@ -444,7 +416,7 @@ export function HeaderUserDropdown() {
         }
         return field;
       }),
-      [geoModule, profileForm.country, profileForm.state],
+      [geoCountries, geoStates, geoCities],
   );
 
   if (!user) return null;

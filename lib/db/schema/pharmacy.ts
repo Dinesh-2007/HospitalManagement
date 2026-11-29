@@ -1,9 +1,9 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { quoteIdentifier } from "@/lib/master-form-table";
 
 const DISPENSING = quoteIdentifier("pharmacy_dispensing");
 
-export async function ensurePharmacySchema(pool: Pool): Promise<void> {
+export async function ensurePharmacySchema(pool: Pool | PoolClient): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ${DISPENSING} (
       id BIGSERIAL PRIMARY KEY,
@@ -20,19 +20,23 @@ export async function ensurePharmacySchema(pool: Pool): Promise<void> {
     )
   `);
 
-  await pool.query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS pharmacy_only TEXT`);
-  await pool.query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_phone TEXT`);
-  await pool.query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_dob TEXT`);
+  await pool.query(`
+    ALTER TABLE ${DISPENSING}
+      ADD COLUMN IF NOT EXISTS pharmacy_only TEXT,
+      ADD COLUMN IF NOT EXISTS patient_phone TEXT,
+      ADD COLUMN IF NOT EXISTS patient_dob TEXT
+  `);
 
-  await pool.query(`CREATE SEQUENCE IF NOT EXISTS pharmacy_token_seq START 1`);
-
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_token ON ${DISPENSING} (token_number)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_phone ON ${DISPENSING} (patient_phone)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_created ON ${DISPENSING} (created_at DESC)`,
-  );
+  await Promise.all([
+    pool.query(`CREATE SEQUENCE IF NOT EXISTS pharmacy_token_seq START 1`),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_token ON ${DISPENSING} (token_number)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_phone ON ${DISPENSING} (patient_phone)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_pharmacy_dispensing_created ON ${DISPENSING} (created_at DESC)`,
+    ),
+  ]);
 }

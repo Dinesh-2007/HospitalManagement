@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { Country, State, City } from "country-state-city";
+import { useGeoLocationsByName } from "@/lib/hooks/use-geo-locations";
 import { ComponentCard } from "../../../components/component-card";
 import { InputField } from "../../../components/ui/input-field";
 import { Label } from "../../../components/ui/label";
@@ -102,9 +102,17 @@ export default function PatientLoginPage() {
   const [isSaving, setIsSaving] = useState(false);
 
   /* ── country / state / city ── */
-  const [countries] = useState(() => Country.getAllCountries());
-  const [states, setStates] = useState<string[]>([]);
-  const [cities, setCities] = useState<string[]>([]);
+  const {
+    countries,
+    states: geoStates,
+    cities: geoCities,
+  } = useGeoLocationsByName({
+    countryName: regForm.country,
+    stateName: regForm.state,
+    enabled: step === "register",
+  });
+  const states = geoStates.map((s) => s.name);
+  const cities = geoCities.map((c) => c.name);
 
   /* ── login/signup intent ── */
   const [otpIntent, setOtpIntent] = useState<"signin" | "signup">("signin");
@@ -224,33 +232,14 @@ export default function PatientLoginPage() {
     setRegForm((f) => ({ ...f, [field]: value }));
 
   const handleCountryChange = (countryName: string) => {
-    const found = countries.find((c) => c.name === countryName);
     updateReg("country", countryName);
     updateReg("state", "");
     updateReg("city", "");
-    setStates(
-      found
-        ? State.getStatesOfCountry(found.isoCode).map((s) => String(s.name))
-        : [],
-    );
-    setCities([]);
   };
 
   const handleStateChange = (stateName: string) => {
     updateReg("state", stateName);
     updateReg("city", "");
-    const foundCountry = countries.find((c) => c.name === regForm.country);
-    const statesForCountry = foundCountry
-      ? State.getStatesOfCountry(foundCountry.isoCode)
-      : [];
-    const foundState = statesForCountry.find((s) => s.name === stateName);
-    setCities(
-      foundCountry && foundState
-        ? City.getCitiesOfState(foundCountry.isoCode, foundState.isoCode).map(
-            (c) => String(c.name),
-          )
-        : [],
-    );
   };
 
   /* ══════════════════ RENDER ══════════════════ */

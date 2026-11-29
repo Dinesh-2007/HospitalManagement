@@ -37,7 +37,6 @@ export default function SuperAdminLoginPage() {
     try {
       await superAdminLoginApi(username, password);
       router.push("/SuperAdmin/tenants");
-      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {

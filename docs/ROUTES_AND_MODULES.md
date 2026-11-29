@@ -81,7 +81,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out).
 - `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`.
 - `components/page-layout.tsx`, `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
-- `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `formatted-date-time.tsx`, `input-field.tsx`, `label.tsx`, `multi-select.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.
+- `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `formatted-date-time.tsx`, `input-field.tsx`, `label.tsx`, `live-hospital-clock.tsx` (isolated 1s interval clock), `multi-select.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.
 - `components/icons/`: React SVG icon components exported via `components/icons/index.tsx` (includes `SettingsIcon`).
 - `components/profile/page.tsx`: Doctor personal & professional profile editor.
 
@@ -90,7 +90,8 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - `lib/page-registry.ts`: Canonical RBAC/SuperAdmin page key registry (`PAGE_REGISTRY`, `VALID_ASSIGNABLE_PAGE_KEYS`, `sanitizeAssignablePageKeys`, `PAGE_GROUPS`, `getAssignablePages`, `findPageByPath`).
 - `lib/master-form-table.ts`: `ensureSafeIdentifier`, `quoteIdentifier`, `tableNameFromCardTitle`, `columnNameFromFieldId`.
 - `lib/infrastructure.ts`: `TABLE_NAMES`, status helpers, room/bed ID generators.
-- `lib/currency.ts` & `lib/timezone.ts`: Server-side hospital settings lookup from Main DB (`hospitals`).
+- `lib/hospital-config.ts`, `lib/currency.ts` & `lib/timezone.ts`: Single-flight cached server-side hospital settings lookup from Main DB (`hospitals`), hydrated at `app/[Hname]/layout.tsx`.
+- `lib/hooks/use-geo-locations.ts` (`useGeoLocations`, `useGeoLocationsByName`) & `lib/api/geo.ts`: Lazy cached client hooks backed by `/api/geo` instead of client-bundled `country-state-city`.
 - `lib/phone.ts`: `splitPhoneNumber` and phone normalization helpers.
 - `lib/salutation.ts`: `withSalutation` helper for display names.
 - `lib/date-format.ts`: Client-safe centralized date/time formatting (`formatDateOnly`, `formatDateTime`, `splitDateTimeParts`, `formatTimeOnly`) using each hospital's configured IANA timezone.

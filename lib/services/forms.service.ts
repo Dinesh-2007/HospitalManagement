@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import bcrypt from "bcrypt";
 import { getTenantDB } from "@/lib/db";
-import { invalidateSchemaHelperCache, tableExists } from "@/lib/db/helpers";
+import { getPublicTables, invalidateSchemaHelperCache, tableExists } from "@/lib/db/helpers";
 import {
   ensureDynamicMasterTable,
   ensureTenantSchema,
@@ -150,6 +150,14 @@ async function syncConsultantDoctorAccountAndProfile(
   );
 }
 
+function isUndefinedTableError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error as { code?: string }).code === "42P01"
+  );
+}
+
 export async function listFormRows(
   hname: string,
   table: string,
@@ -165,122 +173,207 @@ export async function listFormRows(
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
-  if (!(await tableExists(pool, tableName))) {
-    return [];
-  }
-
-  const recordId = Number(searchParams.get("id") ?? 0);
-  if (Number.isInteger(recordId) && recordId > 0) {
-    const rowResult = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(tableName)} WHERE id = $1 LIMIT 1`,
-      [recordId],
-    );
-    if (rowResult.rowCount && rowResult.rowCount > 0) {
-      return rowResult.rows;
-    }
-  }
-
-  // If patient_registration and searching by id (which may be a phone or patient_id)
-  if (tableName === "patient_registration") {
-    const rawId = searchParams.get("id") || searchParams.get("mobile") || searchParams.get("patient_id");
-    if (rawId) {
-      const cleanDigits = rawId.replace(/\D/g, "");
-      const last10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : "";
-      const pRows = await pool.query(
-        `SELECT * FROM patient_registration
-         WHERE patient_id = $1
-            OR mobile = $1
-            ${cleanDigits ? `OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = '${cleanDigits}'` : ""}
-            ${last10 ? `OR (length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = '${last10}')` : ""}
-         ORDER BY id DESC LIMIT 1`,
-        [rawId],
+  try {
+    const recordId = Number(searchParams.get("id") ?? 0);
+    if (Number.isInteger(recordId) && recordId > 0) {
+      const rowResult = await pool.query(
+        `SELECT * FROM ${quoteIdentifier(tableName)} WHERE id = $1 LIMIT 1`,
+        [recordId],
       );
-      if (pRows.rowCount && pRows.rowCount > 0) {
-        return pRows.rows;
+      if (rowResult.rowCount && rowResult.rowCount > 0) {
+        return rowResult.rows;
       }
     }
-  }
 
-  const { limit, offset } = parsePagination(searchParams, {
-    defaultLimit: 100,
-    maxLimit: 500,
-  });
-
-  const filterClauses: string[] = [];
-  const filterValues: unknown[] = [];
-  let paramIndex = 1;
-
-  searchParams.forEach((value, key) => {
-    if (
-      key === "id" ||
-      key === "Hname" ||
-      key === "limit" ||
-      key === "offset" ||
-      key === "page" ||
-      key === "pageSize" ||
-      key === "sortBy" ||
-      key === "sortDir"
-    ) {
-      return;
+    // If patient_registration and searching by id (which may be a phone or patient_id)
+    if (tableName === "patient_registration") {
+      const rawId = searchParams.get("id") || searchParams.get("mobile") || searchParams.get("patient_id");
+      if (rawId) {
+        const cleanDigits = rawId.replace(/\D/g, "");
+        const last10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : "";
+        const pRows = await pool.query(
+          `SELECT * FROM patient_registration
+           WHERE patient_id = $1
+              OR mobile = $1
+              ${cleanDigits ? `OR regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = '${cleanDigits}'` : ""}
+              ${last10 ? `OR (length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = '${last10}')` : ""}
+           ORDER BY id DESC LIMIT 1`,
+          [rawId],
+        );
+        if (pRows.rowCount && pRows.rowCount > 0) {
+          return pRows.rows;
+        }
+      }
     }
-    filterClauses.push(
-      `${quoteIdentifier(columnNameFromFieldId(key))} = $${paramIndex}`,
-    );
-    filterValues.push(value);
-    paramIndex++;
-  });
 
-  if (tableName === "doctor_consultation_entry") {
-    const prefixed = filterClauses.map((clause) => `dce.${clause}`);
-    const dceWhere =
-      prefixed.length > 0 ? `WHERE ${prefixed.join(" AND ")}` : "";
+    const { limit, offset } = parsePagination(searchParams, {
+      defaultLimit: 100,
+      maxLimit: 500,
+    });
+
+    const filterClauses: string[] = [];
+    const filterValues: unknown[] = [];
+    let paramIndex = 1;
+
+    searchParams.forEach((value, key) => {
+      if (
+        key === "id" ||
+        key === "Hname" ||
+        key === "limit" ||
+        key === "offset" ||
+        key === "page" ||
+        key === "pageSize" ||
+        key === "sortBy" ||
+        key === "sortDir"
+      ) {
+        return;
+      }
+      filterClauses.push(
+        `${quoteIdentifier(columnNameFromFieldId(key))} = $${paramIndex}`,
+      );
+      filterValues.push(value);
+      paramIndex++;
+    });
+
+    if (tableName === "doctor_consultation_entry") {
+      const prefixed = filterClauses.map((clause) => `dce.${clause}`);
+      const dceWhere =
+        prefixed.length > 0 ? `WHERE ${prefixed.join(" AND ")}` : "";
+      const limitIdx = filterValues.length + 1;
+      const offsetIdx = filterValues.length + 2;
+      const rowsResult = await pool.query(
+        `SELECT dce.*,
+        appt.check_in_time,
+        appt.patient_type AS appt_patient_type,
+        appt.patient_id AS appt_patient_id,
+        appt.patient_phone AS appt_patient_phone,
+        appt.patient_name AS appt_patient_name,
+        appt.appointment_date,
+        appt.appointment_time
+         FROM doctor_consultation_entry dce
+         LEFT JOIN appointments appt ON appt.id:: text = dce.token_number:: text
+         ${ dceWhere }
+         ORDER BY dce.id DESC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
+        [...filterValues, limit, offset],
+      );
+      return rowsResult.rows;
+    }
+
+    if (tableName === "pharmacy_dispensing") {
+      const prefixed = filterClauses.map((clause) => `pd.${ clause }`);
+      const pdWhere =
+        prefixed.length > 0 ? `WHERE ${ prefixed.join(" AND ") }` : "";
+      const limitIdx = filterValues.length + 1;
+      const offsetIdx = filterValues.length + 2;
+      const rowsResult = await pool.query(
+        `SELECT pd.*,
+        COALESCE(NULLIF(pd.patient_phone, ''), appt.patient_phone) AS patient_phone
+         FROM pharmacy_dispensing pd
+         LEFT JOIN appointments appt ON appt.id:: text = pd.token_number:: text
+         ${ pdWhere }
+         ORDER BY pd.id DESC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
+        [...filterValues, limit, offset],
+      );
+      return rowsResult.rows;
+    }
+
+    const whereClause =
+      filterClauses.length > 0 ? `WHERE ${ filterClauses.join(" AND ") }` : "";
     const limitIdx = filterValues.length + 1;
     const offsetIdx = filterValues.length + 2;
     const rowsResult = await pool.query(
-      `SELECT dce.*,
-      appt.check_in_time,
-      appt.patient_type AS appt_patient_type,
-      appt.patient_id AS appt_patient_id,
-      appt.patient_phone AS appt_patient_phone,
-      appt.patient_name AS appt_patient_name,
-      appt.appointment_date,
-      appt.appointment_time
-       FROM doctor_consultation_entry dce
-       LEFT JOIN appointments appt ON appt.id:: text = dce.token_number:: text
-       ${ dceWhere }
-       ORDER BY dce.id DESC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
+      `SELECT * FROM ${ quoteIdentifier(tableName) } ${ whereClause } ORDER BY id ASC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
       [...filterValues, limit, offset],
     );
     return rowsResult.rows;
+  } catch (error) {
+    if (isUndefinedTableError(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+const BATCH_EXCLUDED_TABLES = new Set([
+  "doctor_consultation_entry",
+  "pharmacy_dispensing",
+]);
+
+export async function listFormRowsBatch(
+  hname: string,
+  tables: string[],
+  limit = 500,
+): Promise<Record<string, Record<string, unknown>[]>> {
+  const uniqueTables: string[] = [];
+  const seen = new Set<string>();
+  for (const rawTable of tables) {
+    const safeTable = ensureSafeIdentifier(rawTable, "table");
+    if (BATCH_EXCLUDED_TABLES.has(safeTable)) {
+      throw new ValidationError(
+        `Table '${safeTable}' does not support batch reads.`,
+      );
+    }
+    if (!seen.has(safeTable)) {
+      seen.add(safeTable);
+      uniqueTables.push(safeTable);
+    }
   }
 
-  if (tableName === "pharmacy_dispensing") {
-    const prefixed = filterClauses.map((clause) => `pd.${ clause }`);
-    const pdWhere =
-      prefixed.length > 0 ? `WHERE ${ prefixed.join(" AND ") }` : "";
-    const limitIdx = filterValues.length + 1;
-    const offsetIdx = filterValues.length + 2;
-    const rowsResult = await pool.query(
-      `SELECT pd.*,
-      COALESCE(NULLIF(pd.patient_phone, ''), appt.patient_phone) AS patient_phone
-       FROM pharmacy_dispensing pd
-       LEFT JOIN appointments appt ON appt.id:: text = pd.token_number:: text
-       ${ pdWhere }
-       ORDER BY pd.id DESC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
-      [...filterValues, limit, offset],
-    );
-    return rowsResult.rows;
+  if (uniqueTables.length === 0 || uniqueTables.length > 15) {
+    throw new ValidationError("Provide between 1 and 15 valid table names.");
   }
 
-  const whereClause =
-    filterClauses.length > 0 ? `WHERE ${ filterClauses.join(" AND ") }` : "";
-  const limitIdx = filterValues.length + 1;
-  const offsetIdx = filterValues.length + 2;
-  const rowsResult = await pool.query(
-    `SELECT * FROM ${ quoteIdentifier(tableName) } ${ whereClause } ORDER BY id ASC LIMIT $${ limitIdx } OFFSET $${ offsetIdx }`,
-    [...filterValues, limit, offset],
-  );
-  return rowsResult.rows;
+  const safeLimit = Math.min(Math.max(Math.floor(limit) || 500, 1), 500);
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const runBatchQuery = async () => {
+    const publicTables = await getPublicTables(pool);
+    const out: Record<string, Record<string, unknown>[]> = {};
+    const existingTables: string[] = [];
+
+    for (const tableName of uniqueTables) {
+      if (publicTables.has(tableName)) {
+        existingTables.push(tableName);
+      } else {
+        out[tableName] = [];
+      }
+    }
+
+    if (existingTables.length === 0) {
+      return out;
+    }
+
+    const params: unknown[] = [safeLimit];
+    const pairsSql = existingTables
+      .map((tableName, idx) => {
+        params.push(tableName);
+        const keyParam = `$${params.length}::text`;
+        const alias = `r${idx}`;
+        return `${keyParam}, COALESCE((SELECT json_agg(${alias}) FROM (SELECT * FROM ${quoteIdentifier(tableName)} ORDER BY id ASC LIMIT $1) ${alias}), '[]'::json)`;
+      })
+      .join(", ");
+
+    const res = await pool.query<{
+      data: Record<string, Record<string, unknown>[]>;
+    }>(`SELECT json_build_object(${pairsSql}) AS data`, params);
+
+    const data = res.rows[0]?.data ?? {};
+    for (const tableName of existingTables) {
+      out[tableName] = Array.isArray(data[tableName]) ? data[tableName] : [];
+    }
+    return out;
+  };
+
+  try {
+    return await runBatchQuery();
+  } catch (error) {
+    if (isUndefinedTableError(error)) {
+      invalidateSchemaHelperCache(pool);
+      return await runBatchQuery();
+    }
+    throw error;
+  }
 }
 
 export async function createFormRow(
@@ -326,7 +419,6 @@ export async function createFormRow(
   }
 
   await ensureDynamicMasterTable(pool, hname, tableName, fields);
-  invalidateSchemaHelperCache(pool);
 
   const insertableFields = fields.filter((field) =>
     Object.prototype.hasOwnProperty.call(values, field.id),
@@ -413,7 +505,6 @@ export async function updateFormRow(
   }
 
   await ensureDynamicMasterTable(pool, hname, tableName, fields);
-  invalidateSchemaHelperCache(pool);
 
   const updatableFields = fields.filter((field) =>
     Object.prototype.hasOwnProperty.call(values, field.id),

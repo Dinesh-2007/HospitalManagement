@@ -7,7 +7,10 @@ import {
 } from "@/lib/auth/jwt";
 import { getSessionCookieOptions, requireStaffAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
-import { resolveUserPermissions } from "@/lib/services/rbac.service";
+import {
+  invalidateUserPermissionsCache,
+  resolveUserPermissions,
+} from "@/lib/services/rbac.service";
 import { getTenantFeatureGates } from "@/lib/services/super-admin.service";
 
 export async function GET(
@@ -20,6 +23,7 @@ export async function GET(
     const auth = await requireStaffAuth(hname);
     if ("response" in auth) return auth.response;
 
+    invalidateUserPermissionsCache(hname, auth.session.username);
     const [info, tenantFeatureGates] = await Promise.all([
       resolveUserPermissions(hname, auth.session.username),
       getTenantFeatureGates(hname),

@@ -1,11 +1,11 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { quoteIdentifier } from "@/lib/master-form-table";
 
 const INVOICE = quoteIdentifier("billing_invoice");
 const DISPENSING = quoteIdentifier("pharmacy_dispensing");
 const CONSULTATION = quoteIdentifier("doctor_consultation_entry");
 
-export async function ensureBillingSchema(pool: Pool): Promise<void> {
+export async function ensureBillingSchema(pool: Pool | PoolClient): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ${INVOICE} (
       id BIGSERIAL PRIMARY KEY,
@@ -31,33 +31,32 @@ export async function ensureBillingSchema(pool: Pool): Promise<void> {
     )
   `);
 
-  await pool.query(`ALTER TABLE ${INVOICE} ADD COLUMN IF NOT EXISTS registration_fee NUMERIC DEFAULT 0`);
-  await pool.query(`ALTER TABLE ${INVOICE} ADD COLUMN IF NOT EXISTS remarks TEXT`);
-  await pool.query(`ALTER TABLE ${INVOICE} ADD COLUMN IF NOT EXISTS patient_id TEXT`);
-  await pool.query(`CREATE SEQUENCE IF NOT EXISTS billing_invoice_seq START 1`);
+  await pool.query(`
+    ALTER TABLE ${INVOICE}
+      ADD COLUMN IF NOT EXISTS registration_fee NUMERIC DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS remarks TEXT,
+      ADD COLUMN IF NOT EXISTS patient_id TEXT
+  `);
 
-  try {
-    await pool.query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_phone TEXT`);
-  } catch {
-    // Ignore if pharmacy_dispensing does not exist yet
-  }
-
-  try {
-    await pool.query(`ALTER TABLE ${CONSULTATION} ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled'`);
-  } catch {
-    // Ignore if doctor_consultation_entry does not exist yet
-  }
-
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_billing_invoice_created ON ${INVOICE} (created_at DESC)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_billing_invoice_phone ON ${INVOICE} (patient_phone)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_billing_invoice_token ON ${INVOICE} (token_number)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_billing_invoice_patient_id ON ${INVOICE} (patient_id)`,
-  );
+  await Promise.all([
+    pool.query(`CREATE SEQUENCE IF NOT EXISTS billing_invoice_seq START 1`),
+    pool
+      .query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_phone TEXT`)
+      .catch(() => {}),
+    pool
+      .query(`ALTER TABLE ${CONSULTATION} ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled'`)
+      .catch(() => {}),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_billing_invoice_created ON ${INVOICE} (created_at DESC)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_billing_invoice_phone ON ${INVOICE} (patient_phone)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_billing_invoice_token ON ${INVOICE} (token_number)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_billing_invoice_patient_id ON ${INVOICE} (patient_id)`,
+    ),
+  ]);
 }

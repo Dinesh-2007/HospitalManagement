@@ -40,7 +40,7 @@ export async function POST(request: Request) {
       maxAge: 60 * 60 * 8,
     });
 
-    await recordAuditLog({
+    void recordAuditLog({
       actor: username,
       action: "super_admin.login",
       targetType: "super_admin",

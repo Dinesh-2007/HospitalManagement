@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
 import { AssetMultiSelect } from "../../../../components/ui/asset-multi-select";
 import {
-  fetchFormRows,
+  fetchFormRowsBatch,
   fetchInfrastructure,
   postInfrastructureAction,
 } from "@/lib/api";
@@ -164,101 +164,126 @@ export default function InfrastructurePage() {
   // Load LOV options
   useEffect(() => {
     if (!hname) return;
+    let active = true;
 
-    async function loadDepartments() {
+    async function loadMasterOptions() {
       setIsLoadingDepartments(true);
       try {
-        const rows = await fetchFormRows<Record<string, unknown>>(hname, "department_master");
-        const fetched = rows
-          .map((row) => {
-            const code = String(row.code ?? "").trim();
-            const desc = String(row.description ?? row.name ?? row.department_type ?? row.department_name ?? "").trim();
-            if (!code && !desc) return "";
-            return code && desc ? `${code} - ${desc}` : code || desc;
-          })
-          .filter(Boolean);
-        setDepartmentOptions(fetched);
-      } catch {
-        setDepartmentOptions([]);
-      } finally {
-        setIsLoadingDepartments(false);
-      }
-    }
+        const tables = await fetchFormRowsBatch<Record<string, unknown>>(hname, [
+          "department_master",
+          "ward_master",
+          "room_type_master",
+          "room_purpose_master",
+          "bed_type_master",
+          "assets_master",
+          "equipment_master",
+        ]);
+        if (!active) return;
 
-    async function loadOptions(tableName: string, setter: (opts: string[]) => void) {
-      try {
-        const rows = await fetchFormRows<Record<string, unknown>>(hname, tableName);
-        const opts = rows
-          .map((row) => {
-            const code = String(row.code ?? "").trim();
-            const desc = String(row.description ?? row.name ?? "").trim();
-            if (!code && !desc) return "";
-            return code && desc ? `${code} - ${desc}` : code || desc;
-          })
-          .filter(Boolean);
-        setter(opts);
-      } catch { /* ignore */ }
-    }
+        const mapCodeDesc = (rows: Record<string, unknown>[], fallbackKeys: string[] = []) =>
+          rows
+            .map((row) => {
+              const code = String(row.code ?? "").trim();
+              const desc = String(
+                row.description ??
+                  row.name ??
+                  fallbackKeys.reduce<unknown>((acc, key) => acc ?? row[key], undefined) ??
+                  "",
+              ).trim();
+              if (!code && !desc) return "";
+              return code && desc ? `${code} - ${desc}` : code || desc;
+            })
+            .filter(Boolean);
 
-    async function loadBedTypes() {
-      try {
-        const rows = await fetchFormRows<Record<string, unknown>>(hname, "bed_type_master");
-        const seen = new Set<string>();
-        const types: string[] = [];
-        for (const row of rows) {
+        setDepartmentOptions(
+          (tables.department_master ?? [])
+            .map((row) => {
+              const code = String(row.code ?? "").trim();
+              const desc = String(
+                row.description ?? row.name ?? row.department_type ?? row.department_name ?? "",
+              ).trim();
+              if (!code && !desc) return "";
+              return code && desc ? `${code} - ${desc}` : code || desc;
+            })
+            .filter(Boolean),
+        );
+
+        setWardOptions(mapCodeDesc(tables.ward_master ?? []));
+
+        const rtOpts = mapCodeDesc(tables.room_type_master ?? []);
+        const finalRoomTypes =
+          rtOpts.length > 0
+            ? rtOpts
+            : ["General Ward Room", "Private Suite", "Semi-Private Room", "ICU Room"];
+        setRoomTypeOptions(finalRoomTypes);
+        setGenRoomType(finalRoomTypes[0]);
+
+        setRoomPurposeOptions(mapCodeDesc(tables.room_purpose_master ?? []));
+
+        const btSeen = new Set<string>();
+        const btTypes: string[] = [];
+        for (const row of tables.bed_type_master ?? []) {
           const code = String(row.code ?? "").trim();
           const desc = String(row.description ?? "").trim();
           const bt = desc ? `${code} - ${desc}` : code;
-          if (bt && !seen.has(bt)) {
-            seen.add(bt);
-            types.push(bt);
+          if (bt && !btSeen.has(bt)) {
+            btSeen.add(bt);
+            btTypes.push(bt);
           }
         }
-        const finalBedTypes = types.length > 0 ? types : ["Standard Bed", "ICU Bed", "Electric Bed", "Pediatric Bed"];
+        const finalBedTypes =
+          btTypes.length > 0
+            ? btTypes
+            : ["Standard Bed", "ICU Bed", "Electric Bed", "Pediatric Bed"];
         setBedTypeOptions(finalBedTypes);
         setGenBedType(finalBedTypes[0]);
-      } catch {
-        const fallbacks = ["Standard Bed", "ICU Bed", "Electric Bed", "Pediatric Bed"];
-        setBedTypeOptions(fallbacks);
-        setGenBedType(fallbacks[0]);
-      }
-    }
 
-    async function loadAssets() {
-      try {
         const assetsList: string[] = [];
-        const rows = await fetchFormRows<Record<string, unknown>>(hname, "assets_master").catch(() => []);
-        for (const row of rows) {
+        for (const row of tables.assets_master ?? []) {
           const code = String(row.code ?? "").trim();
           const desc = String(row.description ?? row.name ?? "").trim();
           if (!code && !desc) continue;
           const val = code && desc ? `${code} - ${desc}` : code || desc;
           if (!assetsList.includes(val)) assetsList.push(val);
         }
-        try {
-          const eqRows = await fetchFormRows<Record<string, unknown>>(hname, "equipment_master");
-          for (const row of eqRows) {
-            const code = String(row.code ?? row.equipment_code ?? "").trim();
-            const desc = String(row.description ?? row.equipment_name ?? row.name ?? "").trim();
-            if (!code && !desc) continue;
-            const val = code && desc ? `${code} - ${desc}` : code || desc;
-            if (!assetsList.includes(val)) assetsList.push(val);
-          }
-        } catch { /* ignore */ }
+        for (const row of tables.equipment_master ?? []) {
+          const code = String(row.code ?? row.equipment_code ?? "").trim();
+          const desc = String(
+            row.description ?? row.equipment_name ?? row.name ?? "",
+          ).trim();
+          if (!code && !desc) continue;
+          const val = code && desc ? `${code} - ${desc}` : code || desc;
+          if (!assetsList.includes(val)) assetsList.push(val);
+        }
         setAssetOptions(assetsList);
-      } catch { /* ignore */ }
+      } catch {
+        if (!active) return;
+        setDepartmentOptions([]);
+        const roomFallbacks = [
+          "General Ward Room",
+          "Private Suite",
+          "Semi-Private Room",
+          "ICU Room",
+        ];
+        setRoomTypeOptions(roomFallbacks);
+        setGenRoomType(roomFallbacks[0]);
+        const bedFallbacks = [
+          "Standard Bed",
+          "ICU Bed",
+          "Electric Bed",
+          "Pediatric Bed",
+        ];
+        setBedTypeOptions(bedFallbacks);
+        setGenBedType(bedFallbacks[0]);
+      } finally {
+        if (active) setIsLoadingDepartments(false);
+      }
     }
 
-    void loadDepartments();
-    void loadOptions("ward_master", setWardOptions);
-    void loadOptions("room_type_master", (opts) => {
-      const finalRoomTypes = opts.length > 0 ? opts : ["General Ward Room", "Private Suite", "Semi-Private Room", "ICU Room"];
-      setRoomTypeOptions(finalRoomTypes);
-      setGenRoomType(finalRoomTypes[0]);
-    });
-    void loadOptions("room_purpose_master", setRoomPurposeOptions);
-    void loadBedTypes();
-    void loadAssets();
+    void loadMasterOptions();
+    return () => {
+      active = false;
+    };
   }, [hname]);
 
   // Synchronize floors array when building floorsCount changes or on initial mount

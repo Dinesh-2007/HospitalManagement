@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Country, State, City } from "country-state-city";
+import { useCallback, useEffect, useState } from "react";
+import { useGeoLocationsByName } from "@/lib/hooks/use-geo-locations";
 import { useParams } from "next/navigation";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
 import { PhoneInputField } from "../../../components/ui/phone-input";
@@ -119,21 +119,15 @@ export default function HospitalManageFamilyPage() {
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [selectedCountryCode, setSelectedCountryCode] = useState("");
-  const [selectedStateCode, setSelectedStateCode] = useState("");
   const [formValues, setFormValues] = useState<FamilyFormValues>(EMPTY_VALUES);
   const [showOtp, setShowOtp] = useState(false);
   const [relationshipOptions, setRelationshipOptions] = useState<string[]>([]);
 
-  const countries = useMemo(() => Country.getAllCountries(), []);
-  const states = useMemo(
-    () => (selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : []),
-    [selectedCountryCode],
-  );
-  const cities = useMemo(
-    () => (selectedCountryCode && selectedStateCode ? City.getCitiesOfState(selectedCountryCode, selectedStateCode) : []),
-    [selectedCountryCode, selectedStateCode],
-  );
+  const { countries, states, cities } = useGeoLocationsByName({
+    countryName: formValues.country,
+    stateName: formValues.state,
+    enabled: showForm,
+  });
 
   const loadFamilyMembers = useCallback(async () => {
     if (!hname) return;
@@ -185,24 +179,17 @@ export default function HospitalManageFamilyPage() {
   const openEdit = (member: Record<string, unknown>) => {
     setEditingId(Number(member.id));
     setFormValues(fromRow(member));
-    setSelectedCountryCode("");
-    setSelectedStateCode("");
     setShowOtp(false);
     setShowForm(true);
   };
 
   const handleCountryChange = (countryName: string) => {
-    const country = countries.find((item) => item.name === countryName);
-    setSelectedCountryCode(country?.isoCode ?? "");
-    setSelectedStateCode("");
     updateField("country", countryName);
     updateField("state", "");
     updateField("city", "");
   };
 
   const handleStateChange = (stateName: string) => {
-    const state = states.find((item) => item.name === stateName);
-    setSelectedStateCode(state?.isoCode ?? "");
     updateField("state", stateName);
     updateField("city", "");
   };
@@ -245,8 +232,6 @@ export default function HospitalManageFamilyPage() {
       setMessage(editingId ? "Family member updated." : "Family member added.");
       setShowForm(false);
       setFormValues(EMPTY_VALUES);
-      setSelectedCountryCode("");
-      setSelectedStateCode("");
       setEditingId(null);
       setShowOtp(false);
       await loadFamilyMembers();
@@ -287,7 +272,7 @@ export default function HospitalManageFamilyPage() {
           </div>
           <button
             type="button"
-            onClick={() => { setEditingId(null); setFormValues(EMPTY_VALUES); setSelectedCountryCode(""); setSelectedStateCode(""); setShowOtp(false); setShowForm(true); }}
+            onClick={() => { setEditingId(null); setFormValues(EMPTY_VALUES); setShowOtp(false); setShowForm(true); }}
             className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-brand-500/30 hover:bg-brand-600 transition-all active:scale-95"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>

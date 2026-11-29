@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { fetchHospitalCurrency } from "@/lib/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -57,17 +57,18 @@ const HospitalCurrencyContext = createContext<CurrencyContextType>({
 
 type ProviderProps = {
   hname: string;
+  initialData?: { code: string; name: string; symbol: string };
   children: React.ReactNode;
 };
 
-export function HospitalCurrencyProvider({ hname, children }: ProviderProps) {
-  const [currencyCode,   setCurrencyCode]   = useState(DEFAULT_CODE);
-  const [currencyName,   setCurrencyName]   = useState(DEFAULT_NAME);
-  const [currencySymbol, setCurrencySymbol] = useState(DEFAULT_SYMBOL);
-  const [isLoaded, setIsLoaded] = useState(false);
+export function HospitalCurrencyProvider({ hname, initialData, children }: ProviderProps) {
+  const [currencyCode, setCurrencyCode] = useState(initialData?.code || DEFAULT_CODE);
+  const [currencyName, setCurrencyName] = useState(initialData?.name || DEFAULT_NAME);
+  const [currencySymbol, setCurrencySymbol] = useState(initialData?.symbol || DEFAULT_SYMBOL);
+  const [isLoaded, setIsLoaded] = useState(Boolean(initialData));
 
   useEffect(() => {
-    if (!hname) return;
+    if (!hname || initialData) return;
 
     async function loadCurrency() {
       try {
@@ -83,16 +84,19 @@ export function HospitalCurrencyProvider({ hname, children }: ProviderProps) {
     }
 
     void loadCurrency();
-  }, [hname]);
+  }, [hname, initialData]);
 
-  const value: CurrencyContextType = {
-    currencyCode,
-    currencyName,
-    currencySymbol,
-    formatCurrency:                makeFormatCurrency(currencySymbol),
-    formatCurrencyWithoutDecimals: makeFormatCurrencyWithoutDecimals(currencySymbol),
-    isLoaded,
-  };
+  const value = useMemo<CurrencyContextType>(
+    () => ({
+      currencyCode,
+      currencyName,
+      currencySymbol,
+      formatCurrency: makeFormatCurrency(currencySymbol),
+      formatCurrencyWithoutDecimals: makeFormatCurrencyWithoutDecimals(currencySymbol),
+      isLoaded,
+    }),
+    [currencyCode, currencyName, currencySymbol, isLoaded],
+  );
 
   return (
     <HospitalCurrencyContext.Provider value={value}>

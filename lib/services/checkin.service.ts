@@ -151,6 +151,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
 
     let resolvedPatientId = bodyPatientId;
     let existingIdByPhone: number | null = null;
+    let checkedPhoneLookup = false;
 
     if (resolvedPatientId && /^\d+$/.test(resolvedPatientId)) {
       existingIdByPhone = Number(resolvedPatientId);
@@ -158,6 +159,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
     }
 
     if (patientPhone) {
+      checkedPhoneLookup = true;
       const parsed = splitPhoneNumber(patientPhone);
       const existingByPhone = await pool.query<{ id: number; patient_id: string | null }>(
         `SELECT id, patient_id FROM ${quoteIdentifier(PATIENTS_TABLE)}
@@ -188,7 +190,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
         const phone = parsed.phoneNumber;
         const countryCode = parsed.countryCode;
 
-        if (phone) {
+        if (phone && !checkedPhoneLookup) {
           const existingPhone = await pool.query<{ patient_id: string | null }>(
             `SELECT patient_id FROM ${quoteIdentifier(PATIENTS_TABLE)}
              WHERE regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
@@ -218,11 +220,11 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
               pool,
               resolvedPatientId,
               patientName,
-              null,
+              phone || null,
               countryCode || null,
             );
           } catch {
-            // Ignore conflict
+            // Ignore concurrent insert conflict
           }
         }
       }

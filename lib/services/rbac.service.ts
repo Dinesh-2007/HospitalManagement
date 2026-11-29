@@ -1,7 +1,45 @@
-import { getTenantDB, withTransaction } from "@/lib/db";
+import { getSafeDbName, getTenantDB, withTransaction } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/api/response";
 import { sanitizeAssignablePageKeys } from "@/lib/page-registry";
+
+const USER_PERMS_TTL_MS = 60_000;
+
+type UserPermCacheEntry = { value: UserPermissionInfo; expiresAt: number };
+
+declare global {
+  var __hsmsUserPermsCache: Map<string, UserPermCacheEntry> | undefined;
+  var __hsmsUserPermsInflight: Map<string, Promise<UserPermissionInfo>> | undefined;
+}
+
+const userPermsCache =
+  globalThis.__hsmsUserPermsCache ?? new Map<string, UserPermCacheEntry>();
+const userPermsInflight =
+  globalThis.__hsmsUserPermsInflight ?? new Map<string, Promise<UserPermissionInfo>>();
+
+globalThis.__hsmsUserPermsCache = userPermsCache;
+globalThis.__hsmsUserPermsInflight = userPermsInflight;
+
+function getUserPermsCacheKey(hname: string, username: string): string {
+  return `${getSafeDbName(hname)}:${username.trim().toLowerCase()}`;
+}
+
+export function invalidateUserPermissionsCache(
+  hname: string,
+  username?: string,
+): void {
+  const dbKey = getSafeDbName(hname);
+  if (username !== undefined) {
+    userPermsCache.delete(`${dbKey}:${username.trim().toLowerCase()}`);
+    return;
+  }
+  const prefix = `${dbKey}:`;
+  for (const key of userPermsCache.keys()) {
+    if (key.startsWith(prefix)) {
+      userPermsCache.delete(key);
+    }
+  }
+}
 
 export type RoleRow = {
   id: number;
@@ -117,6 +155,7 @@ export async function deleteRole(hname: string, roleId: number): Promise<void> {
       throw new NotFoundError("Role not found");
     }
   });
+  invalidateUserPermissionsCache(hname);
 }
 
 export async function getRolePermissions(
@@ -167,6 +206,7 @@ export async function setRolePermissions(
       );
     }
   });
+  invalidateUserPermissionsCache(hname);
 }
 
 export type UserOverrideEffects = {
@@ -249,6 +289,7 @@ export async function setUserOverrideEffects(
       );
     }
   });
+  invalidateUserPermissionsCache(hname);
 }
 
 export async function setUserOverrides(
@@ -259,26 +300,16 @@ export async function setUserOverrides(
   await setUserOverrideEffects(hname, userId, pageKeys, []);
 }
 
-export async function resolveUserPermissions(
+export async function resolvePermissionsForUser(
   hname: string,
-  username: string,
+  user: { id: number; role: string | null; role_id: number | null },
 ): Promise<UserPermissionInfo> {
-  const pool = await getTenantDB(hname);
-  await ensureTenantSchema(pool, hname);
-
-  const userRes = await pool.query<{ id: number; role: string; role_id: number | null }>(
-    "SELECT id, role, role_id FROM users WHERE username = $1 LIMIT 1",
-    [username],
-  );
-
-  if (userRes.rowCount === 0) {
-    return { isAdmin: false, allowedPages: [] };
-  }
-
-  const user = userRes.rows[0];
   if (user.role?.toLowerCase() === "admin") {
     return { isAdmin: true, allowedPages: ["*"] };
   }
+
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
 
   const [rolePermsRes, overridesRes] = await Promise.all([
     user.role_id != null
@@ -312,4 +343,48 @@ export async function resolveUserPermissions(
     isAdmin: false,
     allowedPages: [...allowedSet],
   };
+}
+
+export async function resolveUserPermissions(
+  hname: string,
+  username: string,
+): Promise<UserPermissionInfo> {
+  const cacheKey = getUserPermsCacheKey(hname, username);
+  const cached = userPermsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const inflight = userPermsInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const promise = (async (): Promise<UserPermissionInfo> => {
+    try {
+      const pool = await getTenantDB(hname);
+      await ensureTenantSchema(pool, hname);
+
+      const userRes = await pool.query<{ id: number; role: string; role_id: number | null }>(
+        "SELECT id, role, role_id FROM users WHERE username = $1 LIMIT 1",
+        [username],
+      );
+
+      if (userRes.rowCount === 0) {
+        return { isAdmin: false, allowedPages: [] };
+      }
+
+      const info = await resolvePermissionsForUser(hname, userRes.rows[0]);
+      userPermsCache.set(cacheKey, {
+        value: info,
+        expiresAt: Date.now() + USER_PERMS_TTL_MS,
+      });
+      return info;
+    } finally {
+      userPermsInflight.delete(cacheKey);
+    }
+  })();
+
+  userPermsInflight.set(cacheKey, promise);
+  return promise;
 }

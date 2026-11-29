@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Country, State, City } from "country-state-city";
+import { useGeoLocations } from "@/lib/hooks/use-geo-locations";
 import { useParams } from "next/navigation";
 import {
   MastersFormPage,
@@ -95,9 +95,10 @@ export default function SubLedgerMasterPage() {
     void loadPayModes();
   }, [hname]);
 
-  const countries = Country.getAllCountries();
-  const states = selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : [];
-  const cities = selectedStateCode ? City.getCitiesOfState(selectedCountryCode, selectedStateCode) : [];
+  const { countries, states, cities } = useGeoLocations({
+    countryCode: selectedCountryCode,
+    stateCode: selectedStateCode,
+  });
 
   const countryNameToCode: { [key: string]: string } = {};
   countries.forEach((c) => {

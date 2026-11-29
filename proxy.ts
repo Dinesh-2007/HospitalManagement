@@ -5,9 +5,10 @@ import {
   permsCookieName,
   SUPER_ADMIN_COOKIE,
   tenantGatesCookieName,
+  validateUserPermissionsPayload,
+  verifyPermissionJWT,
   verifySuperAdminJWT,
   verifyTenantGatesJWT,
-  verifyUserPermissionsJWT,
 } from "@/lib/auth/jwt";
 import {
   getAuthCookieName,
@@ -77,20 +78,23 @@ export async function proxy(request: NextRequest) {
     const hname = safeDecodeURIComponent(parts[0]);
     const subPath = `/${parts.slice(1).join("/")}`;
     const staffToken = request.cookies.get(getAuthCookieName(hname))?.value;
-    const staffSession = await verifySessionToken(staffToken, hname, "staff");
+    const permsCookieKey = permsCookieName(hname);
+    const permsCookie = request.cookies.get(permsCookieKey)?.value;
+    const gatesCookieKey = tenantGatesCookieName(hname);
+    const tenantGatesCookie = request.cookies.get(gatesCookieKey)?.value;
+
+    const [staffSession, rawPermPayload, gatePayload] = await Promise.all([
+      verifySessionToken(staffToken, hname, "staff"),
+      verifyPermissionJWT(permsCookie),
+      verifyTenantGatesJWT(tenantGatesCookie, hname),
+    ]);
 
     if (staffSession?.kind === "staff") {
-      const permsCookieKey = permsCookieName(hname);
-      const permsCookie = request.cookies.get(permsCookieKey)?.value;
-      const permPayload = await verifyUserPermissionsJWT(
-        permsCookie,
+      const permPayload = validateUserPermissionsPayload(
+        rawPermPayload,
         hname,
         staffSession.username,
       );
-
-      const gatesCookieKey = tenantGatesCookieName(hname);
-      const tenantGatesCookie = request.cookies.get(gatesCookieKey)?.value;
-      const gatePayload = await verifyTenantGatesJWT(tenantGatesCookie, hname);
 
       const isCoreAdminPage =
         subPath === "/manage-users" ||

@@ -15,6 +15,13 @@ declare global {
   var __tenantPools: Record<string, Pool> | undefined;
 }
 
+function attachPoolErrorHandler(p: Pool, label: string): Pool {
+  p.on("error", (err) => {
+    console.error("[pg pool error]", label, err.message);
+  });
+  return p;
+}
+
 function createPoolConfig(database?: string) {
   return {
     user: process.env.DB_USER,
@@ -23,19 +30,21 @@ function createPoolConfig(database?: string) {
     password: process.env.DB_PASSWORD,
     port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 5432,
     ssl: process.env.SSL === "true",
-    max: 20,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    max: database ? 6 : 8,
+    idleTimeoutMillis: 10 * 60_000,
+    connectionTimeoutMillis: 25_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   };
 }
 
-const pool = globalThis.__hsmsPool ?? new Pool(createPoolConfig());
+const pool =
+  globalThis.__hsmsPool ??
+  attachPoolErrorHandler(new Pool(createPoolConfig()), "main");
 const tenantPools: Record<string, Pool> = globalThis.__tenantPools ?? {};
 
-if (process.env.NODE_ENV !== "production") {
-  globalThis.__hsmsPool = pool;
-  globalThis.__tenantPools = tenantPools;
-}
+globalThis.__hsmsPool = pool;
+globalThis.__tenantPools = tenantPools;
 
 export function getSafeDbName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
@@ -65,9 +74,26 @@ export async function getTenantDB(hospitalName: string): Promise<Pool> {
     return tenantPools[safeDbName];
   }
 
-  const newPool = new Pool(createPoolConfig(safeDbName));
+  const newPool = attachPoolErrorHandler(
+    new Pool(createPoolConfig(safeDbName)),
+    safeDbName,
+  );
   tenantPools[safeDbName] = newPool;
   return newPool;
+}
+
+export function warmTenantPool(hospitalName: string): void {
+  const safeDbName = getSafeDbName(hospitalName);
+  if (!safeDbName || tenantPools[safeDbName]) return;
+  void (async () => {
+    try {
+      const targetPool = await getTenantDB(hospitalName);
+      const { ensureTenantSchema } = await import("@/lib/db/schema");
+      await ensureTenantSchema(targetPool, hospitalName);
+    } catch {
+      // Background warmup only
+    }
+  })();
 }
 
 export async function query<T extends QueryResultRow = QueryResultRow>(

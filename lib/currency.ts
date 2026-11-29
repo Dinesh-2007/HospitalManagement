@@ -11,8 +11,7 @@
  * Architecture mirrors lib/timezone.ts exactly.
  */
 
-import pool from "@/lib/db";
-import { ensureMainSchema } from "@/lib/db/schema";
+import { clearHospitalConfigCache, getHospitalConfig } from "@/lib/hospital-config";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -24,20 +23,6 @@ export type HospitalCurrency = {
 
 // ─── Defaults ─────────────────────────────────────────────────────────────────
 
-const DEFAULT_CURRENCY: HospitalCurrency = {
-  code: "INR",
-  name: "Indian Rupee",
-  symbol: "₹",
-};
-
-// ─── In-memory cache ──────────────────────────────────────────────────────────
-
-/** Cache so we don't query the DB on every request */
-const currencyCache = new Map<string, { value: HospitalCurrency; expiresAt: number }>();
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-// ─── DB resolver ──────────────────────────────────────────────────────────────
-
 /**
  * Retrieves the ISO 4217 currency configured for the hospital.
  * Falls back to INR / Indian Rupee / ₹ if not set.
@@ -45,46 +30,13 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
  * @param hname - The site_name / Hname identifier (decoded, any case)
  */
 export async function getHospitalCurrency(hname: string): Promise<HospitalCurrency> {
-  const key = hname.toLowerCase();
-  const cached = currencyCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
-  }
-
-  try {
-    await ensureMainSchema(pool);
-
-    const result = await pool.query<{
-      currency_code: string;
-      currency_name: string;
-      currency_symbol: string;
-    }>(
-      `SELECT currency_code, currency_name, currency_symbol
-         FROM hospitals
-        WHERE LOWER(site_name) = LOWER($1)
-        LIMIT 1`,
-      [hname],
-    );
-
-    const row = result.rows[0];
-    const currency: HospitalCurrency = row
-      ? {
-          code:   row.currency_code   || DEFAULT_CURRENCY.code,
-          name:   row.currency_name   || DEFAULT_CURRENCY.name,
-          symbol: row.currency_symbol || DEFAULT_CURRENCY.symbol,
-        }
-      : DEFAULT_CURRENCY;
-
-    currencyCache.set(key, { value: currency, expiresAt: Date.now() + CACHE_TTL_MS });
-    return currency;
-  } catch {
-    return DEFAULT_CURRENCY;
-  }
+  const config = await getHospitalConfig(hname);
+  return config.currency;
 }
 
 /**
  * Clears the currency cache for a specific hospital (call after currency update).
  */
 export function clearCurrencyCache(hname: string) {
-  currencyCache.delete(hname.toLowerCase());
+  clearHospitalConfigCache(hname);
 }

@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { Country, State, City } from "country-state-city";
+import { useGeoLocationsByName } from "@/lib/hooks/use-geo-locations";
 import { validateDateOfBirth } from "../../../lib/date-validation";
 import { formatDateTime } from "../../../lib/date-format";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
 import { PhoneInputField } from "../../../components/ui/phone-input";
+import { LiveHospitalClock } from "../../../components/ui/live-hospital-clock";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
-import { fetchFormRows, fetchVitals, patientSignIn, patientSignUp, performCheckIn } from "@/lib/api";
+import { fetchFormRowsBatch, fetchVitals, patientSignIn, patientSignUp, performCheckIn } from "@/lib/api";
 
 function isValidTenDigitPhone(phone: string): boolean {
   if (!phone) return false;
@@ -53,7 +54,6 @@ export default function CheckInPage() {
   const { todayDate, timezone } = useHospitalTimezone();
   const [date, setDate] = useState(() => todayDate);
   const [searchQuery, setSearchQuery] = useState("");
-  const [currentTime, setCurrentTime] = useState("");
   const [rows, setRows] = useState<VitalsRow[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
   const [doctorsList, setDoctorsList] = useState<{ name: string, department: string, isAvailableToday?: boolean }[]>([]);
@@ -132,26 +132,18 @@ export default function CheckInPage() {
   const [walkInWantsQrCode, setWalkInWantsQrCode] = useState<"yes" | "no" | "">("");
   const [relationshipOptions, setRelationshipOptions] = useState<string[]>([]);
 
-  const [countries] = useState(() => Country.getAllCountries());
-  const [states, setStates] = useState<ReturnType<typeof State.getStatesOfCountry>>([]);
-  const [cities, setCities] = useState<ReturnType<typeof City.getCitiesOfState>>([]);
+  const { countries, states, cities } = useGeoLocationsByName({
+    countryName: walkInRegForm.country,
+    stateName: walkInRegForm.state,
+    enabled: showWalkInModal,
+  });
 
   const handleWalkInCountryChange = (countryName: string) => {
-    const found = countries.find((c) => c.name === countryName);
     setWalkInRegForm((prev) => ({ ...prev, country: countryName, state: "", city: "" }));
-    setStates(found ? State.getStatesOfCountry(found.isoCode) : []);
-    setCities([]);
   };
 
   const handleWalkInStateChange = (stateName: string) => {
-    const foundCountry = countries.find((c) => c.name === walkInRegForm.country);
-    const foundState = states.find((s) => s.name === stateName);
     setWalkInRegForm((prev) => ({ ...prev, state: stateName, city: "" }));
-    setCities(
-      foundCountry && foundState
-        ? City.getCitiesOfState(foundCountry.isoCode, foundState.isoCode)
-        : [],
-    );
   };
 
   const handlePhoneSubmit = async (e: React.FormEvent) => {
@@ -350,32 +342,19 @@ export default function CheckInPage() {
   }, [loadPatients]);
 
   useEffect(() => {
-    if (!timezone) return;
-    const updateTime = () => {
-      const timeStr = new Intl.DateTimeFormat("en-US", {
-        timeZone: timezone,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: true
-      }).format(new Date());
-      setCurrentTime(timeStr);
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, [timezone]);
-
-  useEffect(() => {
     async function loadOptions() {
       if (!hname) return;
       try {
-        const [depRows, docRows, schedRows, relRows] = await Promise.all([
-          fetchFormRows<Record<string, unknown>>(hname, "department_master"),
-          fetchFormRows<Record<string, unknown>>(hname, "consultant_doctor_master"),
-          fetchFormRows<Record<string, unknown>>(hname, "consultant_doctor_schedule").catch(() => []),
-          fetchFormRows<Record<string, unknown>>(hname, "relationship").catch(() => []),
+        const tables = await fetchFormRowsBatch<Record<string, unknown>>(hname, [
+          "department_master",
+          "consultant_doctor_master",
+          "consultant_doctor_schedule",
+          "relationship",
         ]);
+        const depRows = tables.department_master ?? [];
+        const docRows = tables.consultant_doctor_master ?? [];
+        const schedRows = tables.consultant_doctor_schedule ?? [];
+        const relRows = tables.relationship ?? [];
 
         const deps = depRows.map((r) => String(r.department_type || r.departmentType || r.department_name || r.name || r.code || "")).filter(Boolean);
         setDepartments(Array.from(new Set(deps)));
@@ -550,7 +529,7 @@ export default function CheckInPage() {
         <div className="flex items-center gap-4">
           <div className="hidden flex-col items-end sm:flex bg-gray-50 px-4 py-1.5 rounded-lg border border-gray-200 shadow-theme-xs">
             <span className="text-sm font-semibold text-gray-800">{dateLabel}</span>
-            {currentTime && <span className="text-xs text-brand-600 font-bold font-mono tracking-tight">{currentTime}</span>}
+            <LiveHospitalClock timezone={timezone} />
           </div>
           <button
             onClick={() => {

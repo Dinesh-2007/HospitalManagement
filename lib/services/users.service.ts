@@ -6,6 +6,10 @@ import {
   isTenantEnabled,
 } from "@/lib/services/super-admin.service";
 import {
+  invalidateUserPermissionsCache,
+  resolveUserPermissions,
+} from "@/lib/services/rbac.service";
+import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -17,7 +21,7 @@ export async function authenticateStaffUser(
   hname: string,
   username: string,
   password: string,
-): Promise<{ username: string; role: string }> {
+): Promise<{ id: number; username: string; role: string; role_id: number | null }> {
   const trimmedHname = hname.trim();
   const trimmedUsername = username.trim();
   const trimmedPassword = password.trim();
@@ -34,8 +38,14 @@ export async function authenticateStaffUser(
   const pool = await getTenantDB(trimmedHname);
   await ensureTenantSchema(pool, trimmedHname);
 
-  const res = await pool.query<{ username: string; password: string; role: string }>(
-    `SELECT username, password, role FROM users WHERE username = $1 LIMIT 1`,
+  const res = await pool.query<{
+    id: number;
+    username: string;
+    password: string;
+    role: string;
+    role_id: number | null;
+  }>(
+    `SELECT id, username, password, role, role_id FROM users WHERE username = $1 LIMIT 1`,
     [trimmedUsername],
   );
 
@@ -49,21 +59,21 @@ export async function authenticateStaffUser(
     throw new UnauthorizedError("Invalid username or password");
   }
 
-  return { username: user.username, role: user.role ?? "User" };
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role ?? "User",
+    role_id: user.role_id ?? null,
+  };
 }
 
 export async function isTenantAdmin(
   hname: string,
   username: string,
 ): Promise<boolean> {
-  const pool = await getTenantDB(hname);
   try {
-    await ensureTenantSchema(pool, hname);
-    const res = await pool.query<{ role: string | null }>(
-      "SELECT role FROM users WHERE username = $1 LIMIT 1",
-      [username],
-    );
-    return res.rows[0]?.role?.toLowerCase() === "admin";
+    const info = await resolveUserPermissions(hname, username);
+    return info.isAdmin;
   } catch {
     return false;
   }
@@ -123,6 +133,7 @@ export async function createUser(
       "INSERT INTO users (username, password, role, role_id) VALUES ($1, $2, $3, $4)",
       [cleanUser, hashedPassword, cleanRole, roleId],
     );
+    invalidateUserPermissionsCache(hname, cleanUser);
   } catch (error) {
     const pgCode =
       error instanceof Error && "code" in error
@@ -158,6 +169,7 @@ export async function deleteUser(hname: string, id: number): Promise<void> {
   }
 
   await pool.query("DELETE FROM users WHERE id = $1", [id]);
+  invalidateUserPermissionsCache(hname, userRes.rows[0]?.username);
 }
 
 export async function updateUserPasswordById(
@@ -182,6 +194,7 @@ export async function updateUserPasswordById(
   if (res.rowCount === 0) {
     throw new NotFoundError("User not found");
   }
+  invalidateUserPermissionsCache(hname);
 }
 
 export async function updateUserRoleById(
@@ -219,6 +232,7 @@ export async function updateUserRoleById(
       currentIsAdmin ? null : roleId,
       id,
     ]);
+    invalidateUserPermissionsCache(hname);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -306,6 +320,7 @@ export async function updateUserById(
       }
     }
   });
+  invalidateUserPermissionsCache(hname);
 }
 
 export async function changeOwnPassword(

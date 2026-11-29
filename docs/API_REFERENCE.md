@@ -13,8 +13,10 @@ All backend HTTP endpoints live under `app/api/`, delegate business logic to `li
 | `/api/[Hname]/timezone` | `GET` | Public (`Cache-Control: public, max-age=300`) | `lib/timezone.ts` | `lib/api/settings.ts` (`fetchHospitalTimezone`) |
 | `/api/[Hname]/dispense` | `GET`, `POST` | `requireStaffModuleAccess` (`/pharmacy-dispensing`, plus `/billing/pharmacy-billing` & `/records` on `GET`) | `lib/services/dispense.service.ts` | `lib/api/pharmacy.ts` (`lookupDispensePatient`, `createDispenseRecord`) |
 | `/api/[Hname]/doctor-profile` | `GET`, `POST` | `GET`: `requireTenantEnabled`; `POST`: `requireStaffModuleAccess` (`/doctor-consultation`, `/doctor-schedule`, `/masters/consultant-doctor-management`) | `lib/services/doctor-profile.service.ts` | `lib/api/clinical.ts` (`fetchDoctorProfile`, `saveDoctorProfile`) |
+| `/api/[Hname]/forms` | `GET` (`?tables=t1,t2,...&limit=500`) | All public readonly -> `requireTenantEnabled`; otherwise `requireStaffAuth` | `lib/services/forms.service.ts` (`listFormRowsBatch`) | `lib/api/forms.ts` (`fetchFormRowsBatch`) — 1-query multi-table read |
 | `/api/[Hname]/forms/[table]` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: allowlisted `PUBLIC_READONLY_MASTER_TABLES` enforce `requireTenantEnabled`; `patient_registration` uses `requireStaffOrPatientAuth`; all other tables & mutations use `requireStaffAuth` | `lib/services/forms.service.ts` | `lib/api/forms.ts` (`fetchFormRows`, `createFormRow`, `updateFormRow`, `deleteFormRow`) |
 | `/api/[Hname]/infrastructure` | `GET`, `POST` | `requireStaffModuleAccess` (`/bed-management`, `/housekeeping`, `/queue-management/in-patient`) | `lib/services/infrastructure.service.ts` (`queries`, `builder`, `operations`, `shared`) | `lib/api/infrastructure.ts` (`fetchInfrastructure`, `postInfrastructureAction`) |
+| `/api/[Hname]/init` | `GET`, `POST` | SuperAdmin OR Tenant Admin (`401`/`403` otherwise) | `lib/db/schema/index.ts` (`getTenantSchemaStatus`, `ensureTenantSchema`, `ensureMainSchema` with `{ force: true }`) | Admin/CLI trigger for explicit schema status & forced initialization |
 | `/api/[Hname]/manage-users` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` (`requireStaffAuth` + `isTenantAdmin`, 403 otherwise) | `lib/services/users.service.ts` (`updateUserById` atomic updates) | `lib/api/users.ts` (`fetchUsersApi`, `createUserApi`, `updateUserApi`, `deleteUserApi`) |
 | `/api/[Hname]/my-permissions` | `GET` | `requireStaffAuth` (also refreshes `perms_*` & `tgates_*` cookies) | `lib/services/rbac.service.ts` + `lib/services/super-admin.service.ts` | `lib/api/rbac.ts` (`fetchMyPermissions`) |
 | `/api/[Hname]/roles` | `GET`, `POST`, `PUT`, `DELETE` | `requireTenantAdminAuth` | `lib/services/rbac.service.ts` | `lib/api/rbac.ts` (`fetchRolesApi`, `createRoleApi`, `updateRoleApi`, `deleteRoleApi`) |
@@ -52,12 +54,13 @@ All other table names return `401 Unauthorized` unless authenticated.
 
 ---
 
-## 2. Global Proxy Endpoints (`app/api/icd-*`)
+## 2. Global Endpoints (`app/api/geo`, `app/api/icd-*`)
 
 | Endpoint | Methods | Purpose | Service Module | Frontend Client (`lib/api/*`) |
 | --- | --- | --- | --- | --- |
-| `/api/icd-token` | `GET` | Fetches and caches OAuth2 bearer token from WHO ICD-11 API | `lib/services/icd.service.ts` (`getIcdAccessToken`) | Server-side only |
-| `/api/icd-proxy/[...path]` | `GET` | Proxies authenticated ICD-11 search & `codeinfo` requests server-side | `lib/services/icd.service.ts` (`proxyIcdRequest`) | `lib/api/icd.ts` (`searchIcd11`, `lookupIcdCode`, `fetchIcdEntity`) |
+| `/api/geo` | `GET` | Server-only `country-state-city` lookup (`?country=XX`, `?country=XX&state=YY`, `Cache-Control: public, max-age=86400, immutable`) | Inline cached lookup in route | `lib/api/geo.ts` (`fetchGeoCountries`, `fetchGeoStates`, `fetchGeoCities`) + `lib/hooks/use-geo-locations.ts` |
+| `/api/icd-token` | `GET` | Fetches and caches OAuth2 bearer token from WHO ICD-11 API (10s timeout, single-flight cache) | `lib/services/icd.service.ts` (`getIcdAccessToken`) | Server-side only |
+| `/api/icd-proxy/[...path]` | `GET` | Proxies authenticated ICD-11 search & `codeinfo` requests server-side (10s timeout) | `lib/services/icd.service.ts` (`proxyIcdRequest`) | `lib/api/icd.ts` (`searchIcd11`, `lookupIcdCode`, `fetchIcdEntity`) |
 
 ---
 

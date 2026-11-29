@@ -16,121 +16,130 @@ export async function handleInfrastructureGet(
   const action = searchParams.get("action") ?? "hierarchy";
 
   if (action === "hierarchy") {
-    const buildingId = searchParams.get("buildingId");
-    const floorId = searchParams.get("floorId");
+    const buildingId = searchParams.get("buildingId") || null;
+    const floorId = searchParams.get("floorId") || null;
 
-    const buildings = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAMES.BUILDING)} ORDER BY id`,
-    );
+    const BUILDING = quoteIdentifier(TABLE_NAMES.BUILDING);
+    const FLOOR = quoteIdentifier(TABLE_NAMES.FLOOR);
+    const FLOOR_DEPT = quoteIdentifier(TABLE_NAMES.FLOOR_DEPT);
+    const WARD_INSTANCE = quoteIdentifier(TABLE_NAMES.WARD_INSTANCE);
+    const WARD = quoteIdentifier(TABLE_NAMES.WARD);
+    const ROOM = quoteIdentifier(TABLE_NAMES.ROOM);
+    const BED = quoteIdentifier(TABLE_NAMES.BED);
 
-    const floors = buildingId
-      ? await pool.query(
-          `SELECT * FROM ${quoteIdentifier(TABLE_NAMES.FLOOR)} WHERE building_id = $1 ORDER BY floor_number`,
-          [buildingId],
+    const buildHierarchySql = (includeWardMaster: boolean) => `
+      WITH
+        selected_building AS (
+          SELECT id, building_name FROM ${BUILDING} WHERE id::text = $1 LIMIT 1
+        ),
+        selected_floor AS (
+          SELECT id, floor_name FROM ${FLOOR} WHERE id::text = $2 LIMIT 1
         )
-      : await pool.query(
-          `SELECT * FROM ${quoteIdentifier(TABLE_NAMES.FLOOR)} ORDER BY building_id, floor_number`,
-        );
+      SELECT json_build_object(
+        'buildings', COALESCE((SELECT json_agg(b) FROM (SELECT * FROM ${BUILDING} ORDER BY id) b), '[]'::json),
+        'floors', COALESCE((SELECT json_agg(f) FROM (
+          SELECT * FROM ${FLOOR}
+          WHERE ($1::text IS NULL OR building_id::text = $1::text)
+          ORDER BY building_id, floor_number
+        ) f), '[]'::json),
+        'floorDepartments', COALESCE((SELECT json_agg(fd) FROM (
+          SELECT * FROM ${FLOOR_DEPT}
+          WHERE ($2::text IS NULL OR floor_id::text = $2::text)
+          ORDER BY id
+        ) fd), '[]'::json),
+        'wardInstances', COALESCE((SELECT json_agg(wi) FROM (SELECT * FROM ${WARD_INSTANCE} ORDER BY id) wi), '[]'::json),
+        'wardMasters', ${includeWardMaster ? `COALESCE((SELECT json_agg(wm) FROM (SELECT * FROM ${WARD} ORDER BY id) wm), '[]'::json)` : `'[]'::json`},
+        'rooms', COALESCE((SELECT json_agg(rm) FROM (
+          SELECT * FROM ${ROOM}
+          WHERE ($1::text IS NULL OR NOT EXISTS (SELECT 1 FROM selected_building) OR LOWER(building_name) = LOWER((SELECT building_name FROM selected_building)))
+            AND ($2::text IS NULL OR $1::text IS NULL OR NOT EXISTS (SELECT 1 FROM selected_building) OR NOT EXISTS (SELECT 1 FROM selected_floor) OR LOWER(floor_name) = LOWER((SELECT floor_name FROM selected_floor)))
+          ORDER BY id
+        ) rm), '[]'::json),
+        'beds', COALESCE((SELECT json_agg(bd) FROM (SELECT * FROM ${BED} ORDER BY id) bd), '[]'::json)
+      ) AS data
+    `;
 
-    const floorDeptFilter = floorId ? `WHERE floor_id = $1` : "";
-    const floorDeptParams = floorId ? [floorId] : [];
-    const floorDepts = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAMES.FLOOR_DEPT)} ${floorDeptFilter} ORDER BY id`,
-      floorDeptParams,
-    );
+    type HierarchyResult = {
+      buildings: unknown[];
+      floors: unknown[];
+      floorDepartments: unknown[];
+      wardInstances: unknown[];
+      wardMasters: unknown[];
+      rooms: unknown[];
+      beds: unknown[];
+    };
 
-    const wardInstances = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAMES.WARD_INSTANCE)} ORDER BY id`,
-    );
-
-    let roomFilter = "";
-    const roomParams: string[] = [];
-    if (buildingId) {
-      const buildingRow = buildings.rows.find(
-        (b: Record<string, unknown>) => String(b.id) === buildingId,
+    let data: HierarchyResult;
+    try {
+      const res = await pool.query<{ data: HierarchyResult }>(
+        buildHierarchySql(true),
+        [buildingId, floorId],
       );
-      if (buildingRow) {
-        roomFilter = "WHERE LOWER(building_name) = LOWER($1)";
-        roomParams.push(String(buildingRow.building_name ?? ""));
-        if (floorId) {
-          const floorRow = floors.rows.find(
-            (f: Record<string, unknown>) => String(f.id) === floorId,
-          );
-          if (floorRow) {
-            roomFilter += " AND LOWER(floor_name) = LOWER($2)";
-            roomParams.push(String(floorRow.floor_name ?? ""));
-          }
-        }
+      data = res.rows[0]?.data ?? {
+        buildings: [],
+        floors: [],
+        floorDepartments: [],
+        wardInstances: [],
+        wardMasters: [],
+        rooms: [],
+        beds: [],
+      };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error as { code?: string }).code === "42P01"
+      ) {
+        const res = await pool.query<{ data: HierarchyResult }>(
+          buildHierarchySql(false),
+          [buildingId, floorId],
+        );
+        data = res.rows[0]?.data ?? {
+          buildings: [],
+          floors: [],
+          floorDepartments: [],
+          wardInstances: [],
+          wardMasters: [],
+          rooms: [],
+          beds: [],
+        };
+      } else {
+        throw error;
       }
     }
 
-    const rooms = await pool.query(
-      `SELECT * FROM ${quoteIdentifier(TABLE_NAMES.ROOM)} ${roomFilter} ORDER BY id`,
-      roomParams,
-    );
-
-    const wardMasters = await pool
-      .query(`SELECT * FROM ${quoteIdentifier(TABLE_NAMES.WARD)} ORDER BY id`)
-      .catch(() => ({ rows: [] }));
-
-    const bedMasters = await pool
-      .query(`SELECT * FROM ${quoteIdentifier(TABLE_NAMES.BED)} ORDER BY id`)
-      .catch(() => ({ rows: [] }));
-
-    return {
-      buildings: buildings.rows,
-      floors: floors.rows,
-      floorDepartments: floorDepts.rows,
-      wardInstances: wardInstances.rows,
-      wardMasters: wardMasters.rows,
-      rooms: rooms.rows,
-      beds: bedMasters.rows,
-    };
+    return data;
   }
 
   if (action === "stats") {
-    const bedTableExists = await tableExists(pool, TABLE_NAMES.BED);
-    if (!bedTableExists) {
-      return {
-        totalBeds: 0,
-        occupied: 0,
-        available: 0,
-        reserved: 0,
-        maintenance: 0,
-        cleaning: 0,
-        blocked: 0,
-        occupancyPercent: 0,
-        departmentWise: [],
-        wardWise: [],
-      };
-    }
-
-    const statusCounts = await pool.query(`
-      SELECT
-        COUNT(*) AS total,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Occupied') AS occupied,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Available') AS available,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Reserved') AS reserved,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Maintenance') AS maintenance,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Cleaning') AS cleaning,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Blocked') AS blocked
-      FROM ${quoteIdentifier(TABLE_NAMES.BED)}
-    `);
+    const BED = quoteIdentifier(TABLE_NAMES.BED);
+    const [statusCounts, deptWise] = await Promise.all([
+      pool.query(`
+        SELECT
+          COUNT(*) AS total,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Occupied') AS occupied,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Available') AS available,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Reserved') AS reserved,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Maintenance') AS maintenance,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Cleaning') AS cleaning,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Blocked') AS blocked
+        FROM ${BED}
+      `),
+      pool.query(`
+        SELECT
+          COALESCE(department_name, 'Unassigned') AS department,
+          COUNT(*) AS total,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Occupied') AS occupied,
+          COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Available') AS available
+        FROM ${BED}
+        GROUP BY department_name
+        ORDER BY department_name
+      `),
+    ]);
 
     const stats = statusCounts.rows[0];
     const total = Number(stats.total) || 0;
     const occupied = Number(stats.occupied) || 0;
-
-    const deptWise = await pool.query(`
-      SELECT
-        COALESCE(department_name, 'Unassigned') AS department,
-        COUNT(*) AS total,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Occupied') AS occupied,
-        COUNT(*) FILTER (WHERE COALESCE(status, 'Available') = 'Available') AS available
-      FROM ${quoteIdentifier(TABLE_NAMES.BED)}
-      GROUP BY department_name
-      ORDER BY department_name
-    `);
 
     return {
       totalBeds: total,

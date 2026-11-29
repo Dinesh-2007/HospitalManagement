@@ -78,95 +78,114 @@ export async function ensureAppointmentsSchema(
     ["attendant_relation", "TEXT"],
   ];
 
-  for (const [column, type] of columns) {
-    await pool.query(
-      `ALTER TABLE ${APPOINTMENTS} ADD COLUMN IF NOT EXISTS ${quoteIdentifier(column)} ${type}`,
-    );
+  const alterClauses = columns
+    .map(
+      ([column, type]) =>
+        `ADD COLUMN IF NOT EXISTS ${quoteIdentifier(column)} ${type}`,
+    )
+    .join(",\n      ");
+  await pool.query(`ALTER TABLE ${APPOINTMENTS}\n      ${alterClauses}`);
+
+  const slotIdxRes = await pool.query<{ indexdef: string }>(
+    `SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'appointments_unique_slot_idx' LIMIT 1`,
+  );
+  const existingIdxDef = slotIdxRes.rows[0]?.indexdef ?? "";
+  if (
+    !existingIdxDef ||
+    !existingIdxDef.includes("Vitals") ||
+    !existingIdxDef.includes("Completed")
+  ) {
+    await pool.query(`DROP INDEX IF EXISTS appointments_unique_slot_idx`);
+    await pool.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS appointments_unique_slot_idx
+      ON ${APPOINTMENTS} (appointment_date, department, doctor, appointment_time)
+      WHERE status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
+    `);
   }
 
-  await pool.query(`DROP INDEX IF EXISTS appointments_unique_slot_idx`);
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS appointments_unique_slot_idx
-    ON ${APPOINTMENTS} (appointment_date, department, doctor, appointment_time)
-    WHERE status IN ('Scheduled', 'Rescheduled', 'Checked In', 'Vitals', 'Conslt', 'Lab', 'Pharmacy', 'Completed')
-  `);
+  await Promise.all([
+    pool.query(`
+      CREATE TABLE IF NOT EXISTS ${TRANSFER_TABLE} (
+        id BIGSERIAL PRIMARY KEY,
+        appointment_id BIGINT NOT NULL,
+        patient_id TEXT,
+        patient_name TEXT,
+        patient_phone TEXT,
+        department TEXT,
+        old_doctor TEXT NOT NULL,
+        new_doctor TEXT NOT NULL,
+        appointment_date DATE NOT NULL,
+        old_start_time TIME,
+        old_end_time TIME,
+        new_start_time TIME,
+        new_end_time TIME,
+        transferred_by_name TEXT,
+        transferred_by_username TEXT,
+        transferred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `),
+    pool.query(`
+      CREATE TABLE IF NOT EXISTS ${NOTIFICATION_TABLE} (
+        id BIGSERIAL PRIMARY KEY,
+        patient_id TEXT,
+        patient_phone TEXT,
+        appointment_id BIGINT,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        read_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `),
+    pool.query(`
+      CREATE TABLE IF NOT EXISTS ${AUDIT_TABLE} (
+        id BIGSERIAL PRIMARY KEY,
+        appointment_id BIGINT,
+        patient_id TEXT,
+        patient_name TEXT,
+        patient_phone TEXT,
+        action TEXT NOT NULL,
+        old_doctor TEXT,
+        new_doctor TEXT,
+        appointment_date DATE,
+        old_start_time TIME,
+        old_end_time TIME,
+        new_start_time TIME,
+        new_end_time TIME,
+        performed_by_role TEXT,
+        performed_by_name TEXT,
+        performed_by_username TEXT,
+        remarks TEXT,
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `),
+  ]);
 
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS ${TRANSFER_TABLE} (
-      id BIGSERIAL PRIMARY KEY,
-      appointment_id BIGINT NOT NULL,
-      patient_id TEXT,
-      patient_name TEXT,
-      patient_phone TEXT,
-      department TEXT,
-      old_doctor TEXT NOT NULL,
-      new_doctor TEXT NOT NULL,
-      appointment_date DATE NOT NULL,
-      old_start_time TIME,
-      old_end_time TIME,
-      new_start_time TIME,
-      new_end_time TIME,
-      transferred_by_name TEXT,
-      transferred_by_username TEXT,
-      transferred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS ${NOTIFICATION_TABLE} (
-      id BIGSERIAL PRIMARY KEY,
-      patient_id TEXT,
-      patient_phone TEXT,
-      appointment_id BIGINT,
-      type TEXT NOT NULL,
-      title TEXT NOT NULL,
-      message TEXT NOT NULL,
-      is_read BOOLEAN NOT NULL DEFAULT FALSE,
-      read_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS ${AUDIT_TABLE} (
-      id BIGSERIAL PRIMARY KEY,
-      appointment_id BIGINT,
-      patient_id TEXT,
-      patient_name TEXT,
-      patient_phone TEXT,
-      action TEXT NOT NULL,
-      old_doctor TEXT,
-      new_doctor TEXT,
-      appointment_date DATE,
-      old_start_time TIME,
-      old_end_time TIME,
-      new_start_time TIME,
-      new_end_time TIME,
-      performed_by_role TEXT,
-      performed_by_name TEXT,
-      performed_by_username TEXT,
-      remarks TEXT,
-      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_appointments_date_doctor_status ON ${APPOINTMENTS} (appointment_date, doctor, status)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_appointments_patient_id ON ${APPOINTMENTS} (patient_id)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_appointments_patient_phone ON ${APPOINTMENTS} (patient_phone)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_appt_transfer_appt_id ON ${TRANSFER_TABLE} (appointment_id, transferred_at DESC)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_appt_audit_appt_id ON ${AUDIT_TABLE} (appointment_id, created_at DESC)`,
-  );
-  await pool.query(
-    `CREATE INDEX IF NOT EXISTS idx_patient_notifications_pid ON ${NOTIFICATION_TABLE} (patient_id, created_at DESC)`,
-  );
+  await Promise.all([
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_appointments_date_doctor_status ON ${APPOINTMENTS} (appointment_date, doctor, status)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_appointments_patient_id ON ${APPOINTMENTS} (patient_id)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_appointments_patient_phone ON ${APPOINTMENTS} (patient_phone)`,
+    ),
+    pool
+      .query(
+        `CREATE INDEX IF NOT EXISTS idx_appointments_id_text ON ${APPOINTMENTS} ((id::text))`,
+      )
+      .catch(() => {}),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_appt_transfer_appt_id ON ${TRANSFER_TABLE} (appointment_id, transferred_at DESC)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_appt_audit_appt_id ON ${AUDIT_TABLE} (appointment_id, created_at DESC)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_patient_notifications_pid ON ${NOTIFICATION_TABLE} (patient_id, created_at DESC)`,
+    ),
+  ]);
 }

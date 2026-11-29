@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Country, State, City } from "country-state-city";
+import { useGeoLocations } from "@/lib/hooks/use-geo-locations";
 import {
   MastersFormPage,
   type MastersFormField,
@@ -11,9 +11,10 @@ export default function HospitalMasterPage() {
   const [selectedCountryCode, setSelectedCountryCode] = useState("");
   const [selectedStateCode, setSelectedStateCode] = useState("");
 
-  const countries = Country.getAllCountries();
-  const states = selectedCountryCode ? State.getStatesOfCountry(selectedCountryCode) : [];
-  const cities = selectedStateCode ? City.getCitiesOfState(selectedCountryCode, selectedStateCode) : [];
+  const { countries, states, cities } = useGeoLocations({
+    countryCode: selectedCountryCode,
+    stateCode: selectedStateCode,
+  });
 
   const countryNameToCode: { [key: string]: string } = {};
   countries.forEach((c) => {

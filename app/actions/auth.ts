@@ -16,7 +16,11 @@ import {
   getStaffSession,
 } from "@/lib/auth/session";
 import { PAGE_REGISTRY } from "@/lib/page-registry";
-import { resolveUserPermissions } from "@/lib/services/rbac.service";
+import {
+  invalidateUserPermissionsCache,
+  resolvePermissionsForUser,
+  resolveUserPermissions,
+} from "@/lib/services/rbac.service";
 import {
   getTenantFeatureGates,
   isTenantEnabled,
@@ -83,7 +87,7 @@ export async function loginAction(formData: FormData) {
       hname: trimmedHname,
       role: user.role,
     }),
-    resolveUserPermissions(trimmedHname, user.username),
+    resolvePermissionsForUser(trimmedHname, user),
     getTenantFeatureGates(trimmedHname),
   ]);
 
@@ -118,6 +122,7 @@ export async function refreshPermissionsAction(hname: string): Promise<void> {
     throw new Error("Account suspended");
   }
 
+  invalidateUserPermissionsCache(hname, session.username);
   const [{ allowedPages }, featureGateKeys] = await Promise.all([
     resolveUserPermissions(hname, session.username),
     getTenantFeatureGates(hname),

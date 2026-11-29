@@ -3,7 +3,12 @@ const DEV_FALLBACK_SECRET = "hsms-dev-insecure-fallback-secret-change-me";
 declare global {
   var __hsmsEphemeralSecret: string | undefined;
   var __hsmsSecretWarned: boolean | undefined;
+  var __hsmsHmacKeyCache: Map<string, Promise<CryptoKey>> | undefined;
 }
+
+const hmacKeyCache =
+  globalThis.__hsmsHmacKeyCache ?? new Map<string, Promise<CryptoKey>>();
+globalThis.__hsmsHmacKeyCache = hmacKeyCache;
 
 export function getSigningSecret(): string {
   const configured =
@@ -53,12 +58,25 @@ export function fromBase64Url(input: string): Uint8Array {
 }
 
 export async function importHmacKey(secret: string): Promise<CryptoKey> {
+  const cached = hmacKeyCache.get(secret);
+  if (cached) {
+    return cached;
+  }
+
   const encoder = new TextEncoder();
-  return globalThis.crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
+  const keyPromise = globalThis.crypto.subtle
+    .importKey(
+      "raw",
+      encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign", "verify"],
+    )
+    .catch((err) => {
+      hmacKeyCache.delete(secret);
+      throw err;
+    });
+
+  hmacKeyCache.set(secret, keyPromise);
+  return keyPromise;
 }

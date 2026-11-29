@@ -6,31 +6,36 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 
 ### `lib/db/pool.ts`
 - **DATE OID 1082 Override**: Registers `types.setTypeParser(1082, (val) => val)` so PostgreSQL `DATE` values remain `"YYYY-MM-DD"` strings instead of shifting across timezones when converted to JS `Date` objects.
-- **Pool Config**: Reads `DB_USER`, `DB_HOST`, `DB_NAME`, `DB_PASSWORD`, `DB_PORT` (default `5432`), and `SSL === "true"`. Caps each pool at `max: 20`, `idleTimeoutMillis: 30_000`, `connectionTimeoutMillis: 10_000`.
+- **Pool Config**: Reads `DB_USER`, `DB_HOST`, `DB_NAME`, `DB_PASSWORD`, `DB_PORT` (default `5432`), and `SSL === "true"`. Caps each pool at `max: 8` (Main) / `max: 6` (per tenant) so remote TLS handshakes do not saturate connections, with `idleTimeoutMillis: 600_000` (10 minutes), `connectionTimeoutMillis: 25_000`, `keepAlive: true`, `keepAliveInitialDelayMillis: 10_000`, and attached `pool.on("error")` listeners. Main and tenant pool maps persist on `globalThis.__hsmsPool` and `globalThis.__tenantPools` across all environments so Next.js Server Actions and Route Handlers share warm pools.
 - **Exports**:
   - `pool` (default export) & `query(text, params)` — queries the main directory database.
   - `getSafeDbName(name)` — lowercases and replaces non-`[a-z0-9_]` characters with `_`.
   - `createTenantDbIfNotExists(hospitalName)` — creates the tenant DB if absent in `pg_catalog.pg_database`.
   - `getTenantDB(hospitalName)` — returns cached `Pool` for a tenant DB.
+  - `warmTenantPool(hospitalName)` — non-blocking background pool + `_hsms_schema_meta` warmup invoked from `app/[Hname]/layout.tsx` when the tenant exists.
   - `withTransaction(pool, async (client) => ...)` — acquires a dedicated `PoolClient`, wraps execution in `BEGIN` / `COMMIT` / `ROLLBACK`, and always releases the client in `finally`. Never run `pool.query("BEGIN")` directly on a pool.
   - `closeTenantPool(hospitalName)` — closes and evicts a single tenant pool (used on tenant deletion).
   - `closeAllPools()` — gracefully closes main and tenant pools.
 
 ### `lib/db/helpers.ts`
 - `tableExists(pool, tableName)` — checks `information_schema.tables` (cached per pool via `WeakMap`: 5-minute TTL when true, 1-minute TTL when false).
+- `getPublicTables(pool)` — caches `SELECT tablename FROM pg_tables WHERE schemaname = 'public'` per pool (5-minute TTL) for fast multi-table batch queries.
 - `columnExists(pool, tableName, columnName)` — checks `information_schema.columns` (cached per pool via `WeakMap`).
 - `isColumnGenerated(pool, tableName, columnName)` — detects `is_generated = 'ALWAYS'` or `generation_expression IS NOT NULL` (cached per pool via `WeakMap`, used by `patients.service.ts` so `patient_registration` writes work whether legacy tenant DBs have `patient_name` as a generated column or plain `TEXT`).
-- `invalidateSchemaHelperCache(pool)` — clears cached introspection results for a pool.
+- `invalidateSchemaHelperCache(pool, tableName?)` — clears cached introspection results (and `getPublicTables` when missing or omitted) for a specific table (`table:${tableName}`, `col:${tableName}:*`, `gen:${tableName}:*`) or for the entire pool when `tableName` is omitted.
 
 ---
 
-## 2. Schema Orchestration (`lib/db/schema/index.ts`)
+## 2. Schema Orchestration & Versioning (`lib/db/schema/index.ts`)
+
+Both the Main DB and each Tenant DB store a single version stamp row `(id = 1, version = N)` in `_hsms_schema_meta`. Warm workers resolve via `globalThis` promise caches (`0` DB queries), while cold workers run **one `SELECT version FROM _hsms_schema_meta WHERE id = 1` check** instead of re-running 130+ DDL statements. When initialization or a version upgrade actually needs to run, `ensureMainSchema` / `ensureTenantSchema` acquires **1 dedicated `PoolClient`** and executes schema modules sequentially on that single connection so remote TLS handshakes never spike. Full DDL only executes for new DBs, when `CURRENT_MAIN_SCHEMA_VERSION` / `CURRENT_TENANT_SCHEMA_VERSION` increases, or when `POST /api/[Hname]/init` is invoked (`force: true`).
 
 | Function | Purpose |
 | --- | --- |
-| `ensureMainSchema(pool)` | Initializes Main DB (`hospitals`, `super_admins`, `tenant_settings`, `tenant_feature_gates`, `page_groups`, `audit_logs`). Cached on `globalThis.__hsmsMainSchemaPromise`. |
-| `ensureTenantSchema(pool, hospitalName)` | Initializes all static tenant schemas (`users`, `rbac`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`) once per process per tenant key. |
-| `ensureDynamicMasterTable(pool, tenantKey, tableName, fields)` | Creates/evolves dynamic master & entry tables from field schemas, cached by `${tenantKey}:${tableName}:${fieldSignature}`. |
+| `ensureMainSchema(pool, options?)` | Initializes Main DB (`hospitals`, `super_admins`, `tenant_settings`, `tenant_feature_gates`, `page_groups`, `audit_logs`) once per version. Cached on `globalThis.__hsmsMainSchemaPromise`. |
+| `ensureTenantSchema(pool, hospitalName, options?)` | Initializes all static tenant schemas (`users`, `rbac`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`) in parallel dependency groups once per version. Cached on `globalThis.__hsmsTenantSchemaPromises`. |
+| `getTenantSchemaStatus(pool)` | Returns `{ initialized, currentVersion, targetVersion }` from `_hsms_schema_meta`. |
+| `ensureDynamicMasterTable(pool, tenantKey, tableName, fields)` | Creates/evolves dynamic master & entry tables from field schemas using batched `ALTER TABLE` and scoped `invalidateSchemaHelperCache(pool, tableName)` only when DDL changes occur; cached on `globalThis.__hsmsMasterTableCache`. |
 
 ---
 
@@ -61,8 +66,8 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 
 ### Secondary Indexes
 Each static tenant schema module defines `CREATE INDEX IF NOT EXISTS` statements on high-frequency lookup and join columns:
-- `patients`: `(mobile)`, `(linked_patient_id)`, `(LOWER(patient_name))`
-- `appointments` & audit tables: `(appointment_date, doctor, status)`, `(patient_id)`, `(patient_phone)`, `appointment_transfer_history(appointment_id, transferred_at DESC)`, `appointment_audit_logs(appointment_id, created_at DESC)`, `patient_notifications(patient_id, created_at DESC)`
+- `patients`: `(mobile)`, `(linked_patient_id)`, `(LOWER(patient_name))`, normalized digit functional index `idx_patient_registration_mobile_digits`, and `idx_patient_registration_full_name_lower`
+- `appointments` & audit tables: `(appointment_date, doctor, status)`, `(patient_id)`, `(patient_phone)`, `idx_appointments_id_text` on `((id::text))`, `appointment_transfer_history(appointment_id, transferred_at DESC)`, `appointment_audit_logs(appointment_id, created_at DESC)`, `patient_notifications(patient_id, created_at DESC)`
 - `clinical`: `vitals(appointment_id)`, `vitals(patient_id, created_at DESC)`, `care_plan_exec(patient_id, consultation_id)`, `doctor_profile(doctor_code)`, `doctor_consultation_entry(token_number)`, `doctor_consultation_entry(status, billing_status)`
 - `pharmacy`: `pharmacy_dispensing(token_number)`, `pharmacy_dispensing(patient_phone)`, `pharmacy_dispensing(created_at DESC)`
 - `billing`: `billing_invoice(created_at DESC)`, `(patient_phone)`, `(token_number)`, `(patient_id)`

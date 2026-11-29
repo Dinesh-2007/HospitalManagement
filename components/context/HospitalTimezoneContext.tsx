@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { fetchHospitalTimezone } from "@/lib/api";
 import {
   DEFAULT_HOSPITAL_TIMEZONE,
@@ -69,17 +69,19 @@ const HospitalTimezoneContext = createContext<TimezoneContextType>({
 
 type ProviderProps = {
   hname: string;
+  initialData?: { timezone: string; country: string };
   children: React.ReactNode;
 };
 
-export function HospitalTimezoneProvider({ hname, children }: ProviderProps) {
-  const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
-  const [todayDate, setTodayDate] = useState(() => computeTodayInTimezone(DEFAULT_TIMEZONE));
-  const [country, setCountry] = useState("India");
-  const [isLoaded, setIsLoaded] = useState(false);
+export function HospitalTimezoneProvider({ hname, initialData, children }: ProviderProps) {
+  const initialTz = initialData?.timezone || DEFAULT_TIMEZONE;
+  const [timezone, setTimezone] = useState(initialTz);
+  const [todayDate, setTodayDate] = useState(() => computeTodayInTimezone(initialTz));
+  const [country, setCountry] = useState(initialData?.country || "India");
+  const [isLoaded, setIsLoaded] = useState(Boolean(initialData));
 
   useEffect(() => {
-    if (!hname) return;
+    if (!hname || initialData) return;
 
     async function loadTimezone() {
       try {
@@ -96,23 +98,26 @@ export function HospitalTimezoneProvider({ hname, children }: ProviderProps) {
     }
 
     void loadTimezone();
-  }, [hname]);
+  }, [hname, initialData]);
+
+  const contextValue = useMemo<TimezoneContextType>(
+    () => ({
+      timezone,
+      todayDate,
+      country,
+      isLoaded,
+      formatDateTime: (value) => formatDateTimeUtil(value, timezone),
+      formatDateOnly: (value) => formatDateOnlyUtil(value),
+      splitDateTimeParts: (value) => splitDateTimePartsUtil(value, timezone),
+    }),
+    [timezone, todayDate, country, isLoaded],
+  );
 
   return (
-      <HospitalTimezoneContext.Provider
-        value={{
-          timezone,
-          todayDate,
-          country,
-          isLoaded,
-          formatDateTime: (value) => formatDateTimeUtil(value, timezone),
-          formatDateOnly: (value) => formatDateOnlyUtil(value),
-          splitDateTimeParts: (value) => splitDateTimePartsUtil(value, timezone),
-        }}
-      >
-        {children}
-      </HospitalTimezoneContext.Provider>
-      );
+    <HospitalTimezoneContext.Provider value={contextValue}>
+      {children}
+    </HospitalTimezoneContext.Provider>
+  );
 }
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────

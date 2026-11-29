@@ -341,16 +341,18 @@ async function getAvailableTransferDoctors(
   if (!current) return { current: null, rows: [] };
 
   const appointmentDate = normalizeDateKey(current.appointment_date);
-  const doctors = await getDoctorRows(pool);
-  const schedules = await getScheduleRows(pool);
-  const occupiedResult = await pool.query(
-    `SELECT doctor, appointment_time
-     FROM ${quoteIdentifier(TABLE_NAME)}
-     WHERE appointment_date = $1
-       AND status IN ${ACTIVE_STATUSES_SQL}
-       AND appointment_time IS NOT NULL`,
-    [appointmentDate],
-  );
+  const [doctors, schedules, occupiedResult] = await Promise.all([
+    getDoctorRows(pool),
+    getScheduleRows(pool),
+    pool.query(
+      `SELECT doctor, appointment_time
+       FROM ${quoteIdentifier(TABLE_NAME)}
+       WHERE appointment_date = $1
+         AND status IN ${ACTIVE_STATUSES_SQL}
+         AND appointment_time IS NOT NULL`,
+      [appointmentDate],
+    ),
+  ]);
   const occupied = new Set(
     occupiedResult.rows.map(
       (row) =>

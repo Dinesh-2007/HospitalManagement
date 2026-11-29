@@ -10,8 +10,7 @@
  * browser user's local timezone.
  */
 
-import pool from "@/lib/db";
-import { ensureMainSchema } from "@/lib/db/schema";
+import { clearHospitalConfigCache, getHospitalConfig } from "@/lib/hospital-config";
 
 // ─── Core timezone helpers ────────────────────────────────────────────────────
 
@@ -71,12 +70,6 @@ export function getDayNameInTimezone(timezone: string): string {
 
 // ─── Hospital timezone resolver ───────────────────────────────────────────────
 
-const DEFAULT_TIMEZONE = "Asia/Kolkata";
-
-/** In-memory cache so we don't query the DB on every request */
-const timezoneCache = new Map<string, { value: { timezone: string; country: string }; expiresAt: number }>();
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
 /**
  * Retrieves the IANA timezone configured for the hospital.
  * Falls back to "Asia/Kolkata" if not set.
@@ -84,34 +77,13 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
  * @param hname - The site_name / Hname identifier (decoded, lowercase)
  */
 export async function getHospitalTimezone(hname: string): Promise<{ timezone: string; country: string }> {
-  const key = hname.toLowerCase();
-  const cached = timezoneCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
-  }
-
-  try {
-    await ensureMainSchema(pool);
-
-    const result = await pool.query<{ timezone: string; country: string }>(
-      `SELECT timezone, country FROM hospitals WHERE LOWER(site_name) = LOWER($1) LIMIT 1`,
-      [hname]
-    );
-
-    const row = result.rows[0];
-    const tz = row?.timezone || DEFAULT_TIMEZONE;
-    const country = row?.country || "India";
-    const data = { timezone: tz, country };
-    timezoneCache.set(key, { value: data, expiresAt: Date.now() + CACHE_TTL_MS });
-    return data;
-  } catch {
-    return { timezone: DEFAULT_TIMEZONE, country: "India" };
-  }
+  const config = await getHospitalConfig(hname);
+  return { timezone: config.timezone, country: config.country };
 }
 
 /**
  * Clears the timezone cache for a specific hospital (call after timezone update).
  */
 export function clearTimezoneCache(hname: string) {
-  timezoneCache.delete(hname.toLowerCase());
+  clearHospitalConfigCache(hname);
 }

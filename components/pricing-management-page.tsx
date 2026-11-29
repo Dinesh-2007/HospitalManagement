@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { createFormRow, fetchFormRows } from "@/lib/api";
+import { createFormRow, fetchFormRows, fetchFormRowsBatch } from "@/lib/api";
 
 type PricingManagementPageProps = {
   initialHname?: string | null;
@@ -369,6 +369,7 @@ export function PricingManagementPage({
   const [selectedProductKeys, setSelectedProductKeys] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const prevSavedFormsOpenRef = useRef(savedFormsOpen);
 
   useEffect(() => {
     const nextHname =
@@ -383,22 +384,74 @@ export function PricingManagementPage({
   }, [initialHname, params]);
 
   useEffect(() => {
-    if (!resolvedHname || !savedFormsOpen) {
+    if (!resolvedHname) {
       return;
     }
 
     let active = true;
-
-    const loadSavedForms = async () => {
-      setLoadingSavedForms(true);
+    const loadInitialData = async () => {
+      setLoadingItems(true);
+      if (savedFormsOpen) {
+        setLoadingSavedForms(true);
+      }
       setSavedFormsError("");
+      setErrorMessage("");
 
       try {
-        const rows = await fetchFormRows<ItemMasterRow>(resolvedHname, "pricing");
-
-        if (active) {
-          setSavedForms(rows);
+        const tablesToFetch = savedFormsOpen
+          ? ["pricing", "item_master_medicine"]
+          : ["item_master_medicine"];
+        const tables = await fetchFormRowsBatch<ItemMasterRow>(
+          resolvedHname,
+          tablesToFetch,
+        );
+        if (!active) return;
+        setItemRows(tables.item_master_medicine ?? []);
+        if (savedFormsOpen) {
+          setSavedForms(tables.pricing ?? []);
         }
+      } catch (error) {
+        if (!active) return;
+        console.error("Failed to load pricing/item master rows", error);
+        setErrorMessage("Unable to load item master products right now.");
+        if (savedFormsOpen) {
+          setSavedFormsError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load saved pricing forms.",
+          );
+        }
+      } finally {
+        if (active) {
+          setLoadingItems(false);
+          setLoadingSavedForms(false);
+        }
+      }
+    };
+
+    void loadInitialData();
+    return () => {
+      active = false;
+    };
+    // Initial load batches pricing + item_master_medicine once for resolvedHname;
+    // toggling savedFormsOpen after closing is handled below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedHname]);
+
+  useEffect(() => {
+    const wasOpen = prevSavedFormsOpenRef.current;
+    prevSavedFormsOpenRef.current = savedFormsOpen;
+    if (!resolvedHname || !savedFormsOpen || wasOpen) {
+      return;
+    }
+
+    let active = true;
+    const reloadSavedForms = async () => {
+      setLoadingSavedForms(true);
+      setSavedFormsError("");
+      try {
+        const rows = await fetchFormRows<ItemMasterRow>(resolvedHname, "pricing");
+        if (active) setSavedForms(rows);
       } catch (error) {
         if (active) {
           setSavedFormsError(
@@ -408,46 +461,15 @@ export function PricingManagementPage({
           );
         }
       } finally {
-        if (active) {
-          setLoadingSavedForms(false);
-        }
+        if (active) setLoadingSavedForms(false);
       }
     };
 
-    void loadSavedForms();
-
+    void reloadSavedForms();
     return () => {
       active = false;
     };
   }, [resolvedHname, savedFormsOpen]);
-
-  useEffect(() => {
-    async function loadItems() {
-      if (!resolvedHname) {
-        setItemRows([]);
-        return;
-      }
-
-      setLoadingItems(true);
-      setErrorMessage("");
-
-      try {
-        const rows = await fetchFormRows<ItemMasterRow>(
-          resolvedHname,
-          "item_master_medicine",
-        );
-
-        setItemRows(rows);
-      } catch (error) {
-        console.error("Failed to load item master rows", error);
-        setErrorMessage("Unable to load item master products right now.");
-      } finally {
-        setLoadingItems(false);
-      }
-    }
-
-    void loadItems();
-  }, [resolvedHname]);
 
   const availableTypes = Array.from(
     new Set(
