@@ -21,22 +21,39 @@ type ItemMasterRow = {
   id?: number | string | null;
   item_code?: string | null;
   itemCode?: string | null;
+  code?: string | null;
   item_name?: string | null;
   itemName?: string | null;
+  name?: string | null;
+  medicine_name?: string | null;
+  product_name?: string | null;
   item_category?: string | null;
   itemCategory?: string | null;
+  category?: string | null;
+  type?: string | null;
   purchase_uom?: string | null;
   purchaseUom?: string | null;
   sale_uom?: string | null;
   saleUom?: string | null;
+  uom?: string | null;
   medicine_combination?: string | null;
   medicineCombination?: string | null;
+  generic_name?: string | null;
+  genericName?: string | null;
   current_stock?: number | string | null;
   currentStock?: number | string | null;
+  stock?: number | string | null;
   sales_price?: number | string | null;
   salesPrice?: number | string | null;
   last_purchase_price?: number | string | null;
   lastPurchasePrice?: number | string | null;
+  price?: number | string | null;
+  strength?: string | null;
+  item_strength?: string | null;
+  itemStrength?: string | null;
+  conversion_factor?: number | string | null;
+  conversionFactor?: number | string | null;
+  manufacturer?: string | null;
 };
 
 type PrescriptionRow = {
@@ -78,53 +95,116 @@ type PrescriptionTableProps = {
   readOnly?: boolean;
 };
 
-const DEFAULT_FOOD_TIMING = "After Food";
-const FOOD_TIMING_OPTIONS = [
-  "After Food",
-  "Before Food",
-  "With Food",
-  "Empty Stomach",
-  "As Directed",
-] as const;
+type MedicineUsageRecord = {
+  method: string;
+  toBeTakenAt: string[];
+  remarks?: string;
+};
 
-const FALLBACK_UOM_OPTIONS = [
-  "Tabs",
-  "Caps",
-  "Syrup",
-  "Inj",
-  "Drops",
-  "Ointment",
-  "Sachet",
-  "Bottle",
-  "Vial",
-  "Ampoule",
-  "Pcs",
-  "Nos",
-  "Ml",
-  "Mg",
-  "Gm",
-  "Puffs",
-  "Tube",
-  "Strip",
-];
+function parseToBeTakenAt(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val.map(String).map((s) => s.trim()).filter(Boolean);
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map(String).map((s) => s.trim()).filter(Boolean);
+        }
+      } catch {
+        // ignore JSON parse error
+      }
+    }
+    return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
 
-const FALLBACK_MEDICINE_TYPE_OPTIONS = [
-  "Tablet",
-  "Capsule",
-  "Syrup",
-  "Injection",
-  "Drops",
-  "Ointment",
-  "Gel",
-  "Cream",
-  "Inhaler",
-  "Sachet",
-  "Lotion",
-  "Suspension",
-  "Powder",
-  "Spray",
-  "Other",
-];
+type DosageSchedule = {
+  morning: boolean;
+  afternoon: boolean;
+  night: boolean;
+};
+
+function parseScheduleFromUsage(method: string, toBeTakenAt: string[]): DosageSchedule {
+  const times = toBeTakenAt.map((t) => t.toLowerCase());
+  const methodLower = method.toLowerCase();
+
+  let morning = times.some((t) => t.includes("morning") || t.includes("morn"));
+  let afternoon = times.some(
+    (t) =>
+      t.includes("mid") ||
+      t.includes("noon") ||
+      t.includes("afternoon") ||
+      t.includes("day")
+  );
+  let night = times.some(
+    (t) =>
+      t.includes("night") ||
+      t.includes("sleep") ||
+      t.includes("eve") ||
+      t.includes("bed")
+  );
+
+  // If toBeTakenAt didn't specify timings, inspect usage method name/code
+  if (!morning && !afternoon && !night) {
+    if (/\b(tds|tid|thrice|3\s*times)\b/i.test(methodLower)) {
+      morning = true;
+      afternoon = true;
+      night = true;
+    } else if (/\b(bd|bid|twice|2\s*times)\b/i.test(methodLower)) {
+      morning = true;
+      night = true;
+    } else if (/\b(qid|4\s*times)\b/i.test(methodLower)) {
+      morning = true;
+      afternoon = true;
+      night = true;
+    } else if (/\b(bedtime|hs|at night|before sleep|sleep)\b/i.test(methodLower)) {
+      night = true;
+    } else if (/\b(morning|mane)\b/i.test(methodLower)) {
+      morning = true;
+    } else if (/\b(od|once daily|once a day)\b/i.test(methodLower)) {
+      morning = true;
+    }
+  }
+
+  return { morning, afternoon, night };
+}
+
+function extractStrength(name: string, genericName?: string): string {
+  const combined = `${name} ${genericName || ""}`;
+  // 1. Matches e.g. "500mg", "650 mg", "10ml", "250mg/5ml", "5mcg", "2%"
+  const match = combined.match(/\b\d+(?:\.\d+)?\s*(?:mg(?:\/\d+\s*ml)?|mcg|g|ml|iu|%)\b/i);
+  if (match) return match[0].trim();
+  // 2. Matches standalone number that looks like dosage (e.g. "Paracetamol 500" -> "500")
+  const numMatch = combined.match(/\b(\d{2,4})\b/);
+  if (numMatch && numMatch[1]) {
+    const val = Number(numMatch[1]);
+    if (val >= 5 && val <= 5000) {
+      return numMatch[1];
+    }
+  }
+  return "";
+}
+
+function findMatchingOption(val: string, options: string[]): string {
+  if (!val) return "";
+  const lower = val.toLowerCase().trim();
+  const directMatch = options.find((opt) => opt.toLowerCase() === lower);
+  if (directMatch) return directMatch;
+  const prefixMatch = options.find(
+    (opt) =>
+      opt.toLowerCase().startsWith(lower + " ") ||
+      opt.toLowerCase().startsWith(lower + " -") ||
+      opt.toLowerCase().startsWith(lower + "-")
+  );
+  if (prefixMatch) return prefixMatch;
+  const partialMatch = options.find((opt) => opt.toLowerCase().includes(lower));
+  if (partialMatch) return partialMatch;
+  return val;
+}
 
 function buildEmptyMedicine(): Medicine {
   return {
@@ -242,8 +322,8 @@ function parseRows(value?: string): PrescriptionRow[] {
         schedule,
         foodTiming:
           typeof line.foodTiming === "string" && line.foodTiming.trim()
-            ? line.foodTiming
-            : DEFAULT_FOOD_TIMING,
+            ? line.foodTiming.trim()
+            : "",
         days: daysVal,
         totalQty: totalQtyVal,
       };
@@ -270,20 +350,20 @@ type ModalFormState = {
   stock?: number;
 };
 
-function emptyFormState(defaultType = "", defaultUom = ""): ModalFormState {
+function emptyFormState(defaultType = "", defaultUom = "", defaultFoodTiming = ""): ModalFormState {
   return {
     id: null,
     name: "",
     code: "",
     genericName: "",
-    type: defaultType || "Tablet",
-    uom: defaultUom || "Tabs",
+    type: defaultType,
+    uom: defaultUom,
     strength: "",
     morning: false,
     afternoon: false,
     night: false,
-    foodTiming: DEFAULT_FOOD_TIMING,
-    days: "5",
+    foodTiming: defaultFoodTiming,
+    days: "",
     totalQty: "",
   };
 }
@@ -301,8 +381,10 @@ export function PrescriptionTable({
   const [rows, setRows] = useState<PrescriptionRow[]>(() => parseRows(value));
   const prevValueRef = useRef(value);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
-  const [medicineTypeOptions, setMedicineTypeOptions] = useState<string[]>(FALLBACK_MEDICINE_TYPE_OPTIONS);
-  const [uomOptions, setUomOptions] = useState<string[]>(FALLBACK_UOM_OPTIONS);
+  const [medicineTypeOptions, setMedicineTypeOptions] = useState<string[]>([]);
+  const [uomOptions, setUomOptions] = useState<string[]>([]);
+  const [foodTimingOptions, setFoodTimingOptions] = useState<string[]>([]);
+  const [medicineUsages, setMedicineUsages] = useState<MedicineUsageRecord[]>([]);
   const [isLoadingMedicines, setIsLoadingMedicines] = useState(true);
 
   // Modal State for Add / Edit
@@ -317,334 +399,425 @@ export function PrescriptionTable({
 
   // Sync rows if external value changes (e.g. consultation loaded, reset, switching patients)
   useEffect(() => {
-  if (value !== prevValueRef.current) {
-    prevValueRef.current = value;
-    setRows(parseRows(value));
-  }
-}, [value]);
+    if (value !== prevValueRef.current) {
+      prevValueRef.current = value;
+      setRows(parseRows(value));
+    }
+  }, [value]);
 
-const updateRows = (newRows: PrescriptionRow[]) => {
-  setRows(newRows);
-  const serialized = serializeRows(newRows);
-  prevValueRef.current = serialized;
-  onChange?.(serialized);
-};
+  const updateRows = (newRows: PrescriptionRow[]) => {
+    setRows(newRows);
+    const serialized = serializeRows(newRows);
+    prevValueRef.current = serialized;
+    onChange?.(serialized);
+  };
 
-// Load medicines, Item Category (Medicine Type), and Item UOM from Masters
-useEffect(() => {
-  let isMounted = true;
+  // Helper to find medicine in loaded master items
+  const findMatchingMedicine = (query: string): Medicine | undefined => {
+    const q = query.trim().toLowerCase();
+    if (!q) return undefined;
+    return (
+      medicines.find((m) => m.name.toLowerCase() === q) ||
+      medicines.find((m) => m.code.toLowerCase() === q) ||
+      medicines.find((m) => m.name.toLowerCase().startsWith(q)) ||
+      medicines.find((m) => m.genericName.toLowerCase() === q)
+    );
+  };
 
-  async function loadData() {
-    if (!hname) return;
-    setIsLoadingMedicines(true);
+  // Load medicines, Item Category (Medicine Type), Item UOM, and Medicine Usage from Pharmacy Inventory Masters
+  useEffect(() => {
+    let isMounted = true;
 
-    try {
-      const [rowsList, catRows, uomRows] = await Promise.all([
-        // 1. Medicines
-        fetchFormRows<ItemMasterRow>(hname, "item_master_medicine").catch(() => null),
-        // 2. Item Category (/masters/pharmacy-inventory-masters/item-category)
-        fetchFormRows<Record<string, unknown>>(hname, "item_category_master").catch(() => null),
-        // 3. Item UOM (/masters/pharmacy-inventory-masters/item-uom)
-        fetchFormRows<Record<string, unknown>>(hname, "uom_master").catch(() => null),
-      ]);
+    async function loadData() {
+      if (!hname) return;
+      setIsLoadingMedicines(true);
 
-      let loadedMedicines: Medicine[] = [];
+      try {
+        const [rowsList, catRows, uomRows, usageRows] = await Promise.all([
+          // 1. Item Master (Medicines) - fetch all rows up to 500
+          fetchFormRows<ItemMasterRow>(hname, "item_master_medicine", { limit: 500 }).catch(() => null),
+          // 2. Item Category (/masters/pharmacy-inventory-masters/item-category)
+          fetchFormRows<Record<string, unknown>>(hname, "item_category_master", { limit: 500 }).catch(() => null),
+          // 3. Item UOM (/masters/pharmacy-inventory-masters/item-uom)
+          fetchFormRows<Record<string, unknown>>(hname, "uom_master", { limit: 500 }).catch(() => null),
+          // 4. Medicine Usage (/masters/pharmacy-inventory-masters/medicine-usage)
+          fetchFormRows<Record<string, unknown>>(hname, "medicine_usage", { limit: 500 }).catch(() => null),
+        ]);
 
-      if (rowsList) {
-        loadedMedicines = rowsList
+        let loadedMedicines: Medicine[] = [];
+
+        if (rowsList) {
+          loadedMedicines = rowsList
             .map((row, index): Medicine | null => {
-              const code = String(row.item_code ?? row.itemCode ?? "").trim();
-              const name = String(row.item_name ?? row.itemName ?? "").trim();
+              const code = String(row.item_code ?? row.itemCode ?? row.code ?? "").trim();
+              const name = String(row.item_name ?? row.itemName ?? row.name ?? row.medicine_name ?? row.product_name ?? "").trim();
               if (!name) return null;
+
+              const genericName = String(
+                row.medicine_combination ?? row.medicineCombination ?? row.generic_name ?? row.genericName ?? ""
+              ).trim();
+              const type = String(
+                row.item_category ?? row.itemCategory ?? row.category ?? row.type ?? ""
+              ).trim();
+              const uom = String(
+                row.sale_uom ?? row.purchase_uom ?? row.saleUom ?? row.purchaseUom ?? row.uom ?? ""
+              ).trim();
+              const explicitStrength = String(
+                row.strength ?? row.item_strength ?? row.itemStrength ?? ""
+              ).trim();
+              const strength = explicitStrength || extractStrength(name, genericName) || "";
 
               const rawPrice = Number(
                 row.sales_price ??
                 row.salesPrice ??
                 row.last_purchase_price ??
                 row.lastPurchasePrice ??
+                row.price ??
                 0
               );
               const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+              const stock = Number(row.current_stock ?? row.currentStock ?? row.stock ?? 0) || 0;
 
               return {
                 id: String((row.id ?? code) || `med-${index}`),
                 code,
                 name,
-                genericName: String(row.medicine_combination ?? row.medicineCombination ?? "").trim(),
-                type: String(row.item_category ?? row.itemCategory ?? "").trim() || "Tablet",
-                strength: "",
-              uom: String(row.sale_uom ?? row.purchase_uom ?? row.saleUom ?? row.purchaseUom ?? "").trim() || "Tabs",
-                stock: Number(row.current_stock ?? row.currentStock ?? 0) || 0,
-                  price,
+                genericName,
+                type,
+                strength,
+                uom,
+                stock,
+                price,
               };
-          })
-          .filter((m): m is Medicine => m !== null);
+            })
+            .filter((m): m is Medicine => m !== null);
 
+          if (isMounted) {
+            setMedicines(loadedMedicines);
+          }
+        }
+
+        // Process Item Category (Medicine Type) strictly from item_category_master & loaded medicines
+        const fetchedCats: string[] = [];
+        if (catRows) {
+          catRows.forEach((r) => {
+            const groupName = String(r.group_name ?? r.groupName ?? r.item_category ?? r.name ?? r.category ?? "").trim();
+            if (groupName && !fetchedCats.includes(groupName)) {
+              fetchedCats.push(groupName);
+            }
+          });
+        }
+        loadedMedicines.forEach((m) => {
+          if (m.type && !fetchedCats.includes(m.type)) {
+            fetchedCats.push(m.type);
+          }
+        });
         if (isMounted) {
-          setMedicines(loadedMedicines);
+          setMedicineTypeOptions(fetchedCats);
         }
-      }
 
-      // Process Item Category (Medicine Type) from item_category_master
-      if (catRows) {
-        const fetchedCats = catRows
-          .map((r) => String(r.group_name || r.groupName || r.name || r.item_category || "").trim())
-          .filter(Boolean);
-
-        // Merge with categories from loaded medicines and fallbacks
-        const medCats = loadedMedicines.map((m) => m.type).filter(Boolean);
-        const mergedCats = Array.from(new Set([...fetchedCats, ...medCats, ...FALLBACK_MEDICINE_TYPE_OPTIONS]));
-        if (mergedCats.length > 0 && isMounted) {
-          setMedicineTypeOptions(mergedCats);
+        // Process Item UOM strictly from uom_master & loaded medicines
+        const fetchedUoms: string[] = [];
+        if (uomRows) {
+          uomRows.forEach((r) => {
+            const code = String(r.uom_code ?? r.uomCode ?? r.code ?? r.name ?? "").trim();
+            const desc = String(r.uom_description ?? r.uomDescription ?? r.description ?? "").trim();
+            if (code) {
+              const formatted = desc && desc.toLowerCase() !== code.toLowerCase() ? `${code} - ${desc}` : code;
+              if (!fetchedUoms.includes(formatted)) {
+                fetchedUoms.push(formatted);
+              }
+            }
+          });
         }
-      } else if (loadedMedicines.length > 0 && isMounted) {
-        const medCats = loadedMedicines.map((m) => m.type).filter(Boolean);
-        setMedicineTypeOptions(Array.from(new Set([...medCats, ...FALLBACK_MEDICINE_TYPE_OPTIONS])));
-      }
-
-      // Process Item UOM from uom_master
-      if (uomRows) {
-        const fetchedUoms = uomRows
-          .map((r) => {
-            const code = String(r.uom_code || r.uomCode || r.name || r.code || "").trim();
-            return code;
-          })
-          .filter(Boolean);
-
-        const medUoms = loadedMedicines.map((m) => m.uom).filter(Boolean);
-        const mergedUoms = Array.from(new Set([...fetchedUoms, ...medUoms, ...FALLBACK_UOM_OPTIONS]));
-        if (mergedUoms.length > 0 && isMounted) {
-          setUomOptions(mergedUoms);
+        loadedMedicines.forEach((m) => {
+          if (m.uom && !fetchedUoms.includes(m.uom)) {
+            fetchedUoms.push(m.uom);
+          }
+        });
+        if (isMounted) {
+          setUomOptions(fetchedUoms);
         }
-      } else if (loadedMedicines.length > 0 && isMounted) {
-        const medUoms = loadedMedicines.map((m) => m.uom).filter(Boolean);
-        setUomOptions(Array.from(new Set([...medUoms, ...FALLBACK_UOM_OPTIONS])));
-      }
-    } catch (err) {
-      console.error("Failed to load medicines/UOMs/categories", err);
-    } finally {
-      if (isMounted) {
-        setIsLoadingMedicines(false);
+
+        // Process Medicine Usage (Food Timing) strictly from medicine_usage master
+        const parsedUsages: MedicineUsageRecord[] = [];
+        const fetchedTimings: string[] = [];
+        if (usageRows) {
+          usageRows.forEach((r) => {
+            const method = String(
+              r.medicine_usage_method ?? r.medicineUsageMethod ?? r.method ?? r.name ?? ""
+            ).trim();
+            if (!method) return;
+            const rawToBeTaken = r.to_be_taken_at ?? r.toBeTakenAt ?? r.timing;
+            const toBeTakenAt = parseToBeTakenAt(rawToBeTaken);
+            const remarks = String(r.remarks ?? "").trim();
+
+            parsedUsages.push({ method, toBeTakenAt, remarks });
+            if (!fetchedTimings.includes(method)) {
+              fetchedTimings.push(method);
+            }
+          });
+        }
+        if (isMounted) {
+          setMedicineUsages(parsedUsages);
+          setFoodTimingOptions(fetchedTimings);
+        }
+      } catch (err) {
+        console.error("Failed to load pharmacy inventory masters", err);
+      } finally {
+        if (isMounted) {
+          setIsLoadingMedicines(false);
+        }
       }
     }
-  }
 
-  void loadData();
-  return () => {
-    isMounted = false;
+    void loadData();
+    return () => {
+      isMounted = false;
+    };
+  }, [hname]);
+
+  // Close medicine autocomplete dropdown when clicking outside
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (
+        autocompleteContainerRef.current &&
+        !autocompleteContainerRef.current.contains(e.target as Node)
+      ) {
+        setShowMedicineSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  // Filtered medicines for autocomplete (prefix match first, then substring match across name, code, generic, and category)
+  // Only shows matches when the user types starting letters (no default list shown when empty)
+  const matchingMedicines = useMemo(() => {
+    const q = medicineSearchQuery.trim().toLowerCase();
+    if (!q) {
+      return [];
+    }
+    const startsWithMatches: Medicine[] = [];
+    const containsMatches: Medicine[] = [];
+
+    for (const m of medicines) {
+      const name = m.name.toLowerCase();
+      const code = m.code.toLowerCase();
+      const generic = m.genericName.toLowerCase();
+      const type = m.type.toLowerCase();
+
+      if (name.startsWith(q) || code.startsWith(q) || generic.startsWith(q)) {
+        startsWithMatches.push(m);
+      } else if (name.includes(q) || code.includes(q) || generic.includes(q) || type.includes(q)) {
+        containsMatches.push(m);
+      }
+    }
+
+    return [...startsWithMatches, ...containsMatches].slice(0, 30);
+  }, [medicines, medicineSearchQuery]);
+
+  // Open modal in "Add" mode - starts clean with no pre-checked schedule or hardcoded defaults
+  const handleOpenAddModal = () => {
+    if (isSended || readOnly) return;
+    setModalForm(emptyFormState());
+    setMedicineSearchQuery("");
+    setShowMedicineSuggestions(false);
+    setFormError("");
+    setIsModalOpen(true);
   };
-}, [hname]);
 
-// Close medicine autocomplete dropdown when clicking outside
-useEffect(() => {
-  function handleClickOutside(e: MouseEvent) {
-    if (
-      autocompleteContainerRef.current &&
-      !autocompleteContainerRef.current.contains(e.target as Node)
-    ) {
-      setShowMedicineSuggestions(false);
-    }
-  }
-  document.addEventListener("mousedown", handleClickOutside);
-  return () => document.removeEventListener("mousedown", handleClickOutside);
-}, []);
+  // Open modal in "Edit" mode
+  const handleOpenEditModal = (row: PrescriptionRow) => {
+    if (isSended || readOnly) return;
+    setModalForm({
+      id: row.id,
+      name: row.medicine.name,
+      code: row.medicine.code,
+      genericName: row.medicine.genericName,
+      type: row.medicine.type || "",
+      uom: row.medicine.uom || "",
+      strength: row.medicine.strength || extractStrength(row.medicine.name, row.medicine.genericName) || "",
+      morning: row.schedule.morning,
+      afternoon: row.schedule.afternoon,
+      night: row.schedule.night,
+      foodTiming: row.foodTiming || "",
+      days: row.days || "",
+      totalQty: row.totalQty || calculateTotalQty(row.schedule, row.days),
+      stock: row.medicine.stock,
+    });
+    setMedicineSearchQuery(row.medicine.name);
+    setShowMedicineSuggestions(false);
+    setFormError("");
+    setIsModalOpen(true);
+  };
 
-// Filtered medicines for autocomplete (prefix match first, then substring)
-const matchingMedicines = useMemo(() => {
-  const q = medicineSearchQuery.trim().toLowerCase();
-  if (!q) return [];
-  const startsWithMatches: Medicine[] = [];
-  const containsMatches: Medicine[] = [];
+  // When medicine is selected from suggestions
+  const handleSelectMedicine = (med: Medicine) => {
+    setModalForm((prev) => {
+      const resolvedType = med.type ? findMatchingOption(med.type, medicineTypeOptions) : prev.type;
+      const resolvedUom = med.uom ? findMatchingOption(med.uom, uomOptions) : prev.uom;
+      const resolvedStrength = med.strength || extractStrength(med.name, med.genericName) || prev.strength;
 
-  for (const m of medicines) {
-    const name = m.name.toLowerCase();
-    const code = m.code.toLowerCase();
-    const generic = m.genericName.toLowerCase();
-
-    if (name.startsWith(q) || code.startsWith(q)) {
-      startsWithMatches.push(m);
-    } else if (name.includes(q) || code.includes(q) || generic.includes(q)) {
-      containsMatches.push(m);
-    }
-  }
-
-  return [...startsWithMatches, ...containsMatches].slice(0, 10);
-}, [medicines, medicineSearchQuery]);
-
-// Open modal in "Add" mode
-const handleOpenAddModal = () => {
-  if (isSended || readOnly) return;
-  const initial = emptyFormState(medicineTypeOptions[0] || "Tablet", uomOptions[0] || "Tabs");
-  initial.morning = true;
-  initial.night = true;
-  initial.totalQty = calculateTotalQty({ morning: true, afternoon: false, night: true }, initial.days) || "10";
-  setModalForm(initial);
-  setMedicineSearchQuery("");
-  setShowMedicineSuggestions(false);
-  setFormError("");
-  setIsModalOpen(true);
-};
-
-// Open modal in "Edit" mode
-const handleOpenEditModal = (row: PrescriptionRow) => {
-  if (isSended || readOnly) return;
-  setModalForm({
-    id: row.id,
-    name: row.medicine.name,
-    code: row.medicine.code,
-    genericName: row.medicine.genericName,
-    type: row.medicine.type || medicineTypeOptions[0] || "Tablet",
-    uom: row.medicine.uom || uomOptions[0] || "Tabs",
-    strength: row.medicine.strength || "",
-    morning: row.schedule.morning,
-    afternoon: row.schedule.afternoon,
-    night: row.schedule.night,
-    foodTiming: row.foodTiming || DEFAULT_FOOD_TIMING,
-    days: row.days || "5",
-    totalQty: row.totalQty || calculateTotalQty(row.schedule, row.days),
-    stock: row.medicine.stock,
-  });
-  setMedicineSearchQuery(row.medicine.name);
-  setShowMedicineSuggestions(false);
-  setFormError("");
-  setIsModalOpen(true);
-};
-
-// When medicine is selected from suggestions
-const handleSelectMedicine = (med: Medicine) => {
-  setModalForm((prev) => {
-      const morning = prev.morning || (!prev.afternoon && !prev.night);
-      const night = prev.night || (!prev.morning && !prev.afternoon);
-      const schedule = {
-        morning,
-        afternoon: prev.afternoon,
-        night,
-      };
-      const days = prev.days || "5";
-      const totalQty = prev.totalQty || calculateTotalQty(schedule, days) || "10";
       return {
         ...prev,
         name: med.name,
         code: med.code,
-        genericName: med.genericName,
-        type: med.type || prev.type || medicineTypeOptions[0] || "Tablet",
-        uom: med.uom || prev.uom || uomOptions[0] || "Tabs",
-        strength: med.strength || prev.strength || "",
+        genericName: med.genericName || prev.genericName,
+        type: resolvedType,
+        uom: resolvedUom,
+        strength: resolvedStrength,
         stock: med.stock,
-        morning: schedule.morning,
-        afternoon: schedule.afternoon,
-        night: schedule.night,
-        totalQty,
       };
     });
-  setMedicineSearchQuery(med.name);
-  setShowMedicineSuggestions(false);
-};
-
-// Auto-calculate quantity on days / schedule changes in modal
-const handleModalScheduleChange = (
-  key: "morning" | "afternoon" | "night",
-  value: boolean
-) => {
-  setModalForm((prev) => {
-    const schedule = {
-      morning: key === "morning" ? value : prev.morning,
-      afternoon: key === "afternoon" ? value : prev.afternoon,
-      night: key === "night" ? value : prev.night,
-    };
-    return {
-      ...prev,
-      [key]: value,
-      totalQty: calculateTotalQty(schedule, prev.days),
-    };
-  });
-};
-
-const handleModalDaysChange = (daysVal: string) => {
-  setModalForm((prev) => {
-    const schedule = {
-      morning: prev.morning,
-      afternoon: prev.afternoon,
-      night: prev.night,
-    };
-    return {
-      ...prev,
-      days: daysVal,
-      totalQty: calculateTotalQty(schedule, daysVal),
-    };
-  });
-};
-
-// Save Modal Form (Add or Edit) - Prevent any form reload!
-const handleSaveModal = (e?: React.SyntheticEvent) => {
-  if (e) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-  const medName = modalForm.name.trim() || medicineSearchQuery.trim();
-  if (!medName) {
-    setFormError("Please enter or select a medicine name.");
-    return;
-  }
-
-  const schedule = {
-    morning: modalForm.morning,
-    afternoon: modalForm.afternoon,
-    night: modalForm.night,
+    setMedicineSearchQuery(med.name);
+    setShowMedicineSuggestions(false);
   };
 
-  const finalTotalQty =
-    modalForm.totalQty.trim() || calculateTotalQty(schedule, modalForm.days) || "1";
-
-  const matchedMed = medicines.find(
-    (m) =>
-      m.name.toLowerCase() === medName.toLowerCase() ||
-      (modalForm.code && m.code.toLowerCase() === modalForm.code.toLowerCase())
-  );
-
-  const medicineObj: Medicine = {
-    id: modalForm.code || modalForm.id || `med-${Date.now()}`,
-    code: modalForm.code || matchedMed?.code || "",
-    name: medName,
-    genericName: modalForm.genericName.trim() || matchedMed?.genericName || "",
-    type: modalForm.type.trim() || matchedMed?.type || medicineTypeOptions[0] || "Tablet",
-    strength: modalForm.strength.trim() || matchedMed?.strength || "",
-    uom: modalForm.uom.trim() || matchedMed?.uom || uomOptions[0] || "Tabs",
-    stock: modalForm.stock ?? matchedMed?.stock ?? 0,
-    price: matchedMed?.price ?? 0,
-  };
-
-  if (modalForm.id) {
-    // Edit existing row
-    const updatedRows = rows.map((r) =>
-      r.id === modalForm.id
-        ? {
-          ...r,
-          medicine: medicineObj,
-          schedule,
-          foodTiming: modalForm.foodTiming,
-          days: modalForm.days,
-          totalQty: finalTotalQty,
-        }
-        : r
+  // When food timing is changed: look up usage master and auto-set Dosage Timing (Schedule)
+  const handleFoodTimingChange = (selectedTiming: string) => {
+    const usage = medicineUsages.find(
+      (u) => u.method.toLowerCase() === selectedTiming.trim().toLowerCase()
     );
-    updateRows(updatedRows);
-  } else {
-    // Add new row
-    const newRow: PrescriptionRow = {
-      id: crypto.randomUUID(),
-      medicine: medicineObj,
-      schedule,
-      foodTiming: modalForm.foodTiming,
-      days: modalForm.days,
-      totalQty: finalTotalQty,
-    };
-    const updatedRows = [...rows, newRow];
-    updateRows(updatedRows);
-  }
 
-  setIsModalOpen(false);
-};
+    let newSchedule = {
+      morning: modalForm.morning,
+      afternoon: modalForm.afternoon,
+      night: modalForm.night,
+    };
+
+    if (usage) {
+      const parsedSchedule = parseScheduleFromUsage(usage.method, usage.toBeTakenAt);
+      if (parsedSchedule.morning || parsedSchedule.afternoon || parsedSchedule.night) {
+        newSchedule = parsedSchedule;
+      }
+    } else if (selectedTiming) {
+      const parsedSchedule = parseScheduleFromUsage(selectedTiming, []);
+      if (parsedSchedule.morning || parsedSchedule.afternoon || parsedSchedule.night) {
+        newSchedule = parsedSchedule;
+      }
+    }
+
+    setModalForm((prev) => ({
+      ...prev,
+      foodTiming: selectedTiming,
+      morning: newSchedule.morning,
+      afternoon: newSchedule.afternoon,
+      night: newSchedule.night,
+      totalQty: calculateTotalQty(newSchedule, prev.days),
+    }));
+  };
+
+  // Auto-calculate quantity on days / schedule changes in modal
+  const handleModalScheduleChange = (
+    key: "morning" | "afternoon" | "night",
+    value: boolean
+  ) => {
+    setModalForm((prev) => {
+      const schedule = {
+        morning: key === "morning" ? value : prev.morning,
+        afternoon: key === "afternoon" ? value : prev.afternoon,
+        night: key === "night" ? value : prev.night,
+      };
+      return {
+        ...prev,
+        [key]: value,
+        totalQty: calculateTotalQty(schedule, prev.days),
+      };
+    });
+  };
+
+  const handleModalDaysChange = (daysVal: string) => {
+    setModalForm((prev) => {
+      const schedule = {
+        morning: prev.morning,
+        afternoon: prev.afternoon,
+        night: prev.night,
+      };
+      return {
+        ...prev,
+        days: daysVal,
+        totalQty: calculateTotalQty(schedule, daysVal),
+      };
+    });
+  };
+
+  // Save Modal Form (Add or Edit) - Prevent any form reload!
+  const handleSaveModal = (e?: React.SyntheticEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    const medName = modalForm.name.trim() || medicineSearchQuery.trim();
+    if (!medName) {
+      setFormError("Please enter or select a medicine name.");
+      return;
+    }
+
+    const schedule = {
+      morning: modalForm.morning,
+      afternoon: modalForm.afternoon,
+      night: modalForm.night,
+    };
+
+    const finalTotalQty =
+      modalForm.totalQty.trim() || calculateTotalQty(schedule, modalForm.days) || "1";
+
+    const matchedMed =
+      medicines.find(
+        (m) =>
+          m.name.toLowerCase() === medName.toLowerCase() ||
+          (modalForm.code && m.code.toLowerCase() === modalForm.code.toLowerCase())
+      ) || findMatchingMedicine(medName);
+
+    const resolvedGeneric = modalForm.genericName.trim() || matchedMed?.genericName || "";
+    const resolvedType = modalForm.type.trim() || matchedMed?.type || "";
+    const resolvedStrength = modalForm.strength.trim() || matchedMed?.strength || extractStrength(medName, resolvedGeneric) || "";
+    const resolvedUom = modalForm.uom.trim() || matchedMed?.uom || "";
+
+    const medicineObj: Medicine = {
+      id: modalForm.code || modalForm.id || `med-${Date.now()}`,
+      code: modalForm.code || matchedMed?.code || "",
+      name: medName,
+      genericName: resolvedGeneric,
+      type: resolvedType,
+      strength: resolvedStrength,
+      uom: resolvedUom,
+      stock: modalForm.stock ?? matchedMed?.stock ?? 0,
+      price: matchedMed?.price ?? 0,
+    };
+
+    if (modalForm.id) {
+      // Edit existing row
+      const updatedRows = rows.map((r) =>
+        r.id === modalForm.id
+          ? {
+            ...r,
+            medicine: medicineObj,
+            schedule,
+            foodTiming: modalForm.foodTiming,
+            days: modalForm.days,
+            totalQty: finalTotalQty,
+          }
+          : r
+      );
+      updateRows(updatedRows);
+    } else {
+      // Add new row
+      const newRow: PrescriptionRow = {
+        id: crypto.randomUUID(),
+        medicine: medicineObj,
+        schedule,
+        foodTiming: modalForm.foodTiming,
+        days: modalForm.days,
+        totalQty: finalTotalQty,
+      };
+      const updatedRows = [...rows, newRow];
+      updateRows(updatedRows);
+    }
+
+    setIsModalOpen(false);
+  };
 
 // Delete row
 const handleDeleteRow = (rowId: string) => {
@@ -773,7 +946,7 @@ return (
 
                     {/* Medicine Type */}
                     <td className="px-2.5 py-2 text-gray-600 dark:text-gray-300">
-                      {row.medicine.type || "Tablet"}
+                      {row.medicine.type || "—"}
                     </td>
 
                     {/* Generic Name */}
@@ -783,7 +956,7 @@ return (
 
                     {/* UOM */}
                     <td className="px-2.5 py-2 text-gray-700 dark:text-gray-300">
-                      {row.medicine.uom || "Tabs"}
+                      {row.medicine.uom || "—"}
                     </td>
 
                     {/* Strength */}
@@ -817,7 +990,7 @@ return (
 
                     {/* Food Timing */}
                     <td className="px-2.5 py-2 text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                      {row.foodTiming || DEFAULT_FOOD_TIMING}
+                      {row.foodTiming || "—"}
                     </td>
 
                     {/* Days */}
@@ -922,12 +1095,45 @@ return (
                     onChange={(e) => {
                       const val = e.target.value;
                       setMedicineSearchQuery(val);
-                      setModalForm((prev) => ({ ...prev, name: val }));
-                      setShowMedicineSuggestions(val.trim().length > 0);
+                      setModalForm((prev) => {
+                        const nextState = { ...prev, name: val };
+                        const exactMatch = medicines.find(
+                          (m) => m.name.toLowerCase() === val.trim().toLowerCase()
+                        );
+                        if (exactMatch) {
+                          nextState.code = exactMatch.code;
+                          if (exactMatch.genericName) nextState.genericName = exactMatch.genericName;
+                          if (exactMatch.type) nextState.type = findMatchingOption(exactMatch.type, medicineTypeOptions);
+                          if (exactMatch.uom) nextState.uom = findMatchingOption(exactMatch.uom, uomOptions);
+                          const str = exactMatch.strength || extractStrength(exactMatch.name, exactMatch.genericName);
+                          if (str) nextState.strength = str;
+                          if (exactMatch.stock !== undefined) nextState.stock = exactMatch.stock;
+                        }
+                        return nextState;
+                      });
+                      setShowMedicineSuggestions(Boolean(val.trim()));
                     }}
                     onFocus={() => {
-                      if (medicineSearchQuery.trim().length > 0) {
+                      if (medicineSearchQuery.trim()) {
                         setShowMedicineSuggestions(true);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (medicineSearchQuery.trim()) {
+                        const matched = findMatchingMedicine(medicineSearchQuery);
+                        if (matched) {
+                          setModalForm((prev) => ({
+                            ...prev,
+                            name: matched.name,
+                            code: matched.code || prev.code,
+                            genericName: matched.genericName || prev.genericName,
+                            type: matched.type ? findMatchingOption(matched.type, medicineTypeOptions) : prev.type,
+                            uom: matched.uom ? findMatchingOption(matched.uom, uomOptions) : prev.uom,
+                            strength: matched.strength || extractStrength(matched.name, matched.genericName) || prev.strength,
+                            stock: matched.stock !== undefined ? matched.stock : prev.stock,
+                          }));
+                          setMedicineSearchQuery(matched.name);
+                        }
                       }
                     }}
                     className="h-11 w-full rounded-xl border border-gray-300 bg-white px-4 pr-10 text-sm font-medium text-gray-900 placeholder:text-gray-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
@@ -942,8 +1148,15 @@ return (
                 {/* Suggestions Dropdown */}
                 {showMedicineSuggestions && matchingMedicines.length > 0 && (
                   <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800">
-                    <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                      Medicines starting with &ldquo;{medicineSearchQuery}&rdquo;
+                    <div className="flex items-center justify-between px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400 border-b border-gray-100 dark:border-gray-700/60">
+                      <span>
+                        {medicineSearchQuery.trim()
+                          ? `Medicines matching "${medicineSearchQuery}"`
+                          : "Available Medicines from Item Master"}
+                      </span>
+                      <span className="text-[10px] lowercase text-brand-600 dark:text-brand-400 font-medium">
+                        {matchingMedicines.length} found
+                      </span>
                     </div>
                     {matchingMedicines.map((med) => (
                       <div
@@ -959,6 +1172,11 @@ return (
                             <span className="font-semibold text-sm text-gray-900 dark:text-white">
                               {med.name}
                             </span>
+                            {med.strength && (
+                              <span className="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-950/40 dark:text-brand-300">
+                                {med.strength}
+                              </span>
+                            )}
                             {med.type && (
                               <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">
                                 {med.type}
@@ -972,9 +1190,11 @@ return (
                           )}
                         </div>
                         <div className="text-right">
-                          <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-950/40 dark:text-brand-300">
-                            {med.uom || "Tabs"}
-                          </span>
+                          {med.uom && (
+                            <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-950/40 dark:text-brand-300">
+                              {med.uom}
+                            </span>
+                          )}
                           {med.stock !== undefined && (
                             <p className="text-[10px] text-gray-400 mt-0.5">
                               Stock: {med.stock}
@@ -999,6 +1219,10 @@ return (
                     onChange={(e) => setModalForm((prev) => ({ ...prev, type: e.target.value }))}
                     className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                   >
+                    <option value="">Select Medicine Type</option>
+                    {modalForm.type && !medicineTypeOptions.includes(modalForm.type) && (
+                      <option value={modalForm.type}>{modalForm.type}</option>
+                    )}
                     {medicineTypeOptions.map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
@@ -1017,6 +1241,10 @@ return (
                     onChange={(e) => setModalForm((prev) => ({ ...prev, uom: e.target.value }))}
                     className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                   >
+                    <option value="">Select UOM</option>
+                    {modalForm.uom && !uomOptions.includes(modalForm.uom) && (
+                      <option value={modalForm.uom}>{modalForm.uom}</option>
+                    )}
                     {uomOptions.map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
@@ -1143,10 +1371,14 @@ return (
                   </label>
                   <select
                     value={modalForm.foodTiming}
-                    onChange={(e) => setModalForm((prev) => ({ ...prev, foodTiming: e.target.value }))}
+                    onChange={(e) => handleFoodTimingChange(e.target.value)}
                     className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                   >
-                    {FOOD_TIMING_OPTIONS.map((opt) => (
+                    <option value="">Select Food Timing / Usage</option>
+                    {modalForm.foodTiming && !foodTimingOptions.includes(modalForm.foodTiming) && (
+                      <option value={modalForm.foodTiming}>{modalForm.foodTiming}</option>
+                    )}
+                    {foodTimingOptions.map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
                       </option>
@@ -1163,6 +1395,7 @@ return (
                     type="number"
                     min={1}
                     max={365}
+                    placeholder="e.g. 5"
                     value={modalForm.days}
                     onChange={(e) => handleModalDaysChange(e.target.value)}
                     className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
@@ -1172,7 +1405,7 @@ return (
                 {/* Total Quantity */}
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
-                    Total Quantity ({modalForm.uom || "Units"})
+                    Total Quantity {modalForm.uom ? `(${modalForm.uom})` : ""}
                   </label>
                   <input
                     type="number"

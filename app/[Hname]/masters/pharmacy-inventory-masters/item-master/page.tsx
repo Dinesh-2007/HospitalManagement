@@ -105,7 +105,7 @@ export default function ItemMasterPage() {
   const itemMasterFields: MastersFormField[] = useMemo(
     () => [
       { id: "itemCode", label: "Item Code", type: "text", pattern: "[a-zA-Z0-9]*", placeholder: "Auto running number" },
-      { id: "itemName", label: "Item Name", type: "text", maxLength: 255, pattern: "[a-zA-Z\\s]*" },
+      { id: "itemName", label: "Item Name", type: "text", maxLength: 255, placeholder: "e.g. Paracetamol 500mg Tablet" },
       {
         id: "itemCategory",
         label: "Item Category",
@@ -132,7 +132,8 @@ export default function ItemMasterPage() {
         placeholder: "Auto display",
       },
       { id: "salesPrice", label: "Sales Price", type: "number" },
-      { id: "medicineCombination", label: "Medicine Combination", type: "text", maxLength: 255, pattern: "[a-zA-Z\\s]*" },
+      { id: "medicineCombination", label: "Medicine Combination", type: "text", maxLength: 255, placeholder: "e.g. Paracetamol 500mg" },
+      { id: "strength", label: "Strength", type: "text", maxLength: 100, placeholder: "e.g. 500mg / 10ml" },
       { id: "currentStock", label: "Current Stock", type: "number" },
       { id: "minimumStockQty", label: "Minimum Stock Qty", type: "number" },
       { id: "maximumStockQty", label: "Maximum Stock Qty", type: "number" },

@@ -47,6 +47,20 @@ This document summarizes the cleanup, security hardening, bug fixes, and archite
   - Set default dosage schedule to morning + night (1-0-1) for new medicines so `totalQty` auto-computes (e.g., 10 units for 5 days), eliminating empty quantity blockers.
   - Added `onMouseDown` with `e.preventDefault()` on autocomplete items in ICD-11 search and medicine search dropdowns to prevent input blur collisions from unmounting dropdowns before selection.
   - Supported both Item Master medicine selection (with sales/purchase price resolution) and custom typed medicine input with Enter key submission.
+- **Prescription Modal Strict Pharmacy Inventory Masters Integration & Unwanted Defaults Removal**:
+  - `app/[Hname]/doctor-consultation/prescription-table.tsx`:
+    - **Strict Master-Only Dropdowns**: Removed all hardcoded dummy fallback arrays (`FALLBACK_MEDICINE_TYPE_OPTIONS`, `FALLBACK_UOM_OPTIONS`, and `FOOD_TIMING_OPTIONS`). Dropdowns now exclusively render records configured in the tenant's Pharmacy Inventory Masters:
+      - **Medicine Type**: Fetched strictly from `item_category_master` (`group_name`) and categories in `item_master_medicine`.
+      - **UOM (Unit) \***: Fetched strictly from `uom_master` (`uom_code` & `uom_description` formatted as `${code} - ${description}`) and UOMs in `item_master_medicine`.
+      - **Food Timing**: Fetched strictly from `medicine_usage` (`medicine_usage_method`).
+    - **Dosage Timing (Schedule) Linked to Medicine Usage Master**: Added `parseScheduleFromUsage` parser for `medicine_usage` master records (`to_be_taken_at` / `toBeTakenAt`). When a Food Timing / Medicine Usage is selected, the Dosage Timing (Schedule) checkboxes (Morning, Afternoon, Night) automatically toggle according to the master record (and auto-calculates `totalQty`).
+    - **Clean Initial State & Unwanted Defaults Removed**:
+      - Autocomplete suggestions only appear when the user types starting letters (no 20 unwanted items listed by default when search input is empty).
+      - Clicking "Add Medicine" resets the modal form cleanly: Morning, Afternoon, and Night start unchecked; Number of Days and Total Quantity start empty; Select dropdowns display clean placeholders ("Select Medicine Type", "Select UOM", "Select Food Timing / Usage").
+      - Selecting a medicine from Item Master auto-fills Medicine Type, UOM, Strength, and Generic Name directly from the master record.
+  - `app/[Hname]/masters/pharmacy-inventory-masters/item-master/page.tsx`:
+    - Added explicit `strength` field (`Strength`, e.g. `500mg / 10ml`) to Item Master so strength is stored directly in `item_master_medicine` and fetched into prescriptions.
+    - Removed `pattern: "[a-zA-Z\\s]*"` from `itemName` and `medicineCombination` so dosage numbers/units (e.g. `Paracetamol 500mg Tablet`) are not stripped when saving Item Master records.
 
 ---
 
