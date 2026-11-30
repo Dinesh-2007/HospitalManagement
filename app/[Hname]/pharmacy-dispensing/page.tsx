@@ -97,6 +97,7 @@ export default function PharmacyDispensingPage() {
       lineSubtotal: 0,
       medicineAmount: "",
       substitutedFrom: "",
+      isFromPrescription: false,
       ...overrides,
     }),
     [],
@@ -123,6 +124,7 @@ export default function PharmacyDispensingPage() {
       lineSubtotal: 0,
       medicineAmount: "",
       substitutedFrom: "",
+      isFromPrescription: false,
     },
   ]);
 
@@ -142,9 +144,6 @@ export default function PharmacyDispensingPage() {
   const [returnQuantities, setReturnQuantities] = useState<Record<number, string>>({});
   const [returnReason, setReturnReason] = useState("");
   const [isProcessingReturn, setIsProcessingReturn] = useState(false);
-
-  // Brand substitution state
-  const [subModalRowId, setSubModalRowId] = useState<number | null>(null);
 
   // Bills date filter
   const [billsDateFilter, setBillsDateFilter] = useState<string>(() => todayDate);
@@ -326,16 +325,32 @@ export default function PharmacyDispensingPage() {
       base: Omit<MedicineRow, "id">,
       options?: { preserveBatch?: boolean },
     ): Omit<MedicineRow, "id"> => {
-      const matchedItem =
-        itemMasterMedicines.find(
-          (m) =>
-            (base.itemCode &&
-              m.code.toLowerCase() === base.itemCode.toLowerCase()) ||
-            m.name.toLowerCase() === base.medicineName.trim().toLowerCase(),
-        ) ?? null;
+      const codeQuery = base.itemCode.trim().toLowerCase();
+      const nameQuery = base.medicineName.trim().toLowerCase();
+      const genericQuery = base.genericName.trim().toLowerCase();
+
+      let matchedItem: ItemMasterMedicine | null = null;
+      if (codeQuery) {
+        matchedItem =
+          itemMasterMedicines.find((m) => m.code.toLowerCase() === codeQuery) ??
+          null;
+      }
+      if (!matchedItem && nameQuery) {
+        matchedItem =
+          itemMasterMedicines.find((m) => m.name.toLowerCase() === nameQuery) ??
+          null;
+      }
+      if (!matchedItem && (genericQuery || nameQuery)) {
+        const lookupGeneric = genericQuery || nameQuery;
+        const genericCandidates = itemMasterMedicines
+          .filter((m) => m.genericName.trim().toLowerCase() === lookupGeneric)
+          .sort((a, b) => b.stock - a.stock || a.name.localeCompare(b.name));
+        matchedItem = genericCandidates[0] ?? null;
+      }
 
       const itemCode = base.itemCode || matchedItem?.code || "";
       const codeKey = itemCode.toLowerCase();
+      const medicineName = base.medicineName || matchedItem?.name || "";
       const genericName = base.genericName || matchedItem?.genericName || "";
       const manufacturer = base.manufacturer || matchedItem?.manufacturer || "";
       const strength = base.strength || matchedItem?.strength || "";
@@ -357,7 +372,7 @@ export default function PharmacyDispensingPage() {
       const priceEntry = activePricing
         ? resolveActivePriceEntry(
             itemCode,
-            base.medicineName || matchedItem?.name || "",
+            medicineName,
             activePricing.byCode,
             activePricing.byName,
           )
@@ -382,6 +397,7 @@ export default function PharmacyDispensingPage() {
       return {
         ...base,
         itemCode,
+        medicineName,
         genericName,
         manufacturer,
         strength,
@@ -476,6 +492,7 @@ export default function PharmacyDispensingPage() {
             lineSubtotal: 0,
             medicineAmount: "",
             substitutedFrom: "",
+            isFromPrescription: false,
           }),
         ),
       );
@@ -565,53 +582,64 @@ export default function PharmacyDispensingPage() {
     );
   };
 
-  const handleSubstituteBrand = (rowId: number, replacement: ItemMasterMedicine) => {
+  const uniqueGenericNames = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const m of itemMasterMedicines) {
+      const clean = m.genericName.trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) seen.set(key, clean);
+    }
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [itemMasterMedicines]);
+
+  const getMatchingSkusForGeneric = useCallback(
+    (genericName: string): ItemMasterMedicine[] => {
+      const generic = genericName.trim().toLowerCase();
+      if (!generic) return [];
+      return itemMasterMedicines
+        .filter((m) => m.genericName.trim().toLowerCase() === generic)
+        .sort((a, b) => b.stock - a.stock || a.name.localeCompare(b.name));
+    },
+    [itemMasterMedicines],
+  );
+
+  const handleSelectSkuForRow = (rowId: number, selectedCode: string) => {
+    const replacement = itemMasterMedicines.find(
+      (m) => m.code.toLowerCase() === selectedCode.trim().toLowerCase(),
+    );
+    if (!replacement) return;
+
     setMedicineRows((currentRows) =>
       currentRows.map((row) => {
         if (row.id !== rowId) return row;
         const origLabel = row.substitutedFrom || row.medicineName;
+        const isChanged =
+          Boolean(row.isFromPrescription) &&
+          Boolean(origLabel) &&
+          origLabel.toLowerCase() !== replacement.name.toLowerCase();
         const enriched = enrichMedicineRow({
           ...row,
           itemCode: replacement.code,
           medicineName: replacement.name,
-          genericName: replacement.genericName || row.genericName,
+          genericName: row.genericName || replacement.genericName,
           manufacturer: replacement.manufacturer,
           strength: replacement.strength || row.strength,
           saleUom: replacement.uom || row.saleUom,
           batchId: null,
           batchNo: "",
           expiryDate: "",
-          substitutedFrom:
-            origLabel && origLabel.toLowerCase() !== replacement.name.toLowerCase()
-              ? origLabel
-              : "",
+          substitutedFrom: isChanged ? origLabel : "",
         });
         return { id: row.id, ...enriched };
       }),
     );
-    setSubModalRowId(null);
   };
 
   const addMedicineRow = () =>
-    setMedicineRows((rows) => [...rows, createMedicineRow()]);
+    setMedicineRows((rows) => [...rows, createMedicineRow({ isFromPrescription: false })]);
   const removeMedicineRow = (rowId: number) =>
-    setMedicineRows((rows) =>
-      rows.length > 1 ? rows.filter((r) => r.id !== rowId) : rows,
-    );
-
-  // Generic alternatives map for fast substitute button display
-  const getGenericAlternatives = useCallback(
-    (row: MedicineRow): ItemMasterMedicine[] => {
-      const generic = row.genericName.trim().toLowerCase();
-      if (!generic) return [];
-      return itemMasterMedicines.filter(
-        (m) =>
-          m.genericName.trim().toLowerCase() === generic &&
-          m.code.toLowerCase() !== row.itemCode.toLowerCase(),
-      );
-    },
-    [itemMasterMedicines],
-  );
+    setMedicineRows((rows) => rows.filter((r) => r.id !== rowId));
 
   const resetForm = () => {
     nextRowId.current = 2;
@@ -644,7 +672,12 @@ export default function PharmacyDispensingPage() {
     );
     nextRowId.current = 1;
     const hydratedRows = parsedRows.map((r) =>
-      createMedicineRow(enrichMedicineRow(r)),
+      createMedicineRow(
+        enrichMedicineRow({
+          ...r,
+          isFromPrescription: true,
+        }),
+      ),
     );
     setSelectedConsultationId(record.id);
     setTokenNumber(record.token_number ?? "");
@@ -749,7 +782,9 @@ export default function PharmacyDispensingPage() {
     setSubmitMessage(null);
     setSubmitError(null);
 
-    const activeLines = medicineRows.filter((r) => r.medicineName.trim());
+    const activeLines = medicineRows.filter(
+      (r) => r.medicineName.trim() || r.genericName.trim(),
+    );
     if (activeLines.length === 0) {
       setSubmitError("Add at least one medicine before saving.");
       return;
@@ -768,7 +803,7 @@ export default function PharmacyDispensingPage() {
     try {
       const payloadItems = activeLines.map((r) => ({
         itemCode: r.itemCode || undefined,
-        medicineName: r.medicineName.trim(),
+        medicineName: r.medicineName.trim() || r.genericName.trim(),
         genericName: r.genericName || undefined,
         manufacturer: r.manufacturer || undefined,
         strength: r.strength || undefined,
@@ -884,14 +919,6 @@ export default function PharmacyDispensingPage() {
       setIsProcessingReturn(false);
     }
   };
-
-  const substitutionRow =
-    subModalRowId != null
-      ? medicineRows.find((r) => r.id === subModalRowId) ?? null
-      : null;
-  const substitutionAlternatives = substitutionRow
-    ? getGenericAlternatives(substitutionRow)
-    : [];
 
   return (
     <PageLayout title="Pharmacy - Pharmacy Dispensing">
@@ -1268,10 +1295,16 @@ export default function PharmacyDispensingPage() {
                   </div>
 
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+                    <datalist id="pharmacy-generic-options">
+                      {uniqueGenericNames.map((gName) => (
+                        <option key={gName} value={gName} />
+                      ))}
+                    </datalist>
                     <table className="min-w-full divide-y divide-slate-200 text-left text-xs dark:divide-gray-800">
                       <thead className="bg-slate-50 font-semibold uppercase tracking-wider text-slate-600 dark:bg-gray-800/60 dark:text-gray-300">
                         <tr>
-                          <th className="px-2.5 py-2 min-w-[210px]">Medicine / Generic</th>
+                          <th className="px-2.5 py-2 min-w-[180px]">Generic Name</th>
+                          <th className="px-2.5 py-2 min-w-[230px]">Manufacturer / Brand</th>
                           <th className="px-2.5 py-2 min-w-[190px]">Batch (FEFO)</th>
                           <th className="px-2.5 py-2">Prescribed</th>
                           <th className="px-2.5 py-2">Dispense Qty</th>
@@ -1282,7 +1315,14 @@ export default function PharmacyDispensingPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-gray-800">
-                        {medicineRows.map((row, index) => {
+                        {medicineRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={9} className="px-4 py-8 text-center text-xs text-slate-500">
+                              No medicine rows added. Click <strong>+ Pick Medicine</strong> or <strong>+ Empty Row</strong> to add one.
+                            </td>
+                          </tr>
+                        ) : (
+                        medicineRows.map((row, index) => {
                           const codeKey = row.itemCode.toLowerCase();
                           const hasBatchTracking = Boolean(
                             codeKey &&
@@ -1302,43 +1342,99 @@ export default function PharmacyDispensingPage() {
                             hasBatchTracking &&
                             qtyRequested > 0 &&
                             (batches.length === 0 || qtyRequested > availInBatch);
-                          const alternatives = getGenericAlternatives(row);
+                          const matchingSkus = getMatchingSkusForGeneric(row.genericName);
 
                           return (
                             <tr key={row.id} className="align-top">
+                              {/* Column 1: Generic Name (locked for prescription rows, editable for custom rows) */}
                               <td className="px-2.5 py-2 space-y-1">
-                                <input
-                                  type="text"
-                                  value={row.medicineName}
-                                  readOnly={!isPharmacyOnly && row.medicineName.trim().length > 0 && !row.substitutedFrom}
-                                  onChange={(e) =>
-                                    updateMedicineRowField(row.id, {
-                                      medicineName: e.target.value,
-                                      itemCode: "",
-                                      batchId: null,
-                                    })
-                                  }
-                                  placeholder={`Medicine ${index + 1}`}
-                                  className="h-8 w-full rounded-lg border border-slate-300 bg-transparent px-2.5 text-xs dark:border-gray-700 dark:text-white"
-                                />
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                                  {row.genericName && <span>{row.genericName}</span>}
-                                  {row.strength && <span>· {row.strength}</span>}
-                                  {row.manufacturer && <span>· {row.manufacturer}</span>}
-                                </div>
+                                {row.isFromPrescription ? (
+                                  <div className="flex min-h-8 items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 dark:border-gray-700 dark:bg-gray-800/70 dark:text-white">
+                                    {row.genericName || row.medicineName || "—"}
+                                  </div>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    list="pharmacy-generic-options"
+                                    value={row.genericName}
+                                    onChange={(e) => {
+                                      const nextGeneric = e.target.value;
+                                      const currentMatchesGeneric =
+                                        row.itemCode &&
+                                        itemMasterMedicines.some(
+                                          (m) =>
+                                            m.code.toLowerCase() === row.itemCode.toLowerCase() &&
+                                            m.genericName.trim().toLowerCase() ===
+                                              nextGeneric.trim().toLowerCase(),
+                                        );
+                                      updateMedicineRowField(row.id, {
+                                        genericName: nextGeneric,
+                                        ...(currentMatchesGeneric
+                                          ? {}
+                                          : {
+                                              itemCode: "",
+                                              medicineName: "",
+                                              manufacturer: "",
+                                              batchId: null,
+                                              batchNo: "",
+                                              expiryDate: "",
+                                            }),
+                                      });
+                                    }}
+                                    placeholder={`Generic ${index + 1}`}
+                                    className="h-8 w-full rounded-lg border border-slate-300 bg-transparent px-2.5 text-xs dark:border-gray-700 dark:text-white"
+                                  />
+                                )}
+                                {(row.strength || row.saleUom) && (
+                                  <div className="text-[11px] text-slate-500">
+                                    {[row.strength, row.saleUom].filter(Boolean).join(" · ")}
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Column 2: Manufacturer / Brand (changeable across manufacturers for the same generic) */}
+                              <td className="px-2.5 py-2 space-y-1">
+                                {matchingSkus.length > 0 ? (
+                                  <select
+                                    value={row.itemCode}
+                                    onChange={(e) =>
+                                      handleSelectSkuForRow(row.id, e.target.value)
+                                    }
+                                    className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                                  >
+                                    {!matchingSkus.some(
+                                      (s) =>
+                                        s.code.toLowerCase() === row.itemCode.toLowerCase(),
+                                    ) && (
+                                      <option value="">Select Manufacturer / Brand...</option>
+                                    )}
+                                    {matchingSkus.map((sku) => (
+                                      <option key={sku.code} value={sku.code}>
+                                        {sku.manufacturer || "Brand"} — {sku.name}
+                                        {sku.strength ? ` (${sku.strength})` : ""} · Stock:{" "}
+                                        {sku.stock}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={row.medicineName}
+                                    onChange={(e) =>
+                                      updateMedicineRowField(row.id, {
+                                        medicineName: e.target.value,
+                                        itemCode: "",
+                                        batchId: null,
+                                      })
+                                    }
+                                    placeholder="Brand / Medicine Name"
+                                    className="h-8 w-full rounded-lg border border-slate-300 bg-transparent px-2.5 text-xs dark:border-gray-700 dark:text-white"
+                                  />
+                                )}
                                 {row.substitutedFrom && (
                                   <p className="text-[10px] font-medium text-brand-600 dark:text-brand-400">
                                     Substituted from {row.substitutedFrom}
                                   </p>
-                                )}
-                                {alternatives.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setSubModalRowId(row.id)}
-                                    className="rounded border border-brand-200 bg-brand-50 px-2 py-0.5 text-[10px] font-semibold text-brand-700 hover:bg-brand-100 dark:border-brand-700 dark:bg-brand-950/40 dark:text-brand-300"
-                                  >
-                                    Swap Generic Brand ({alternatives.length})
-                                  </button>
                                 )}
                               </td>
 
@@ -1380,7 +1476,7 @@ export default function PharmacyDispensingPage() {
                                   type="number"
                                   min="0"
                                   value={row.prescribedQty}
-                                  readOnly={!isPharmacyOnly && row.prescribedQty.trim().length > 0}
+                                  readOnly={Boolean(row.isFromPrescription)}
                                   onChange={(e) =>
                                     updateMedicineRowField(
                                       row.id,
@@ -1388,7 +1484,11 @@ export default function PharmacyDispensingPage() {
                                       true,
                                     )
                                   }
-                                  className="h-8 w-20 rounded-lg border border-slate-300 bg-transparent px-2 text-xs dark:border-gray-700 dark:text-white"
+                                  className={`h-8 w-20 rounded-lg border px-2 text-xs dark:border-gray-700 dark:text-white ${
+                                    row.isFromPrescription
+                                      ? "border-slate-200 bg-slate-50 dark:bg-gray-800/70"
+                                      : "border-slate-300 bg-transparent"
+                                  }`}
                                 />
                               </td>
 
@@ -1437,15 +1537,14 @@ export default function PharmacyDispensingPage() {
                                 <button
                                   type="button"
                                   onClick={() => removeMedicineRow(row.id)}
-                                  disabled={medicineRows.length === 1}
-                                  className="h-8 rounded-lg border border-slate-300 px-2 text-xs text-slate-600 disabled:opacity-40 dark:border-gray-700 dark:text-gray-300"
+                                  className="h-8 rounded-lg border border-red-200 px-2.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/40 dark:text-red-400 dark:hover:bg-red-950/30"
                                 >
                                   Remove
                                 </button>
                               </td>
                             </tr>
                           );
-                        })}
+                        }))}
                       </tbody>
                     </table>
                   </div>
@@ -1685,80 +1784,6 @@ export default function PharmacyDispensingPage() {
           </div>
         </div>
       </div>
-
-      {/* Brand Substitution Modal */}
-      {substitutionRow && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          onClick={() => setSubModalRowId(null)}
-        >
-          <div
-            className="w-full max-w-2xl rounded-2xl border border-gray-200 bg-white p-6 shadow-2xl dark:border-gray-800 dark:bg-gray-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between border-b border-gray-200 pb-3 dark:border-gray-800">
-              <div>
-                <h3 className="text-base font-semibold text-gray-900 dark:text-white">
-                  Generic Alternatives for {substitutionRow.genericName}
-                </h3>
-                <p className="text-xs text-gray-500">
-                  Replacing: <strong>{substitutionRow.medicineName}</strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSubModalRowId(null)}
-                className="text-gray-500 hover:text-gray-700"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="max-h-80 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
-              {substitutionAlternatives.map((alt) => (
-                <div
-                  key={alt.id}
-                  className="flex items-center justify-between py-3 px-2 hover:bg-gray-50 dark:hover:bg-gray-800/40 rounded-lg"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-gray-900 dark:text-white">
-                      {alt.name}{" "}
-                      <span className="text-xs font-normal text-gray-500">
-                        ({alt.code})
-                      </span>
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      {[alt.strength, alt.manufacturer, alt.uom]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-4">
-                    <div className="text-right text-xs">
-                      <p
-                        className={`font-semibold ${
-                          alt.stock > 0 ? "text-emerald-600" : "text-red-500"
-                        }`}
-                      >
-                        Stock: {alt.stock}
-                      </p>
-                      <p className="text-gray-600 dark:text-gray-300">
-                        {alt.price > 0 ? formatCurrency(alt.price) : "No Price"}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSubstituteBrand(substitutionRow.id, alt)}
-                      className="rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-600"
-                    >
-                      Use This Brand
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Bill Detail + Process Return Modal */}
       {selectedBill && (

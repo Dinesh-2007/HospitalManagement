@@ -42,6 +42,10 @@ function resolveLandingPath(
   featureGateKeys: string[],
   isAdmin: boolean,
 ): string {
+  if (isAdmin) {
+    return "/dashboard";
+  }
+
   const isGateAllowed = (path: string) =>
     featureGateKeys.length === 0 || pathMatchesList(path, featureGateKeys);
   const isUserAllowed = (path: string) =>

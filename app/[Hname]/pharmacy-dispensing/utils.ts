@@ -48,6 +48,7 @@ export type MedicineRow = {
   lineSubtotal: number;
   medicineAmount: string;
   substitutedFrom: string;
+  isFromPrescription?: boolean;
 };
 
 export type SerializedPrescriptionLine = {
@@ -208,6 +209,7 @@ export function parsePrescriptionLines(
         lineSubtotal: 0,
         medicineAmount: "",
         substitutedFrom: "",
+        isFromPrescription: false,
       };
     });
   } catch {

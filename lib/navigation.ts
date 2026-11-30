@@ -90,6 +90,11 @@ export const mastersData: NavigationSection[] = [
 
 export const navigation: NavigationSection[] = [
   {
+    title: "Dashboard",
+    href: "/dashboard",
+    isAdminOnly: true,
+  },
+  {
     title: "Patients",
     items: [
       { title: "Patient Registration", href: "/patient-registration" },

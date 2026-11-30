@@ -97,6 +97,8 @@ export async function proxy(request: NextRequest) {
       );
 
       const isCoreAdminPage =
+        subPath === "/dashboard" ||
+        subPath.startsWith("/dashboard/") ||
         subPath === "/manage-users" ||
         subPath.startsWith("/manage-users/") ||
         subPath === "/settings" ||

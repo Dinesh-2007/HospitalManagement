@@ -112,6 +112,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/patient-history", label: "Patient History", group: "Records" },
 
   // Administration (Admin Only)
+  { key: "/dashboard", label: "Admin Dashboard", group: "Administration", isAdminOnly: true },
   { key: "/manage-users", label: "Manage Users", group: "Administration", isAdminOnly: true },
   { key: "/settings", label: "Settings", group: "Administration", isAdminOnly: true },
 ];

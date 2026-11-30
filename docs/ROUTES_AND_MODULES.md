@@ -23,6 +23,7 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 ### Clinical & Operations (Staff Cookie Required via `proxy.ts`)
 | Route | File(s) | Purpose |
 | --- | --- | --- |
+| `/dashboard` | `app/[Hname]/dashboard/page.tsx`, `components/admin-dashboard-page.tsx` | Admin-only live daily operations dashboard (appointments, walk-ins, available doctors + shift ranges, OP, IP, exits, pharmacy, revenue) with click-to-drill-down detail tables |
 | `/checkin` | `app/[Hname]/checkin/page.tsx` | Patient check-in (scheduled appointments + walk-in registration, attendant capture, QR tokens) |
 | `/patient-registration` | `app/[Hname]/patient-registration/page.tsx` | Staff registration of patients and family links |
 | `/patient-vitals` | `app/[Hname]/patient-vitals/page.tsx` | Record & update patient vitals (BP, temperature, SpO2, BMI, sugar) |

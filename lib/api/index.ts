@@ -1,5 +1,6 @@
 export { ApiClientError, apiRequest, tenantApiUrl } from "./client";
 export * from "./forms";
+export * from "./dashboard";
 export * from "./billing";
 export * from "./appointments";
 export * from "./infrastructure";

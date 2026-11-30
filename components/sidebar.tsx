@@ -49,6 +49,8 @@ function collectOpenKeys(
 
 function getSectionIcon(title: string) {
   switch (title) {
+    case "Dashboard":
+      return <GridIcon />;
     case "Patients":
       return <GroupIcon />;
     case "Appointments & Queue":
