@@ -25,7 +25,7 @@ const itemCategoryFields: MastersFormField[] = [
 export default function ItemCategoryPage() {
   return (
     <MastersFormPage
-      title="Masters - Consultant Doctor Management - Item Category"
+      title="Masters - Pharmacy Inventory Masters - Item Category"
       cardTitle="Item Category Master"
       description=""
       fields={itemCategoryFields}

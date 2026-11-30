@@ -50,7 +50,7 @@ export async function POST(
     if ("response" in auth) return auth.response;
 
     const body = parseBody(dispenseCreateSchema, await request.json());
-    const row = await createDispenseRecord(hname, body);
+    const row = await createDispenseRecord(hname, body, auth.session.username);
     return NextResponse.json({ row }, { status: 201 });
   } catch (error) {
     return handleApiError(

@@ -1,5 +1,6 @@
 "use client";
 
+import { useHospitalCurrency } from "@/components/context/HospitalCurrencyContext";
 import type { ItemMasterMedicine } from "../utils";
 
 type MedicinePickerModalProps = {
@@ -39,15 +40,17 @@ export function MedicinePickerModal({
   onToggleAllSelections,
   onAddSelected,
 }: MedicinePickerModalProps) {
+  const { formatCurrency } = useHospitalCurrency();
+
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col rounded-xl bg-white shadow-2xl dark:bg-gray-900">
+      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col rounded-xl bg-white shadow-2xl dark:bg-gray-900">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-gray-200 p-5 dark:border-gray-800">
           <h3 className="text-lg font-medium text-gray-900 dark:text-white">
-            Select Medicines
+            Select Medicines (Live Stock &amp; Active Price)
           </h3>
           <button
             type="button"
@@ -91,7 +94,7 @@ export function MedicinePickerModal({
               </span>
               <input
                 type="text"
-                placeholder="Search by medicine code or name"
+                placeholder="Search by code, brand, generic salt, or manufacturer"
                 value={medicineSearchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 className="h-10 w-full rounded-lg border border-gray-300 bg-transparent pl-10 pr-4 text-sm focus:border-brand-500 focus:outline-hidden focus:ring-1 focus:ring-brand-500 dark:border-gray-700 dark:text-white"
@@ -121,25 +124,26 @@ export function MedicinePickerModal({
                       onChange={onToggleAllSelections}
                     />
                   </th>
-                  <th className="px-2.5 py-2 text-left">Medicine Code</th>
+                  <th className="px-2.5 py-2 text-left">Code</th>
                   <th className="px-2.5 py-2 text-left">Medicine Name</th>
-                  <th className="px-2.5 py-2 text-left">Generic Name</th>
-                  <th className="px-2.5 py-2 text-left">Medicine Type</th>
+                  <th className="px-2.5 py-2 text-left">Generic / Salt</th>
+                  <th className="px-2.5 py-2 text-left">Manufacturer</th>
                   <th className="px-2.5 py-2 text-left">Strength</th>
                   <th className="px-2.5 py-2 text-left">UOM</th>
-                  <th className="px-2.5 py-2 text-right">Stock Available</th>
+                  <th className="px-2.5 py-2 text-right">Stock</th>
+                  <th className="px-2.5 py-2 text-right">Selling Price</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-transparent">
                 {isLoadingItemMaster ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
                       Loading medicines from Item Master...
                     </td>
                   </tr>
                 ) : currentModalMedicines.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
                       No medicines found in Item Master.
                     </td>
                   </tr>
@@ -166,19 +170,28 @@ export function MedicinePickerModal({
                         {medicine.name}
                       </td>
                       <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-300">
-                        {medicine.genericName}
+                        {medicine.genericName || "—"}
                       </td>
                       <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-400">
-                        {medicine.type}
+                        {medicine.manufacturer || "—"}
                       </td>
                       <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-400">
-                        {medicine.strength}
+                        {medicine.strength || "—"}
                       </td>
                       <td className="px-2.5 py-1.5 text-gray-600 dark:text-gray-400">
-                        {medicine.uom}
+                        {medicine.uom || "—"}
                       </td>
-                      <td className="px-2.5 py-1.5 text-right font-medium text-gray-900 dark:text-gray-300">
+                      <td
+                        className={`px-2.5 py-1.5 text-right font-semibold ${
+                          medicine.stock <= 0
+                            ? "text-red-500"
+                            : "text-emerald-600 dark:text-emerald-400"
+                        }`}
+                      >
                         {medicine.stock}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-medium text-gray-900 dark:text-gray-200">
+                        {medicine.price > 0 ? formatCurrency(medicine.price) : "—"}
                       </td>
                     </tr>
                   ))

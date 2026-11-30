@@ -63,6 +63,7 @@ export type MastersFormField = {
   pattern?: string;
   inputMode?: "text" | "numeric" | "tel" | "email" | "url";
   options?: string[];
+  suggestions?: string[];
   fullWidth?: boolean;
   size?: "small" | "medium" | "large" | "full";
   note?: string;
@@ -718,47 +719,61 @@ export function MastersFormPage({
                         className="w-full"
                       />
                     ) : (
-                      <input
-                        id={field.id}
-                        name={field.id}
-                        type={field.type === "display" ? "text" : field.type}
-                        placeholder={field.placeholder}
-                        min={field.min}
-                        max={field.max}
-                        step={field.step}
-                        maxLength={field.maxLength}
-                        pattern={field.pattern}
-                        inputMode={field.inputMode}
-                        readOnly={field.type === "display"}
-                        value={typeof formValues[field.id] === "string" ? formValues[field.id] : ""}
-                        onChange={(e) => {
-                          let val = e.target.value;
-                          let changed = false;
-                          if (field.pattern === "[a-zA-Z\\s]*") {
-                            val = val.replace(/[^a-zA-Z\s]/g, "");
-                            changed = true;
-                          } else if (
-                            field.pattern === "[0-9]*" ||
-                            field.pattern === "[0-9]{10}" ||
-                            field.pattern === "[0-9]{6}"
-                          ) {
-                            val = val.replace(/[^0-9]/g, "");
-                            if (field.pattern === "[0-9]{10}" || field.inputMode === "tel") {
-                              val = val.slice(0, 10);
-                            }
-                            changed = true;
-                          } else if (field.pattern === "[a-zA-Z0-9]*") {
-                            val = val.replace(/[^a-zA-Z0-9]/g, "");
-                            changed = true;
+                      <>
+                        <input
+                          id={field.id}
+                          name={field.id}
+                          type={field.type === "display" ? "text" : field.type}
+                          list={
+                            field.suggestions && field.suggestions.length > 0
+                              ? `${field.id}-suggestions`
+                              : undefined
                           }
-                          if (changed) e.target.value = val;
-                          updateFieldValue(field, val);
-                        }}
-                        className={`h-11 w-full rounded-lg border bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:outline-hidden focus:ring-3 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30 ${hasError
-                          ? "border-red-500 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500"
-                          : "border-gray-300 focus:border-brand-300 focus:ring-brand-500/10 dark:border-gray-700 dark:focus:border-brand-800"
-                          }`}
-                      />
+                          placeholder={field.placeholder}
+                          min={field.min}
+                          max={field.max}
+                          step={field.step}
+                          maxLength={field.maxLength}
+                          pattern={field.pattern}
+                          inputMode={field.inputMode}
+                          readOnly={field.type === "display"}
+                          value={typeof formValues[field.id] === "string" ? formValues[field.id] : ""}
+                          onChange={(e) => {
+                            let val = e.target.value;
+                            let changed = false;
+                            if (field.pattern === "[a-zA-Z\\s]*") {
+                              val = val.replace(/[^a-zA-Z\s]/g, "");
+                              changed = true;
+                            } else if (
+                              field.pattern === "[0-9]*" ||
+                              field.pattern === "[0-9]{10}" ||
+                              field.pattern === "[0-9]{6}"
+                            ) {
+                              val = val.replace(/[^0-9]/g, "");
+                              if (field.pattern === "[0-9]{10}" || field.inputMode === "tel") {
+                                val = val.slice(0, 10);
+                              }
+                              changed = true;
+                            } else if (field.pattern === "[a-zA-Z0-9]*") {
+                              val = val.replace(/[^a-zA-Z0-9]/g, "");
+                              changed = true;
+                            }
+                            if (changed) e.target.value = val;
+                            updateFieldValue(field, val);
+                          }}
+                          className={`h-11 w-full rounded-lg border bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:outline-hidden focus:ring-3 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30 ${hasError
+                            ? "border-red-500 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500"
+                            : "border-gray-300 focus:border-brand-300 focus:ring-brand-500/10 dark:border-gray-700 dark:focus:border-brand-800"
+                            }`}
+                        />
+                        {field.suggestions && field.suggestions.length > 0 && (
+                          <datalist id={`${field.id}-suggestions`}>
+                            {field.suggestions.map((opt) => (
+                              <option key={opt} value={opt} />
+                            ))}
+                          </datalist>
+                        )}
+                      </>
                     )}
 
                     {hasError ? (

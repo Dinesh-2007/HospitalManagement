@@ -42,9 +42,11 @@ export const PAGE_REGISTRY: PageEntry[] = [
 
   // Masters - Pharmacy Inventory Masters
   { key: "/masters/pharmacy-inventory-masters/hospital-master", label: "Hospital Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
+  { key: "/masters/pharmacy-inventory-masters/generic-master", label: "Generic Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/item-category", label: "Item Category", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/item-uom", label: "Item UOM", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/manufacturer", label: "Manufacturer", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
+  { key: "/masters/pharmacy-inventory-masters/vendor-master", label: "Vendor Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/item-master", label: "Item Master", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/medical-certificate", label: "Medical Certificate (Pharmacy)", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
   { key: "/masters/pharmacy-inventory-masters/medicine-usage", label: "Medicine Usage", group: "Masters", subgroup: "Pharmacy Inventory Masters" },
@@ -62,6 +64,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/masters/accounts-finance-masters/currency", label: "Currency", group: "Masters", subgroup: "Accounts Finance Masters" },
   { key: "/masters/accounts-finance-masters/pay-mode", label: "Pay Mode", group: "Masters", subgroup: "Accounts Finance Masters" },
   { key: "/masters/accounts-finance-masters/payment-terms", label: "Payment Terms", group: "Masters", subgroup: "Accounts Finance Masters" },
+  { key: "/masters/accounts-finance-masters/tax-master", label: "Tax Master", group: "Masters", subgroup: "Accounts Finance Masters" },
   { key: "/masters/accounts-finance-masters/reason", label: "Reason (Accounts)", group: "Masters", subgroup: "Accounts Finance Masters" },
 
   // Masters - Administrative General Masters
@@ -82,6 +85,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/doctor-schedule", label: "Doctor Schedule", group: "Doctor" },
 
   // Pharmacy
+  { key: "/pharmacy-inventory", label: "Inventory & Stock", group: "Pharmacy" },
   { key: "/pharmacy-dispensing", label: "Pharmacy Dispensing", group: "Pharmacy" },
   { key: "/pricing", label: "Pricing", group: "Pharmacy" },
   { key: "/discount-schema", label: "Discount Schema", group: "Pharmacy" },

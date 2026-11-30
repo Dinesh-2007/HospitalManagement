@@ -28,14 +28,15 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 | `/patient-vitals` | `app/[Hname]/patient-vitals/page.tsx` | Record & update patient vitals (BP, temperature, SpO2, BMI, sugar) |
 | `/doctor-consultation` | `app/[Hname]/doctor-consultation/` (`page.tsx`, `types.ts`, `prescription-table.tsx`, `_components/multi-select-dropdown.tsx`, `_components/screening-imaging-table.tsx`, `_components/doctor-treatment-note-group.tsx`, `_components/care-plan-table.tsx`) | Doctor consultation queue (Upcoming/Draft/Completed), ICD-11 diagnosis search, imaging, care plan & prescription entry |
 | `/doctor-schedule` | `app/[Hname]/doctor-schedule/page.tsx`, `utils.ts` | Doctor appointment calendar, transfer doctor, cancel/reschedule & records |
-| `/pharmacy-dispensing` | `app/[Hname]/pharmacy-dispensing/page.tsx`, `utils.ts`, `_components/medicine-picker-modal.tsx` | Pharmacy dispensing from prescriptions + standalone walk-in pharmacy billing |
+| `/pharmacy-inventory` | `app/[Hname]/pharmacy-inventory/page.tsx`, `components/pharmacy-inventory-page.tsx` | Warehouse stock overview, GRN batch receiving, expiry tracking, batch adjustments & movement ledger |
+| `/pharmacy-dispensing` | `app/[Hname]/pharmacy-dispensing/page.tsx`, `utils.ts`, `_components/medicine-picker-modal.tsx` | Consultation & walk-in dispensing with FEFO batch selection, generic brand substitution, active pricing & returns |
 | `/records` | `app/[Hname]/records/page.tsx` | Consolidated patient & visit history browser (vitals, consultations, pharmacy, billing) |
 | `/housekeeping` | `app/[Hname]/housekeeping/page.tsx` | Room & bed housekeeping cleaning status management |
 | `/manage-users` | `app/[Hname]/manage-users/page.tsx` | Legacy direct route rendering `components/manage-users-panel.tsx` (also merged into `/settings` Users tab) |
 | `/settings` | `app/[Hname]/settings/page.tsx` | Admin Settings hub with Users (`components/manage-users-panel.tsx`), Roles, and Role Permissions tabs |
 | `/access-denied` | `app/[Hname]/access-denied/page.tsx` | Shown when user lacks RBAC access to a route |
 | `/feature-unavailable` | `app/[Hname]/feature-unavailable/page.tsx` | Shown when a module is restricted by SuperAdmin tenant feature gates |
-| `/pricing` | `app/[Hname]/pricing/page.tsx` | Hospital pricing & item/service rate management (`components/pricing-management-page.tsx`) |
+| `/pricing` | `app/[Hname]/pricing/page.tsx` | Versioned per-Sale-UOM medicine pricing (`cost_plus` & `mrp_inclusive`, `components/pricing-management-page.tsx`) |
 | `/discount-schema` | `app/[Hname]/discount-schema/page.tsx` | Discount schema rules (`components/discount-schema-page.tsx`) |
 | `/patient-history` | `app/[Hname]/patient-history/page.tsx` | Legacy/patient history route |
 
@@ -59,12 +60,12 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 ### Dynamic Masters (`app/[Hname]/masters/`)
 Most master screens are driven by `lib/navigation.ts` (`mastersData`) and rendered via `components/masters-form-page.tsx` (ascending default order, instant post-save refresh, and Filter/Sort controls), while `consultant-doctor-schedule` uses a custom schedule CRUD page:
 - `app/[Hname]/masters/page.tsx` & `[subgroup]/page.tsx` — Category/subgroup index cards.
-- **Accounts & Finance**: `account-type`, `bank-master`, `credit-card-type-master`, `currency`, `ledger-master`, `ledger-type`, `pay-mode`, `payment-terms`, `reason`, `sub-ledger-master`.
+- **Accounts & Finance**: `account-type`, `bank-master`, `credit-card-type-master`, `currency`, `ledger-master`, `ledger-type`, `pay-mode`, `payment-terms`, `reason`, `sub-ledger-master`, `tax-master`, `service` (under `/masters/pharmacy-inventory-masters/service`).
 - **Administrative & General**: `holiday-master`, `holiday-type`, `medical-certificate`, `reason`, `relationship`.
 - **Clinical**: `allergy`, `disease`, `medicine-usage`, `patient-details`, `patient-type`, `symptoms`.
 - **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule` (custom schedule CRUD page with date-range day auto-detection, time window/slot calculation, and live schedule summary backed by `@/lib/api` form helpers for `consultant_doctor_schedule` and `consultant_doctor_master`), `department-master`.
-- **Lab & Hospital Facility**: `bed`, `bed-type`, `building-master`, `equipment-master`, `floor-master`, `lab`, `medicine-usage`, `operation-theater`, `room-master`, `room-purpose`, `room-type`, `ward`.
-- **Pharmacy & Inventory**: `assets`, `hospital-master`, `item-category`, `item-master`, `item-uom`, `manufacturer`, `medical-certificate`, `medicine-usage`, `service`, `warehouse-master`.
+- **Lab & Hospital Facility**: `assets` (under `/masters/pharmacy-inventory-masters/assets`), `bed`, `bed-type`, `building-master`, `equipment-master`, `floor-master`, `lab`, `medicine-usage`, `operation-theater`, `room-master`, `room-purpose`, `room-type`, `ward`.
+- **Pharmacy & Inventory**: `generic-master`, `hospital-master`, `item-category`, `item-master` (SKU catalog with `genericName`, `strength`, `dosageForm`, `hsnCode`, `taxPercent`, `conversionFactor`), `item-uom`, `manufacturer`, `medical-certificate`, `medicine-usage`, `vendor-master`, `warehouse-master`.
 - **Active/Inactive Lifecycle Fields**: Only `ledger-master`, `sub-ledger-master`, `consultant-doctor`, and `consultant-doctor-schedule` retain `activeFrom`, `inactiveFrom`, and `inactiveReason` form fields; all other masters omit them from the UI (existing DB columns remain intact for backward compatibility).
 
 ### Patient Self-Service Portal

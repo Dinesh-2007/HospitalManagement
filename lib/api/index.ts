@@ -6,6 +6,8 @@ export * from "./infrastructure";
 export * from "./patients";
 export * from "./clinical";
 export * from "./pharmacy";
+export * from "./inventory";
+export * from "./pricing";
 export * from "./users";
 export * from "./settings";
 export * from "./icd";

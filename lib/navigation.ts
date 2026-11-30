@@ -41,20 +41,21 @@ export const mastersData: NavigationSection[] = [
       { title: "Bed Type", href: "/masters/lab-hospital-facility-masters/bed-type" },
       { title: "Operation Theater", href: "/masters/lab-hospital-facility-masters/operation-theater" },
       { title: "Equipment Master", href: "/masters/lab-hospital-facility-masters/equipment-master" },
+      { title: "Assets", href: "/masters/pharmacy-inventory-masters/assets" },
     ],
   },
   {
     title: "Pharmacy Inventory Masters",
-    href: "/masters/pharmacy-inventory-masters/item-category",
+    href: "/masters/pharmacy-inventory-masters/generic-master",
     items: [
+      { title: "Generic Master", href: "/masters/pharmacy-inventory-masters/generic-master" },
       { title: "Item Category", href: "/masters/pharmacy-inventory-masters/item-category" },
       { title: "Item UOM", href: "/masters/pharmacy-inventory-masters/item-uom" },
       { title: "Manufacturer", href: "/masters/pharmacy-inventory-masters/manufacturer" },
+      { title: "Vendor Master", href: "/masters/pharmacy-inventory-masters/vendor-master" },
       { title: "Item Master", href: "/masters/pharmacy-inventory-masters/item-master" },
-      { title: "Medicine Usage", href: "/masters/pharmacy-inventory-masters/medicine-usage" },
-      { title: "Service", href: "/masters/pharmacy-inventory-masters/service" },
       { title: "Warehouse Master", href: "/masters/pharmacy-inventory-masters/warehouse-master" },
-      { title: "Assets", href: "/masters/pharmacy-inventory-masters/assets" },
+      { title: "Medicine Usage", href: "/masters/pharmacy-inventory-masters/medicine-usage" },
     ],
   },
   {
@@ -70,6 +71,8 @@ export const mastersData: NavigationSection[] = [
       { title: "Currency", href: "/masters/accounts-finance-masters/currency" },
       { title: "Pay Mode", href: "/masters/accounts-finance-masters/pay-mode" },
       { title: "Payment Terms", href: "/masters/accounts-finance-masters/payment-terms" },
+      { title: "Tax Master", href: "/masters/accounts-finance-masters/tax-master" },
+      { title: "Service", href: "/masters/pharmacy-inventory-masters/service" },
     ],
   },
   {
@@ -119,8 +122,9 @@ export const navigation: NavigationSection[] = [
   {
     title: "Pharmacy",
     items: [
-      { title: "Pharmacy Dispensing", href: "/pharmacy-dispensing" },
+      { title: "Inventory & Stock", href: "/pharmacy-inventory" },
       { title: "Pricing", href: "/pricing" },
+      { title: "Pharmacy Dispensing", href: "/pharmacy-dispensing" },
       { title: "Discount Schema", href: "/discount-schema" },
     ],
   },

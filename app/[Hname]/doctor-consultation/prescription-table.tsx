@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PencilIcon, TrashBinIcon } from "../../../components/icons";
-import { fetchFormRows } from "@/lib/api";
+import {
+  fetchActivePricing,
+  fetchFormRows,
+  fetchInventoryFefo,
+} from "@/lib/api";
 
 type Medicine = {
   id: string;
@@ -14,6 +18,7 @@ type Medicine = {
   strength: string;
   uom: string;
   stock: number;
+  manufacturer?: string;
   price?: number;
 };
 
@@ -51,6 +56,9 @@ type ItemMasterRow = {
   strength?: string | null;
   item_strength?: string | null;
   itemStrength?: string | null;
+  dosage_form?: string | null;
+  dosageForm?: string | null;
+  status?: string | null;
   conversion_factor?: number | string | null;
   conversionFactor?: number | string | null;
   manufacturer?: string | null;
@@ -70,11 +78,13 @@ type PrescriptionRow = {
 };
 
 type SerializedPrescriptionLine = {
+  itemCode?: string;
   medicineName: string;
   genericName: string;
   medicineType: string;
   strength: string;
   uom: string;
+  manufacturer?: string;
   frequency?: string;
   morning?: boolean;
   afternoon?: boolean;
@@ -246,11 +256,13 @@ function calculateTotalQty(schedule: PrescriptionRow["schedule"], days: string):
 
 function serializeRows(rows: PrescriptionRow[]): string {
   const serializedRows: SerializedPrescriptionLine[] = rows.map((row) => ({
+    itemCode: row.medicine.code || undefined,
     medicineName: row.medicine.name || row.medicine.genericName,
     genericName: row.medicine.genericName,
     medicineType: row.medicine.type,
     strength: row.medicine.strength,
     uom: row.medicine.uom,
+    manufacturer: row.medicine.manufacturer || undefined,
     frequency: serializeSchedule(row.schedule),
     morning: row.schedule.morning,
     afternoon: row.schedule.afternoon,
@@ -302,6 +314,7 @@ function parseRows(value?: string): PrescriptionRow[] {
         id: crypto.randomUUID(),
         medicine: {
           ...buildEmptyMedicine(),
+          code: typeof line.itemCode === "string" ? line.itemCode : "",
           name:
             typeof line.medicineName === "string"
               ? line.medicineName
@@ -317,6 +330,8 @@ function parseRows(value?: string): PrescriptionRow[] {
                 : "",
           strength: typeof line.strength === "string" ? line.strength : "",
           uom: typeof line.uom === "string" ? line.uom : "",
+          manufacturer:
+            typeof line.manufacturer === "string" ? line.manufacturer : undefined,
           price,
         },
         schedule,
@@ -433,50 +448,59 @@ export function PrescriptionTable({
       setIsLoadingMedicines(true);
 
       try {
-        const [rowsList, catRows, uomRows, usageRows] = await Promise.all([
-          // 1. Item Master (Medicines) - fetch all rows up to 500
-          fetchFormRows<ItemMasterRow>(hname, "item_master_medicine", { limit: 500 }).catch(() => null),
-          // 2. Item Category (/masters/pharmacy-inventory-masters/item-category)
-          fetchFormRows<Record<string, unknown>>(hname, "item_category_master", { limit: 500 }).catch(() => null),
-          // 3. Item UOM (/masters/pharmacy-inventory-masters/item-uom)
-          fetchFormRows<Record<string, unknown>>(hname, "uom_master", { limit: 500 }).catch(() => null),
-          // 4. Medicine Usage (/masters/pharmacy-inventory-masters/medicine-usage)
-          fetchFormRows<Record<string, unknown>>(hname, "medicine_usage", { limit: 500 }).catch(() => null),
-        ]);
+        const [rowsList, catRows, uomRows, usageRows, fefoSnap, activePricing] =
+          await Promise.all([
+            fetchFormRows<ItemMasterRow>(hname, "item_master_medicine", { limit: 500 }).catch(() => null),
+            fetchFormRows<Record<string, unknown>>(hname, "item_category_master", { limit: 500 }).catch(() => null),
+            fetchFormRows<Record<string, unknown>>(hname, "uom_master", { limit: 500 }).catch(() => null),
+            fetchFormRows<Record<string, unknown>>(hname, "medicine_usage", { limit: 500 }).catch(() => null),
+            fetchInventoryFefo(hname).catch(() => null),
+            fetchActivePricing(hname).catch(() => null),
+          ]);
+
+        const codesWithBatches = new Set(
+          (fefoSnap?.codesWithBatches ?? []).map((c) => c.toLowerCase()),
+        );
 
         let loadedMedicines: Medicine[] = [];
 
         if (rowsList) {
           loadedMedicines = rowsList
+            .filter((row) => String(row.status ?? "Active").trim().toLowerCase() !== "inactive")
             .map((row, index): Medicine | null => {
               const code = String(row.item_code ?? row.itemCode ?? row.code ?? "").trim();
               const name = String(row.item_name ?? row.itemName ?? row.name ?? row.medicine_name ?? row.product_name ?? "").trim();
               if (!name) return null;
 
               const genericName = String(
-                row.medicine_combination ?? row.medicineCombination ?? row.generic_name ?? row.genericName ?? ""
+                row.generic_name ?? row.genericName ?? row.medicine_combination ?? row.medicineCombination ?? ""
               ).trim();
               const type = String(
-                row.item_category ?? row.itemCategory ?? row.category ?? row.type ?? ""
+                row.dosage_form ?? row.dosageForm ?? row.item_category ?? row.itemCategory ?? row.category ?? row.type ?? ""
               ).trim();
               const uom = String(
-                row.sale_uom ?? row.purchase_uom ?? row.saleUom ?? row.purchaseUom ?? row.uom ?? ""
+                row.sale_uom ?? row.saleUom ?? row.purchase_uom ?? row.purchaseUom ?? row.uom ?? ""
               ).trim();
+              const manufacturer = String(row.manufacturer ?? "").trim();
               const explicitStrength = String(
                 row.strength ?? row.item_strength ?? row.itemStrength ?? ""
               ).trim();
               const strength = explicitStrength || extractStrength(name, genericName) || "";
 
-              const rawPrice = Number(
-                row.sales_price ??
-                row.salesPrice ??
-                row.last_purchase_price ??
-                row.lastPurchasePrice ??
-                row.price ??
-                0
-              );
-              const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
-              const stock = Number(row.current_stock ?? row.currentStock ?? row.stock ?? 0) || 0;
+              const codeKey = code.toLowerCase();
+              const nameKey = name.toLowerCase();
+              const activePriceEntry =
+                (codeKey && activePricing?.byCode?.[codeKey]) ||
+                activePricing?.byName?.[nameKey];
+              const legacyPrice = Number(row.sales_price ?? row.salesPrice ?? row.price ?? 0);
+              const resolvedPrice =
+                activePriceEntry?.sellingPrice ??
+                (Number.isFinite(legacyPrice) && legacyPrice > 0 ? legacyPrice : 0);
+
+              const hasBatchInventory = Boolean(codeKey && codesWithBatches.has(codeKey));
+              const stock = hasBatchInventory
+                ? (fefoSnap?.stockByCode?.[codeKey] ?? 0)
+                : Number(row.current_stock ?? row.currentStock ?? row.stock ?? 0) || 0;
 
               return {
                 id: String((row.id ?? code) || `med-${index}`),
@@ -487,7 +511,8 @@ export function PrescriptionTable({
                 strength,
                 uom,
                 stock,
-                price,
+                manufacturer: manufacturer || undefined,
+                price: resolvedPrice,
               };
             })
             .filter((m): m is Medicine => m !== null);
@@ -606,10 +631,19 @@ export function PrescriptionTable({
       const code = m.code.toLowerCase();
       const generic = m.genericName.toLowerCase();
       const type = m.type.toLowerCase();
+      const manufacturer = (m.manufacturer ?? "").toLowerCase();
+      const strength = m.strength.toLowerCase();
 
       if (name.startsWith(q) || code.startsWith(q) || generic.startsWith(q)) {
         startsWithMatches.push(m);
-      } else if (name.includes(q) || code.includes(q) || generic.includes(q) || type.includes(q)) {
+      } else if (
+        name.includes(q) ||
+        code.includes(q) ||
+        generic.includes(q) ||
+        type.includes(q) ||
+        manufacturer.includes(q) ||
+        strength.includes(q)
+      ) {
         containsMatches.push(m);
       }
     }
@@ -1183,9 +1217,9 @@ return (
                               </span>
                             )}
                           </div>
-                          {med.genericName && (
+                          {(med.genericName || med.manufacturer) && (
                             <p className="text-xs text-gray-500 dark:text-gray-400">
-                              {med.genericName}
+                              {[med.genericName, med.manufacturer].filter(Boolean).join(" · ")}
                             </p>
                           )}
                         </div>
@@ -1196,8 +1230,16 @@ return (
                             </span>
                           )}
                           {med.stock !== undefined && (
-                            <p className="text-[10px] text-gray-400 mt-0.5">
-                              Stock: {med.stock}
+                            <p
+                              className={`text-[10px] mt-0.5 font-semibold ${
+                                med.stock <= 0
+                                  ? "text-red-500"
+                                  : med.stock <= 10
+                                    ? "text-amber-600 dark:text-amber-400"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                              }`}
+                            >
+                              {med.stock <= 0 ? "Out of stock" : `Stock: ${med.stock}`}
                             </p>
                           )}
                         </div>

@@ -18,14 +18,13 @@ const manufacturerFields: MastersFormField[] = [
     type: "text",
     placeholder: "Enter manufacturer name",
     maxLength: 500,
-    pattern: "[a-zA-Z\\s]*",
   },
 ];
 
 export default function ManufacturerPage() {
   return (
     <MastersFormPage
-      title="Masters - Consultant Doctor Management - Manufacturer"
+      title="Masters - Pharmacy Inventory Masters - Manufacturer"
       cardTitle="Manufacturer Master"
       description=""
       fields={manufacturerFields}

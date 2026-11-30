@@ -205,6 +205,7 @@ export async function getPendingBillings(hname: string) {
        LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = d.token_number AND b.billing_type = 'Pharmacy'
        LEFT JOIN appointments appt ON appt.id::text = d.token_number::text
        WHERE b.id IS NULL
+         AND COALESCE(d.dispense_status, 'Dispensed') NOT IN ('Returned', 'Cancelled')
        ORDER BY d.created_at DESC`,
     ),
     hasBedAllocationTable

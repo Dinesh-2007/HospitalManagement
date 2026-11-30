@@ -16,7 +16,6 @@ const warehouseFields: MastersFormField[] = [
     id: "warehouseName",
     label: "Warehouse Name",
     type: "text",
-    pattern: "[a-zA-Z\\s]*",
     placeholder: "Enter warehouse name",
     maxLength: 150,
   },
@@ -37,7 +36,7 @@ const warehouseFields: MastersFormField[] = [
 export default function WarehouseMasterPage() {
   return (
     <MastersFormPage
-      title="Masters - Accounts Finance Masters - Warehouse Master"
+      title="Masters - Pharmacy Inventory Masters - Warehouse Master"
       cardTitle="Warehouse"
       description=""
       fields={warehouseFields}

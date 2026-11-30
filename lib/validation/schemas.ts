@@ -115,15 +115,137 @@ export const checkInSchema = z
   })
   .loose();
 
+export const dispenseItemSchema = z
+  .object({
+    itemCode: optionalString,
+    medicineName: nonEmptyString("Medicine name"),
+    genericName: optionalString,
+    manufacturer: optionalString,
+    strength: optionalString,
+    saleUom: optionalString,
+    batchId: z.coerce.number().int().positive().nullable().optional(),
+    batchNo: optionalString,
+    expiryDate: optionalString,
+    prescribedQty: z.coerce.number().min(0).optional().default(0),
+    receivedQty: z.coerce.number().min(0).optional().default(0),
+    perUnitPrice: z.coerce.number().min(0).optional().default(0),
+    taxPercent: z.coerce.number().min(0).max(100).optional().default(0),
+    taxAmount: z.coerce.number().min(0).optional().default(0),
+    taxInclusive: z.boolean().optional().default(false),
+    lineSubtotal: z.coerce.number().min(0).optional().default(0),
+    medicineAmount: z.coerce.number().min(0).optional().default(0),
+    substitutedFrom: optionalString,
+  })
+  .loose();
+
 export const dispenseCreateSchema = z
   .object({
+    mode: z.enum(["consultation", "pharmacy_only"]).optional(),
+    tokenNumber: optionalString,
+    warehouseName: optionalString,
     patientName: nonEmptyString("Patient name"),
     patientPhone: optionalString,
     patientDob: optionalString,
     paymentStatus: optionalString,
     billingAmount: numericInput,
     medicineLines: optionalString,
+    items: z.array(dispenseItemSchema).optional(),
     sourceDispensingId: z.coerce.number().int().positive().nullable().optional(),
+  })
+  .loose();
+
+export const dispenseReturnItemSchema = z
+  .object({
+    itemCode: optionalString,
+    medicineName: nonEmptyString("Medicine name"),
+    batchId: z.coerce.number().int().positive().nullable().optional(),
+    batchNo: optionalString,
+    returnQty: z.coerce.number().positive("Return quantity must be greater than zero."),
+    perUnitPrice: z.coerce.number().min(0).optional().default(0),
+    taxPercent: z.coerce.number().min(0).max(100).optional().default(0),
+    taxAmount: z.coerce.number().min(0).optional().default(0),
+    refundAmount: z.coerce.number().min(0).optional().default(0),
+  })
+  .loose();
+
+export const dispenseReturnSchema = z
+  .object({
+    dispensingId: positiveInt,
+    invoiceNumber: optionalString,
+    reason: optionalString,
+    items: z.array(dispenseReturnItemSchema).min(1, "Select at least one medicine to return."),
+  })
+  .loose();
+
+export const inventoryGrnLineSchema = z
+  .object({
+    itemCode: nonEmptyString("Item code"),
+    itemName: nonEmptyString("Item name"),
+    genericName: optionalString,
+    manufacturer: optionalString,
+    purchaseUom: optionalString,
+    saleUom: optionalString,
+    conversionFactor: z.coerce.number().positive("Conversion factor must be positive.").default(1),
+    batchNo: nonEmptyString("Batch number"),
+    expiryDate: optionalNullableString,
+    purchaseQty: z.coerce.number().positive("Purchase quantity must be greater than zero."),
+    purchaseCost: z.coerce.number().min(0, "Purchase cost cannot be negative."),
+    mrp: z.coerce.number().min(0, "MRP cannot be negative.").default(0),
+    taxPercent: z.coerce.number().min(0).max(100).default(0),
+  })
+  .loose();
+
+export const inventoryGrnSchema = z
+  .object({
+    warehouseName: nonEmptyString("Warehouse"),
+    vendorName: nonEmptyString("Vendor"),
+    invoiceNumber: optionalString,
+    receivedDate: optionalString,
+    notes: optionalString,
+    lines: z.array(inventoryGrnLineSchema).min(1, "Add at least one medicine line."),
+  })
+  .loose();
+
+export const inventoryAdjustSchema = z
+  .object({
+    batchId: positiveInt,
+    qtyChange: z.coerce
+      .number()
+      .refine((v) => Number.isFinite(v) && v !== 0, "Adjustment quantity cannot be zero."),
+    reason: nonEmptyString("Adjustment reason"),
+  })
+  .loose();
+
+export const pricingRuleInputSchema = z
+  .object({
+    productCode: nonEmptyString("Product code"),
+    productName: nonEmptyString("Product name"),
+    productType: optionalString,
+    genericName: optionalString,
+    manufacturer: optionalString,
+    strength: optionalString,
+    saleUom: optionalString,
+    pricingMode: z.enum(["cost_plus", "mrp_inclusive"]).default("cost_plus"),
+    baseCost: z.coerce.number().min(0).default(0),
+    mrp: z.coerce.number().min(0).default(0),
+    marginType: z.enum(["percentage", "amount"]).default("percentage"),
+    marginValue: z.coerce.number().min(0).default(0),
+    taxPercent: z.coerce.number().min(0).max(100).default(0),
+    sellingPrice: z.coerce.number().min(0).optional(),
+    effectiveDate: nonEmptyString("Effective date"),
+    expiresAt: optionalNullableString,
+  })
+  .loose();
+
+export const pricingSaveSchema = z
+  .object({
+    rules: z.array(pricingRuleInputSchema).min(1, "Select at least one product row before saving pricing."),
+  })
+  .loose();
+
+export const pricingDeactivateSchema = z
+  .object({
+    id: positiveInt,
   })
   .loose();
 

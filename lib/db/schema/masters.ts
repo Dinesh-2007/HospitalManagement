@@ -98,6 +98,33 @@ export async function ensureDynamicMasterTable(
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `;
+    } else if (tableName === "generic_master") {
+      createSql = `
+        CREATE TABLE IF NOT EXISTS generic_master (
+          id BIGSERIAL PRIMARY KEY,
+          generic_code TEXT UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+    } else if (tableName === "vendor_master") {
+      createSql = `
+        CREATE TABLE IF NOT EXISTS vendor_master (
+          id BIGSERIAL PRIMARY KEY,
+          vendor_code TEXT UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+    } else if (tableName === "tax_master") {
+      createSql = `
+        CREATE TABLE IF NOT EXISTS tax_master (
+          id BIGSERIAL PRIMARY KEY,
+          tax_code TEXT UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
     }
 
     await pool.query(createSql);

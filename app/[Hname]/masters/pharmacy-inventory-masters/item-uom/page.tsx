@@ -25,7 +25,7 @@ const itemUomFields: MastersFormField[] = [
 export default function ItemUomPage() {
   return (
     <MastersFormPage
-      title="Masters - Consultant Doctor Management - Item UOM"
+      title="Masters - Pharmacy Inventory Masters - Item UOM"
       cardTitle="UOM Master"
       description=""
       fields={itemUomFields}
