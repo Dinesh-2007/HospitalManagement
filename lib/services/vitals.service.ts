@@ -2,6 +2,7 @@ import { getTenantDB } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
 import { isColumnGenerated, tableExists } from "@/lib/db/helpers";
 import { quoteIdentifier } from "@/lib/master-form-table";
+import { publishTenantEvent } from "@/lib/realtime/event-bus";
 import { ForbiddenError, ValidationError } from "@/lib/api/response";
 
 const APPOINTMENTS_TABLE = "appointments";
@@ -403,6 +404,7 @@ export async function saveVitals(hname: string, body: VitalsInput) {
         existingId,
       ],
     );
+    publishTenantEvent(hname, ["vitals", "appointments"]);
     return { row: updated.rows[0], updated: true };
   }
 
@@ -436,5 +438,6 @@ export async function saveVitals(hname: string, body: VitalsInput) {
     ],
   );
 
+  publishTenantEvent(hname, ["vitals", "appointments"]);
   return { row: inserted.rows[0], updated: false };
 }

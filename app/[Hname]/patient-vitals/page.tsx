@@ -6,6 +6,9 @@ import { useParams } from "next/navigation";
 import { CheckCircleIcon, PencilIcon } from "../../../components/icons";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
 import { fetchFormRows, fetchVitals, saveVitals as saveVitalsApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const VITALS_TOPICS = ["appointments", "vitals", "consultations"] as const;
 
 type DoctorRow = { doctor?: string; first_time?: string | null; total?: number };
 type VitalsRow = Record<string, unknown> & { appointment_end_time?: string | null };
@@ -129,19 +132,32 @@ export default function PatientVitalsPage() {
     [hname],
   );
 
-  useEffect(() => {
-    async function loadPatients() {
+  const loadPatients = useCallback(
+    async (silent = false) => {
       if (!hname) return;
-      setLoading(true);
+      if (!silent) setLoading(true);
       try {
         const fetchedRows = await loadVitalsList(date, "all");
         setRows(fetchedRows);
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
-    }
-    void loadPatients().catch((err) => setError(err instanceof Error ? err.message : "Failed to load patients."));
-  }, [loadVitalsList, date, hname]);
+    },
+    [loadVitalsList, date, hname],
+  );
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadPatients().catch((err) => {
+        setError(err instanceof Error ? err.message : "Failed to load patients.");
+      });
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadPatients]);
+
+  useLiveRefresh(hname, VITALS_TOPICS, () => loadPatients(true), {
+    paused: isEditing || saving,
+  });
 
   useEffect(() => {
     async function loadOptions() {

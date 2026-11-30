@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { FormattedDateTime } from "../../../components/ui/formatted-date-time";
@@ -12,6 +12,9 @@ import {
   fetchFormRows,
   lookupDispensePatient,
 } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const PHARMACY_TOPICS = ["consultations", "pharmacy", "billing"] as const;
 import { MedicinePickerModal } from "./_components/medicine-picker-modal";
 import {
   type ConsultationRecord,
@@ -266,6 +269,25 @@ export default function PharmacyDispensingPage() {
     if (hname) void loadDispensingBills();
     return () => { isMounted = false; };
   }, [hname]);
+
+  const refreshPharmacyLive = useCallback(async () => {
+    if (!hname) return;
+    try {
+      const [recRows, billRows] = await Promise.all([
+        fetchFormRows<ConsultationRecord>(hname, "doctor_consultation_entry"),
+        fetchFormRows<DispensingBillRecord>(hname, "pharmacy_dispensing"),
+      ]);
+      const sentRecords = recRows.filter(
+        (r) => (r as ConsultationRecord & { sended?: string }).sended === "Yes",
+      );
+      setConsultationRecords(sentRecords);
+      setDispensingBills(billRows);
+    } catch {
+      // Keep current table state if silent background refresh fails
+    }
+  }, [hname]);
+
+  useLiveRefresh(hname, PHARMACY_TOPICS, refreshPharmacyLive);
 
   // ─── Medicine row helpers ─────────────────────────────────────────────────
 

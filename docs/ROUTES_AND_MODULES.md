@@ -92,6 +92,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - `lib/infrastructure.ts`: `TABLE_NAMES`, status helpers, room/bed ID generators.
 - `lib/hospital-config.ts`, `lib/currency.ts` & `lib/timezone.ts`: Single-flight cached server-side hospital settings lookup from Main DB (`hospitals`), hydrated at `app/[Hname]/layout.tsx`.
 - `lib/hooks/use-geo-locations.ts` (`useGeoLocations`, `useGeoLocationsByName`) & `lib/api/geo.ts`: Lazy cached client hooks backed by `/api/geo` instead of client-bundled `country-state-city`.
+- `lib/realtime/event-bus.ts`, `lib/realtime/client.ts` & `lib/hooks/use-live-refresh.ts`: Staff-only in-memory tenant SSE event bus, shared `EventSource` manager with hidden-tab pause + delta reconnect, and debounced silent `useLiveRefresh` hook.
 - `lib/phone.ts`: `splitPhoneNumber` and phone normalization helpers.
 - `lib/salutation.ts`: `withSalutation` helper for display names.
 - `lib/date-format.ts`: Client-safe centralized date/time formatting (`formatDateOnly`, `formatDateTime`, `splitDateTimeParts`, `formatTimeOnly`) using each hospital's configured IANA timezone.

@@ -16,6 +16,7 @@ import {
 import { splitPhoneNumber } from "@/lib/phone";
 import { getCurrentUserRole } from "@/app/actions/user";
 import { NotFoundError, ValidationError } from "@/lib/api/response";
+import { publishTenantEvent } from "@/lib/realtime/event-bus";
 import { parsePagination } from "@/lib/validation/parse";
 
 const DEFAULT_PATIENT_TYPE = "Walk in";
@@ -462,6 +463,12 @@ export async function createFormRow(
     }
   }
 
+  if (tableName === "doctor_consultation_entry") {
+    publishTenantEvent(hname, ["consultations", "care_plans", "pharmacy", "billing"]);
+  } else if (tableName === "pharmacy_dispensing") {
+    publishTenantEvent(hname, ["pharmacy", "billing"]);
+  }
+
   return { row: insertResult.rows[0], tableName };
 }
 
@@ -543,6 +550,12 @@ export async function updateFormRow(
     );
   }
 
+  if (tableName === "doctor_consultation_entry") {
+    publishTenantEvent(hname, ["consultations", "care_plans", "pharmacy", "billing"]);
+  } else if (tableName === "pharmacy_dispensing") {
+    publishTenantEvent(hname, ["pharmacy", "billing"]);
+  }
+
   return { row: updateResult.rows[0], tableName };
 }
 
@@ -569,6 +582,12 @@ export async function deleteFormRow(
   );
   if (deleteResult.rowCount === 0) {
     throw new NotFoundError("Record not found.");
+  }
+
+  if (tableName === "doctor_consultation_entry") {
+    publishTenantEvent(hname, ["consultations", "care_plans", "pharmacy", "billing"]);
+  } else if (tableName === "pharmacy_dispensing") {
+    publishTenantEvent(hname, ["pharmacy", "billing"]);
   }
 
   return { success: true, id };

@@ -5,6 +5,7 @@ PostgreSQL access is centralized in `lib/db/` (`lib/db.ts` re-exports `lib/db/po
 ## 1. Connection Pools & Helpers
 
 ### `lib/db/pool.ts`
+- **Happy Eyeballs / IPv4-First Network Tuning**: Sets `dns.setDefaultResultOrder("ipv4first")` and `net.setDefaultAutoSelectFamilyAttemptTimeout(5_000)` at module load. Remote PostgreSQL hosts (e.g., AWS RDS) publish both A and AAAA records with ~200–250ms RTT, which causes Node.js 20+'s default 250ms Happy Eyeballs per-address timeout to abort IPv4 attempts and throw `AggregateError` (`ETIMEDOUT` + `ENETUNREACH`) on IPv4-only machines. Raising the attempt timeout while preferring IPv4 resolves the issue and preserves IPv6 fallback.
 - **DATE OID 1082 Override**: Registers `types.setTypeParser(1082, (val) => val)` so PostgreSQL `DATE` values remain `"YYYY-MM-DD"` strings instead of shifting across timezones when converted to JS `Date` objects.
 - **Pool Config**: Reads `DB_USER`, `DB_HOST`, `DB_NAME`, `DB_PASSWORD`, `DB_PORT` (default `5432`), and `SSL === "true"`. Caps each pool at `max: 8` (Main) / `max: 6` (per tenant) so remote TLS handshakes do not saturate connections, with `idleTimeoutMillis: 600_000` (10 minutes), `connectionTimeoutMillis: 25_000`, `keepAlive: true`, `keepAliveInitialDelayMillis: 10_000`, and attached `pool.on("error")` listeners. Main and tenant pool maps persist on `globalThis.__hsmsPool` and `globalThis.__tenantPools` across all environments so Next.js Server Actions and Route Handlers share warm pools.
 - **Exports**:

@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const SCHEDULE_TOPICS = ["appointments"] as const;
 import { createPortal } from "react-dom";
 import { useParams, useSearchParams } from "next/navigation";
 import { getCurrentUser, getCurrentUserRole } from "../../actions/user";
@@ -123,7 +126,14 @@ export default function DoctorSchedulePage() {
   const [adminSelectedDate, setAdminSelectedDate] = useState(() => toKey(new Date()));
   const [adminAppointments, setAdminAppointments] = useState<AppointmentRow[]>([]);
   const [isLoadingAdmin, setIsLoadingAdmin] = useState(false);
+  const [liveRefreshTick, setLiveRefreshTick] = useState(0);
+  const lastWeekTickRef = useRef(0);
+  const lastAdminTickRef = useRef(0);
   const todayKey = useMemo(() => toKey(new Date()), []);
+
+  useLiveRefresh(hname, SCHEDULE_TOPICS, () => {
+    setLiveRefreshTick((tick) => tick + 1);
+  });
 
 
   useEffect(() => {
@@ -263,7 +273,9 @@ export default function DoctorSchedulePage() {
         return;
       }
 
-      setIsLoadingWeek(true);
+      const isLiveTick = liveRefreshTick !== lastWeekTickRef.current;
+      lastWeekTickRef.current = liveRefreshTick;
+      if (!isLiveTick) setIsLoadingWeek(true);
       try {
         const rows = await loadRows(
           hname,
@@ -273,11 +285,11 @@ export default function DoctorSchedulePage() {
           setWeekAppointments(rows.map(normalizeAppointmentRow));
         }
       } catch (error) {
-        if (!cancelled) {
+        if (!cancelled && !isLiveTick) {
           setErrorMessage(error instanceof Error ? error.message : "Failed to load appointments.");
         }
       } finally {
-        if (!cancelled) setIsLoadingWeek(false);
+        if (!cancelled && !isLiveTick) setIsLoadingWeek(false);
       }
     }
 
@@ -285,7 +297,7 @@ export default function DoctorSchedulePage() {
     return () => {
       cancelled = true;
     };
-  }, [hname, matchedDoctorNames, weekDaysList]);
+  }, [hname, matchedDoctorNames, weekDaysList, liveRefreshTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -307,7 +319,9 @@ export default function DoctorSchedulePage() {
         return;
       }
 
-      setIsLoadingAdmin(true);
+      const isLiveTick = liveRefreshTick !== lastAdminTickRef.current;
+      lastAdminTickRef.current = liveRefreshTick;
+      if (!isLiveTick) setIsLoadingAdmin(true);
       try {
         console.log("Fetching admin appointments for date:", adminSelectedDate, "doctors:", targetDoctors);
         const rows = await loadRows(
@@ -318,11 +332,11 @@ export default function DoctorSchedulePage() {
           setAdminAppointments(rows.map(normalizeAppointmentRow));
         }
       } catch (error) {
-        if (!cancelled) {
+        if (!cancelled && !isLiveTick) {
           setErrorMessage(error instanceof Error ? error.message : "Failed to load admin appointments.");
         }
       } finally {
-        if (!cancelled) setIsLoadingAdmin(false);
+        if (!cancelled && !isLiveTick) setIsLoadingAdmin(false);
       }
     }
 
@@ -330,7 +344,7 @@ export default function DoctorSchedulePage() {
     return () => {
       cancelled = true;
     };
-  }, [hname, currentRole, adminSelectedDept, adminSelectedDoctor, adminSelectedDate, allDoctors]);
+  }, [hname, currentRole, adminSelectedDept, adminSelectedDoctor, adminSelectedDate, allDoctors, liveRefreshTick]);
 
   const defaultSelectedDate = useMemo(() => {
     const today = new Date();

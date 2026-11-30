@@ -12,6 +12,9 @@ import {
   fetchPendingBillings,
   updateInvoicePayment,
 } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const PHARMACY_BILLING_TOPICS = ["pharmacy", "billing"] as const;
 
 type MedicineLine = {
   medicineName?: string;
@@ -117,9 +120,11 @@ type DiscountSchema = {
     const [transactionId, setTransactionId] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const loadData = useCallback(async () => {
-      setIsLoading(true);
-      setErrorMsg("");
+    const loadData = useCallback(async (silent = false) => {
+      if (!silent) {
+        setIsLoading(true);
+        setErrorMsg("");
+      }
       try {
         const [pendingData, invData, discRows] = await Promise.all([
           fetchPendingBillings<Record<string, unknown>, PendingDispensing>(hname),
@@ -134,9 +139,11 @@ type DiscountSchema = {
         setDiscounts(discRows);
       } catch (err) {
         console.error(err);
-        setErrorMsg(err instanceof Error ? err.message : "Failed to load data.");
+        if (!silent) {
+          setErrorMsg(err instanceof Error ? err.message : "Failed to load data.");
+        }
       } finally {
-        setIsLoading(false);
+        if (!silent) setIsLoading(false);
       }
     }, [hname]);
 
@@ -147,6 +154,10 @@ type DiscountSchema = {
       }, 0);
       return () => window.clearTimeout(timeoutId);
     }, [hname, loadData]);
+
+    useLiveRefresh(hname, PHARMACY_BILLING_TOPICS, () => loadData(true), {
+      paused: Boolean(activeCheckout || payingDraft),
+    });
 
     // Filtered invoices by selected date
     const filteredInvoices = useMemo(() => {
@@ -630,7 +641,7 @@ type DiscountSchema = {
                     className="h-10 w-64 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
                   />
                   <button
-                    onClick={loadData}
+                    onClick={() => void loadData()}
                     className="h-10 rounded-xl bg-brand-500 px-4 text-xs font-bold text-white hover:bg-brand-600 transition"
                   >
                     Search

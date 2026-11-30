@@ -6,6 +6,9 @@ import { PageLayout } from "../../../../components/page-layout";
 import { getCurrentUser } from "../../../../app/actions/user";
 import { useHospitalTimezone } from "../../../../components/context/HospitalTimezoneContext";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const CARE_PLAN_TOPICS = ["consultations", "care_plans", "infrastructure"] as const;
 
 interface CarePlanItem {
     id: string; // generated as time-description
@@ -137,10 +140,12 @@ export default function CarePlanDashboardPage() {
         return () => window.clearTimeout(t);
     }, [weightKg, heightCm]);
 
-    const loadData = useCallback(async () => {
+    const loadData = useCallback(async (silent = false) => {
         if (!hname || !targetDate) return;
-        setIsLoading(true);
-        setError(null);
+        if (!silent) {
+            setIsLoading(true);
+            setError(null);
+        }
         try {
             const resData = await fetchInfrastructure<{
                 consultations: ConsultationCarePlan[];
@@ -151,9 +156,11 @@ export default function CarePlanDashboardPage() {
             });
             setData(resData);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to load data.");
+            if (!silent) {
+                setError(err instanceof Error ? err.message : "Failed to load data.");
+            }
         } finally {
-            setIsLoading(false);
+            if (!silent) setIsLoading(false);
         }
     }, [hname, targetDate]);
 
@@ -163,6 +170,8 @@ export default function CarePlanDashboardPage() {
         }, 0);
         return () => window.clearTimeout(t);
     }, [loadData]);
+
+    useLiveRefresh(hname, CARE_PLAN_TOPICS, () => loadData(true));
 
     // Transform raw consultations and executions into a flat view of care plan items scheduled
     const getFlatCarePlans = (): FlatCarePlan[] => {

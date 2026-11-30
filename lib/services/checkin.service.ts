@@ -9,6 +9,7 @@ import {
   getTodayInTimezone,
 } from "@/lib/timezone";
 import { splitPhoneNumber } from "@/lib/phone";
+import { publishTenantEvent } from "@/lib/realtime/event-bus";
 import { ValidationError } from "@/lib/api/response";
 
 const TABLE_NAME = "appointments";
@@ -272,6 +273,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
       ],
     );
 
+    publishTenantEvent(hname, ["appointments", "vitals"]);
     return {
       success: true,
       patientId: resolvedPatientId,
@@ -453,6 +455,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
     );
   }
 
+  publishTenantEvent(hname, ["appointments", "vitals"]);
   return {
     type: "scheduled" as const,
     appointmentId: apptRecord.id,

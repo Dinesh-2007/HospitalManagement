@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { fetchFormRows } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const OP_QUEUE_TOPICS = ["appointments", "vitals", "consultations"] as const;
 
 type ConsultationRow = {
   id: number;
@@ -75,16 +78,15 @@ export default function OutPatientQueuePage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
 
-  useEffect(() => {
-    if (!hname) return;
-    let active = true;
-    async function load() {
+  const loadQueue = useCallback(
+    async (silent = false) => {
+      if (!hname) return;
+      if (!silent) setIsLoading(true);
       try {
         const allRows = await fetchFormRows<ConsultationRow>(
           hname,
           "doctor_consultation_entry",
         );
-        if (!active) return;
         const opRows = allRows.filter((r) => {
           const pt = text(r as Record<string, unknown>, [
             "patientType",
@@ -100,20 +102,26 @@ export default function OutPatientQueuePage() {
         });
         setRows(opRows);
       } catch (err) {
-        if (active) {
+        if (!silent) {
           setError(
             err instanceof Error ? err.message : "Failed to load patients.",
           );
         }
       } finally {
-        if (active) setIsLoading(false);
+        if (!silent) setIsLoading(false);
       }
-    }
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [hname]);
+    },
+    [hname],
+  );
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadQueue();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadQueue]);
+
+  useLiveRefresh(hname, OP_QUEUE_TOPICS, () => loadQueue(true));
 
   const filtered = rows.filter((r) => {
     const name = text(r as Record<string, unknown>, ["patientDetails", "patient_details"]).toLowerCase();

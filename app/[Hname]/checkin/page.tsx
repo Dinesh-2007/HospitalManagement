@@ -11,6 +11,9 @@ import { PhoneInputField } from "../../../components/ui/phone-input";
 import { LiveHospitalClock } from "../../../components/ui/live-hospital-clock";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
 import { fetchFormRowsBatch, fetchVitals, patientSignIn, patientSignUp, performCheckIn } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const CHECKIN_TOPICS = ["appointments", "vitals"] as const;
 
 function isValidTenDigitPhone(phone: string): boolean {
   if (!phone) return false;
@@ -326,20 +329,27 @@ export default function CheckInPage() {
     return `${day}-${month}-${year}`;
   }, [date]);
 
-  const loadPatients = useCallback(async () => {
-    if (!hname) return;
-    setLoading(true);
-    try {
-      const fetchedRows = await fetchVitals<VitalsRow>(hname, { date, doctor: "all" });
-      setRows(fetchedRows);
-    } finally {
-      setLoading(false);
-    }
-  }, [date, hname]);
+  const loadPatients = useCallback(
+    async (silent = false) => {
+      if (!hname) return;
+      if (!silent) setLoading(true);
+      try {
+        const fetchedRows = await fetchVitals<VitalsRow>(hname, { date, doctor: "all" });
+        setRows(fetchedRows);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [date, hname],
+  );
 
   useEffect(() => {
     void loadPatients().catch((err) => setError(err instanceof Error ? err.message : "Failed to load patients."));
   }, [loadPatients]);
+
+  useLiveRefresh(hname, CHECKIN_TOPICS, () => loadPatients(true), {
+    paused: showWalkInModal || Boolean(duplicateWarningAppointment),
+  });
 
   useEffect(() => {
     async function loadOptions() {

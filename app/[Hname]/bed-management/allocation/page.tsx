@@ -7,6 +7,9 @@ import { FormattedDateTime } from "../../../../components/ui/formatted-date-time
 import { bedStatusColor } from "../../../../lib/infrastructure";
 import { fetchInfrastructure, postInfrastructureAction, searchPatients } from "@/lib/api";
 import { getCurrentUser } from "../../../../app/actions/user";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const ALLOCATION_TOPICS = ["consultations", "infrastructure", "housekeeping"] as const;
 
 /* ─── Types ─── */
 
@@ -246,6 +249,22 @@ export default function BedAllocationPage() {
     return () => window.clearTimeout(t);
   }, [hname, fetchUnallocated]);
 
+  const refreshLiveData = useCallback(async () => {
+    if (!hname) return;
+    try {
+      const [unallocatedData, hierarchyData] = await Promise.all([
+        fetchInfrastructure<{ rows?: UnallocatedInpatient[] }>(hname, {
+          action: "unallocated_inpatients",
+        }),
+        fetchInfrastructure<HierarchyData>(hname, { action: "hierarchy" }),
+      ]);
+      setUnallocatedInpatients(unallocatedData.rows || []);
+      setHierarchy(hierarchyData);
+    } catch {
+      // Preserve current screen state if background refresh fails
+    }
+  }, [hname]);
+
   const handleSelectFromQueue = (patient: UnallocatedInpatient) => {
     const pid = patient.patient_id || patient.appt_patient_id || "N/A";
     const pName = patient.patient_name || patient.appt_patient_name || "Unknown Patient";
@@ -285,6 +304,10 @@ export default function BedAllocationPage() {
   const [transferTargetBed, setTransferTargetBed] = useState<Row | null>(null); // new bed picked by user
   const [isTransferring, setIsTransferring] = useState(false);
   const [showTransferConfirm, setShowTransferConfirm] = useState(false);
+
+  useLiveRefresh(hname, ALLOCATION_TOPICS, refreshLiveData, {
+    paused: Boolean(occupiedBedModal || isAllocating || transferMode === "selecting"),
+  });
 
   /* ── Load session user ── */
   useEffect(() => {

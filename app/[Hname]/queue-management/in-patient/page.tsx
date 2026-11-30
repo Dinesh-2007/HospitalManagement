@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { fetchFormRows } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const IP_QUEUE_TOPICS = ["consultations", "infrastructure"] as const;
 
 type ConsultationRow = {
   id: number;
@@ -50,11 +53,13 @@ export default function InPatientQueuePage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
 
-  useEffect(() => {
-    async function load() {
+  const loadQueue = useCallback(
+    async (silent = false) => {
       if (!hname) return;
-      setIsLoading(true);
-      setError("");
+      if (!silent) {
+        setIsLoading(true);
+        setError("");
+      }
       try {
         const allRows = await fetchFormRows<ConsultationRow>(
           hname,
@@ -62,17 +67,28 @@ export default function InPatientQueuePage() {
         );
         // Filter to IP only
         const ipRows = allRows.filter(
-          (r) => text(r as Record<string, unknown>, ["patientType", "patient_type"]) === "IP"
+          (r) => text(r as Record<string, unknown>, ["patientType", "patient_type"]) === "IP",
         );
         setRows(ipRows);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load patients.");
+        if (!silent) {
+          setError(err instanceof Error ? err.message : "Failed to load patients.");
+        }
       } finally {
-        setIsLoading(false);
+        if (!silent) setIsLoading(false);
       }
-    }
-    void load();
-  }, [hname]);
+    },
+    [hname],
+  );
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadQueue();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadQueue]);
+
+  useLiveRefresh(hname, IP_QUEUE_TOPICS, () => loadQueue(true));
 
   const filtered = rows.filter((r) => {
     const name = text(r as Record<string, unknown>, ["patientDetails", "patient_details"]).toLowerCase();

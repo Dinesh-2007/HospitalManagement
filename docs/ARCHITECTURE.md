@@ -74,7 +74,16 @@ Next.js 16 replaces `middleware.ts` with **`proxy.ts`** (exporting `export async
 
 ---
 
-## 4. Next.js 16 & React 19 Conventions
+## 4. Staff Real-Time Event Bus & SSE (`lib/realtime/*`, `lib/hooks/use-live-refresh.ts`)
+
+- **In-Memory Pub/Sub + Ring Buffer (`lib/realtime/event-bus.ts`)**: Stores a monotonic `seq` counter, 100-event ring buffer (`MAX_HISTORY = 100`), and subscriber set per tenant on `globalThis.__hsmsRealtimeBus`. Mutation services publish topic arrays (`appointments`, `vitals`, `consultations`, `pharmacy`, `billing`, `infrastructure`, `housekeeping`, `care_plans`) in RAM with zero database queries or polling timers.
+- **Staff-Only SSE Stream (`app/api/[Hname]/events/route.ts`)**: Protected by `requireStaffAuth(hname)`. Sends `ready` with `seq`, replays any missed topic delta from the ring buffer when `?since=<seq>` is passed (or flags `overflow: true`), pushes live `change` frames on mutations, and emits 25s `: ping` heartbeats.
+- **Hidden-Tab Pause & Shared Connection (`lib/realtime/client.ts`, `lib/hooks/use-live-refresh.ts`)**: Maintains 1 shared `EventSource` per tenant per tab. When `document.hidden === true` for 5 seconds, closes `EventSource` while keeping `lastSeq`; on `visibilitychange` (visible) or `window` `focus`, reconnects with `?since=lastSeq` so views only refetch if relevant topics actually changed while hidden.
+- **Scope & Scaling Caveat**: Attached strictly to the 14 live operational staff views (with `paused` guards for open modals/forms and zero spinner flashes); patient portal views and static masters/reports do not subscribe. Because the event bus is in-memory per Node.js process, multi-instance horizontal deployments should replace `event-bus.ts` internals with Redis Pub/Sub or PostgreSQL `LISTEN`/`NOTIFY`.
+
+---
+
+## 5. Next.js 16 & React 19 Conventions
 
 - **Next.js 16 `proxy.ts`**: Never reintroduce `middleware.ts`. Reference `node_modules/next/dist/docs/` before changing Next.js file conventions.
 - **Async Route/Page Params**: Dynamic `params` in Next.js 16 Route Handlers and Server Components are Promises (`{ params }: { params: Promise<{ Hname: string }> }`) and must be `await`ed before accessing `Hname` or `table`.

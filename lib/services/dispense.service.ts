@@ -8,6 +8,7 @@ import {
   getHospitalTimezone,
 } from "@/lib/timezone";
 import { splitPhoneNumber } from "@/lib/phone";
+import { publishTenantEvent } from "@/lib/realtime/event-bus";
 import { ValidationError } from "@/lib/api/response";
 
 const DISPENSING_TABLE = "pharmacy_dispensing";
@@ -184,5 +185,6 @@ export async function createDispenseRecord(
     ],
   );
 
+  publishTenantEvent(hname, ["pharmacy", "billing"]);
   return insertResult.rows[0];
 }

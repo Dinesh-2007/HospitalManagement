@@ -8,6 +8,7 @@ import {
   getHospitalTimezone,
 } from "@/lib/timezone";
 import { NotFoundError, ValidationError } from "@/lib/api/response";
+import { publishTenantEvent } from "@/lib/realtime/event-bus";
 
 const INVOICE_TABLE = "billing_invoice";
 const DISPENSING_TABLE = "pharmacy_dispensing";
@@ -307,7 +308,7 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
   const tz = await getHospitalTimezone(hname);
   await ensureTenantSchema(pool, hname);
 
-  return withTransaction(pool, async (client) => {
+  const resultInvoice = await withTransaction(pool, async (client) => {
     if ((discountAmount ?? 0) > 0) {
       const existingDiscountResult = await client.query<{ cnt: string }>(
         `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(INVOICE_TABLE)} WHERE token_number = $1 AND discount_amount > 0`,
@@ -362,6 +363,9 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
 
     return newInvoice;
   });
+
+  publishTenantEvent(hname, ["billing", "consultations", "pharmacy"]);
+  return resultInvoice;
 }
 
 export async function updateInvoicePayment(
@@ -381,7 +385,7 @@ export async function updateInvoicePayment(
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
-  return withTransaction(pool, async (client) => {
+  const resultInvoice = await withTransaction(pool, async (client) => {
     const result = await client.query(
       `UPDATE ${quoteIdentifier(INVOICE_TABLE)}
        SET payment_status = $1,
@@ -407,4 +411,7 @@ export async function updateInvoicePayment(
 
     return updatedInvoice;
   });
+
+  publishTenantEvent(hname, ["billing", "consultations", "pharmacy"]);
+  return resultInvoice;
 }

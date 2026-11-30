@@ -6,6 +6,9 @@ import { PageLayout } from "../../../../components/page-layout";
 import { FormattedDateTime } from "../../../../components/ui/formatted-date-time";
 import { getCurrentUser } from "../../../../app/actions/user";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const DISCHARGE_TOPICS = ["infrastructure", "billing"] as const;
 
 type AllocationRow = {
   id: number;
@@ -74,6 +77,10 @@ export default function ClinicalDischargePage() {
     }, 0);
     return () => window.clearTimeout(t);
   }, [loadAdmissions]);
+
+  useLiveRefresh(hname, DISCHARGE_TOPICS, loadAdmissions, {
+    paused: Boolean(selectedAdmission || isDischarging),
+  });
 
   // Load billing breakdown when an admission is selected
   useEffect(() => {

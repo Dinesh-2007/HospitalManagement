@@ -13,6 +13,7 @@ import {
   ValidationError,
 } from "@/lib/api/response";
 import { parsePagination } from "@/lib/validation/parse";
+import { publishTenantEvent } from "@/lib/realtime/event-bus";
 
 export type AppointmentRecord = {
   appointmentId?: string | number;
@@ -868,6 +869,7 @@ export async function queryAppointments(
             remarks: reason || null,
           });
 
+          publishTenantEvent(hname, "appointments");
           return row;
         } catch (error) {
           if (
@@ -888,7 +890,7 @@ export async function queryAppointments(
         const pool = await getTenantDB(hname);
         await ensureTenantSchema(pool, hname);
 
-        return withTransaction(pool, async (client) => {
+        const txResult = await withTransaction(pool, async (client) => {
           const appointmentId = Number(body.appointmentId ?? 0);
           const transferToDoctor = String(body.transferToDoctor ?? "").trim();
           const transferredByName = String(body.transferredByName ?? "").trim();
@@ -1043,6 +1045,8 @@ export async function queryAppointments(
             notification: { title: "Appointment transferred", message },
           };
         });
+        publishTenantEvent(hname, "appointments");
+        return txResult;
       }
 
       export async function updateOrRescheduleAppointment(
@@ -1093,7 +1097,9 @@ export async function queryAppointments(
           if (updated.rowCount === 0) {
             throw new NotFoundError("Appointment not found.");
           }
-          return updated.rows[0];
+          const updatedRow = updated.rows[0];
+          publishTenantEvent(hname, "appointments");
+          return updatedRow;
         }
 
         if (
@@ -1187,7 +1193,9 @@ export async function queryAppointments(
               appointmentId,
             ],
           );
-          return updated.rows[0];
+          const updatedRow = updated.rows[0];
+          publishTenantEvent(hname, "appointments");
+          return updatedRow;
         } catch (error) {
           if (
             error instanceof Error &&
@@ -1245,7 +1253,7 @@ export async function queryAppointments(
             );
           }
 
-          return withTransaction(pool, async (client) => {
+          const txResult = await withTransaction(pool, async (client) => {
             const selectResult = await client.query<{
               id: number;
               patient_id: string | null;
@@ -1308,6 +1316,10 @@ export async function queryAppointments(
 
             return { ok: true, count: appointmentsToCancel.length };
           });
+          if (txResult.count > 0) {
+            publishTenantEvent(hname, "appointments");
+          }
+          return txResult;
         }
 
         let targetId = appointmentId;
@@ -1370,6 +1382,7 @@ export async function queryAppointments(
           remarks: meta.cancellationReason,
         });
 
+        publishTenantEvent(hname, "appointments");
         return { ok: true };
       }
 

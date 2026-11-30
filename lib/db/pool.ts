@@ -1,3 +1,5 @@
+import dns from "node:dns";
+import net from "node:net";
 import {
   Pool,
   type PoolClient,
@@ -9,6 +11,16 @@ import {
 // Force DATE (oid 1082) to be returned as YYYY-MM-DD strings instead of Date objects
 // to prevent timezone shifting in JSON serialization.
 types.setTypeParser(1082, (val) => val);
+
+// Remote PostgreSQL hosts (e.g. AWS RDS/Neon) return both A and AAAA records and
+// often have ~200-250ms TCP RTT. Node.js 20+ Happy Eyeballs defaults to a 250ms
+// per-address timeout, which aborts IPv4 attempts and fails with AggregateError
+// (ETIMEDOUT + ENETUNREACH) on IPv4-only hosts. Prefer IPv4 and raise the attempt
+// timeout while keeping IPv6 fallback intact.
+dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === "function") {
+  net.setDefaultAutoSelectFamilyAttemptTimeout(5_000);
+}
 
 declare global {
   var __hsmsPool: Pool | undefined;

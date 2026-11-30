@@ -40,6 +40,15 @@ import {
   updateAppointment,
   updateFormRow,
 } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const CONSULTATION_TOPICS = [
+  "appointments",
+  "vitals",
+  "consultations",
+  "billing",
+  "pharmacy",
+] as const;
 
 function doctorMatches(doc1?: string | null, doc2?: string | null): boolean {
   if (!doc2 || doc2.toLowerCase() === "all" || doc2.trim() === "") return true;
@@ -180,10 +189,12 @@ export default function DoctorConsultationPage() {
     void fetchAllergies();
   }, [hname]);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     if (!hname) return;
-    setIsLoading(true);
-    setErrorMessage("");
+    if (!silent) {
+      setIsLoading(true);
+      setErrorMessage("");
+    }
     try {
       const todayDate = todayDateRef.current; // timezone-aware YYYY-MM-DD
       const [vRows, cRows] = await Promise.all([
@@ -194,11 +205,15 @@ export default function DoctorConsultationPage() {
       setVitalsRows(vRows);
       setConsultationRows(cRows);
     } catch {
-      setErrorMessage("Failed to load records.");
+      if (!silent) setErrorMessage("Failed to load records.");
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
+
+  useLiveRefresh(hname, CONSULTATION_TOPICS, () => loadData(true), {
+    paused: Boolean(selectedPatientRow),
+  });
 
   useEffect(() => {
     const t = window.setTimeout(() => {

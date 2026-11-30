@@ -6,6 +6,9 @@ import { PageLayout } from "../../../components/page-layout";
 import { FormattedDateTime } from "../../../components/ui/formatted-date-time";
 import { getCurrentUser } from "../../../app/actions/user";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+
+const HOUSEKEEPING_TOPICS = ["housekeeping", "infrastructure"] as const;
 
 type TaskRow = {
   id: number;
@@ -45,23 +48,30 @@ export default function HousekeepingPage() {
     }).catch(() => { });
   }, [hname]);
 
-  const loadTasks = useCallback(async () => {
-    if (!hname) return;
-    setIsLoading(true);
-    setError(null);
-    try {
-      const data = await fetchInfrastructure<{ rows?: TaskRow[] }>(hname, {
-        action: "housekeeping",
-        status: filterStatus,
-        ward: filterWard || undefined,
-      });
-      setTasks(data.rows ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load tasks.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [hname, filterStatus, filterWard]);
+  const loadTasks = useCallback(
+    async (silent = false) => {
+      if (!hname) return;
+      if (!silent) {
+        setIsLoading(true);
+        setError(null);
+      }
+      try {
+        const data = await fetchInfrastructure<{ rows?: TaskRow[] }>(hname, {
+          action: "housekeeping",
+          status: filterStatus,
+          ward: filterWard || undefined,
+        });
+        setTasks(data.rows ?? []);
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : "Failed to load tasks.");
+        }
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
+    },
+    [hname, filterStatus, filterWard],
+  );
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -69,6 +79,8 @@ export default function HousekeepingPage() {
     }, 0);
     return () => window.clearTimeout(timeoutId);
   }, [loadTasks]);
+
+  useLiveRefresh(hname, HOUSEKEEPING_TOPICS, () => loadTasks(true));
 
   const handleClaim = async (taskId: number) => {
     setError(null);
