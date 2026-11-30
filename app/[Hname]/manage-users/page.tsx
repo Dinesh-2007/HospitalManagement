@@ -10,7 +10,7 @@ export default function ManageUsersPage() {
 
   return (
     <PageLayout title="Manage Users">
-      <div className="mx-auto max-w-6xl">
+      <div className="w-full min-w-0">
         <ManageUsersPanel hname={hname} />
       </div>
     </PageLayout>

@@ -387,7 +387,7 @@ export function SuperAdminShell({ children }: { children: React.ReactNode }) {
 
               {/* Page Content */}
               <main className="min-w-0 flex-1 bg-gray-50 dark:bg-gray-900">
-                <div className="mx-auto max-w-[1600px] p-4 md:p-6 lg:p-8">{children}</div>
+                <div className="w-full min-w-0 p-4 sm:p-5 lg:p-6">{children}</div>
               </main>
             </div>
           </div>

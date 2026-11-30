@@ -59,7 +59,7 @@ export default function SettingsPage() {
 
   return (
     <PageLayout title="Settings">
-      <div className="mx-auto max-w-6xl">
+      <div className="w-full min-w-0">
         <div className="mb-6">
           <h2 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white/90">
             Settings

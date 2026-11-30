@@ -51,7 +51,7 @@ function DashboardShellContent({ children }: { children: React.ReactNode }) {
       : "lg:ml-[90px]";
 
   return (
-    <div className="min-h-screen xl:flex">
+    <div className="min-h-screen w-full lg:flex">
       {!hideNavAndSidebar && !isAccessDenied && <Sidebar />}
       {!hideNavAndSidebar && !isAccessDenied && <Backdrop />}
       <div
@@ -62,7 +62,7 @@ function DashboardShellContent({ children }: { children: React.ReactNode }) {
           {isSuperAdmin ? (
             children
           ) : (
-            <div className="mx-auto max-w-[1600px] p-4 md:p-6">{children}</div>
+            <div className="w-full min-w-0 p-4 sm:p-5 lg:p-6">{children}</div>
           )}
         </main>
       </div>

@@ -546,7 +546,7 @@ export function MastersFormPage({
   const addButtonLabel = getAddButtonLabel(cardTitle);
 
   const content = (
-    <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
+    <section className="w-full min-w-0 rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
       <div className="flex flex-col gap-4 border-b border-gray-100 px-6 py-5 dark:border-gray-800 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h3 className="text-base font-medium text-gray-800 dark:text-white/90">
@@ -1001,8 +1001,8 @@ export function MastersFormPage({
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-800">
+              <div className="w-full min-w-0 overflow-x-auto">
+                <table className="w-full min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-800">
                   <thead>
                     <tr>
                       {recordColumns.map((column) => (

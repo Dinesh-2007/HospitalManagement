@@ -28,6 +28,10 @@ export function PageLayout({ title, children }: PageLayoutProps) {
   const matchedGroup = mastersData.find((group) =>
     group.items?.some((item) => item.href === normalizedPathname),
   );
+  const mastersHref =
+    hname && hname !== "HSMS"
+      ? `/${encodeURIComponent(hname)}/masters`
+      : "/masters";
 
   useEffect(() => {
     const tabList = tabsRef.current;
@@ -60,12 +64,33 @@ export function PageLayout({ title, children }: PageLayoutProps) {
   };
 
   return (
-    <main className="min-h-full bg-white rounded-2xl border dark:bg-transparent px-4 py-5 sm:px-6 lg:px-8">
+    <section className="w-full min-w-0 min-h-full rounded-2xl border bg-white px-4 py-5 dark:bg-transparent sm:px-5 lg:px-6">
           <h1 className="sr-only">{title}</h1>
-          <div className="space-y-6">
+          <div className="w-full min-w-0 space-y-6">
             {matchedGroup ? (
               <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-                <div className="max-w-2xl">
+                <div className="flex max-w-2xl items-center gap-3">
+                  <Link
+                    href={mastersHref}
+                    aria-label="Back to Masters"
+                    title="Back to Masters"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+                  >
+                    <svg
+                      className="h-4 w-4"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M10 19l-7-7m0 0l7-7m-7 7h18"
+                      />
+                    </svg>
+                  </Link>
                   <h2 className="text-2xl font-bold tracking-tight text-slate-800 dark:text-white/90">
                     {matchedGroup.title}
                   </h2>
@@ -127,8 +152,8 @@ export function PageLayout({ title, children }: PageLayoutProps) {
               </div>
             ) : null}
 
-            {children ? <div>{children}</div> : null}
+            {children ? <div className="w-full min-w-0">{children}</div> : null}
       </div>
-    </main>
+    </section>
   );
 }
