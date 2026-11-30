@@ -1,4 +1,4 @@
-name: Mirror repo to GodInReach
+name: Mirror repository to GodInReach and Adhi
 
 on:
   push:
@@ -8,24 +8,49 @@ on:
 jobs:
   mirror:
     runs-on: ubuntu-latest
+
     steps:
-      # 1️⃣ Clone the full repository history
       - name: Checkout full repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0             # Fixes the shallow clone "index-pack failed" bug
-          persist-credentials: false  # CRITICAL: Stops GitHub from hijacking your PAT with the default bot token
+          fetch-depth: 0
+          persist-credentials: false
 
-      # 2️⃣ Force push branches and tags to your destination
-      - name: Push to Destination Mirror
+      - name: Push to destination repositories
         env:
           GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
+          GIT_TOKEN_ADHI: ${{ secrets.GIT_TOKEN_ADHI }}
         run: |
-          # Safe token URL pattern (matching our working local script fix)
-          AUTHED_URL="https://${GIT_TOKEN}@github.com/GodInReach/Hospital_Management_System.git"
-          
-          echo "Syncing all branches..."
-          git push "$AUTHED_URL" --all --force
-          
-          echo "Syncing all tags..."
-          git push "$AUTHED_URL" --tags --force
+          set -e
+
+          # Destination 1: Uses GIT_TOKEN
+          DESTINATION_1="https://github.com/GodInReach/Hospital_Management_System.git"
+
+          echo "Syncing destination 1..."
+
+          AUTH_1=$(printf 'x-access-token:%s' "$GIT_TOKEN" | base64 -w 0)
+
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH_1" \
+            push "$DESTINATION_1" --all --force
+
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH_1" \
+            push "$DESTINATION_1" --tags --force
+
+          echo "Destination 1 completed!"
+
+          # Destination 2: Uses GIT_TOKEN_ADHI
+          DESTINATION_2="https://github.com/adhityacys01-ctrl/Hospital-Management-System.git"
+
+          echo "Syncing destination 2..."
+
+          AUTH_2=$(printf 'x-access-token:%s' "$GIT_TOKEN_ADHI" | base64 -w 0)
+
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH_2" \
+            push "$DESTINATION_2" --all --force
+
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH_2" \
+            push "$DESTINATION_2" --tags --force
+
+          echo "Destination 2 completed!"
+
+          echo "All mirrors synchronized successfully!"
