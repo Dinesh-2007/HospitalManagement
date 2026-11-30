@@ -11,6 +11,10 @@ import {
 import { splitPhoneNumber } from "@/lib/phone";
 import { publishTenantEvent } from "@/lib/realtime/event-bus";
 import { ValidationError } from "@/lib/api/response";
+import {
+  normalizeDateStr,
+  resolveConsultationFeeWithClient,
+} from "@/lib/services/consultation-fee.service";
 
 const TABLE_NAME = "appointments";
 const PATIENTS_TABLE = "patient_registration";
@@ -109,6 +113,7 @@ export type CheckInInput = {
   patientPhone?: string;
   department?: string;
   doctor?: string;
+  consultationType?: string;
   patientId?: string;
   isWalkIn?: boolean;
   appointmentId?: number | string;
@@ -131,6 +136,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
     patientPhone,
     department,
     doctor,
+    consultationType: bodyConsultationType,
     patientId: bodyPatientId,
     isWalkIn,
     appointmentId: bodyAppointmentId,
@@ -243,20 +249,33 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
     const walkInDisplayId = `WK-${dateCompact}-${String(walkInNum).padStart(4, "0")}`;
     const queueIdValue = await generateQueueId(pool, today);
 
+    const consultationType =
+      String(bodyConsultationType ?? "").trim() || "General Consultation";
+    const resolvedFee = await resolveConsultationFeeWithClient(pool, {
+      doctorName: doctor,
+      consultationType,
+      consultationDate: today,
+    });
+
     const apptResult = await pool.query<{ id: number }>(
       `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (
-         appointment_date, appointment_day, department, doctor, patient_name,
+         appointment_date, appointment_day, department, doctor, doctor_id,
+         consultation_type, consultation_fee, fee_master_id, patient_name,
          patient_id, patient_phone, appointment_time, patient_type, check_in_time,
          appointment_number, appointment_id_display, queue_id, status,
          has_attendant, attendant_name, attendant_phone, attendant_gender, attendant_relation
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW(),$10,$11,$12,'Checked In',$13,$14,$15,$16,$17)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),$14,$15,$16,'Checked In',$17,$18,$19,$20,$21)
        RETURNING id`,
       [
         today,
         dayName,
         department,
         doctor,
+        resolvedFee.doctorId,
+        consultationType,
+        resolvedFee.found ? resolvedFee.consultationFee : null,
+        resolvedFee.feeMasterId,
         patientName,
         resolvedPatientId,
         patientPhone || null,
@@ -280,6 +299,8 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
       appointmentId: apptResult.rows[0]?.id,
       appointmentNumber: walkInDisplayId,
       queueId: queueIdValue,
+      consultationType,
+      consultationFee: resolvedFee.found ? resolvedFee.consultationFee : null,
     };
   }
 
@@ -292,18 +313,23 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
   const today = appointmentDate || getTodayInTimezone(tz.timezone);
   type ApptRecordType = {
     id: number;
+    appointment_date: string | Date | null;
     patient_id: string | null;
     patient_name: string;
     patient_phone: string | null;
     appointment_number: number | null;
     appointment_id_display: string | null;
     queue_id: string | null;
+    consultation_type: string | null;
+    consultation_fee: string | number | null;
+    fee_master_id: number | null;
+    doctor_id: number | null;
   };
   let apptRecord: ApptRecordType | null = null;
 
   if (bodyAppointmentId) {
     const directResult = await pool.query(
-      `SELECT id, patient_id, patient_name, patient_phone, appointment_number, appointment_id_display, queue_id
+      `SELECT id, appointment_date, patient_id, patient_name, patient_phone, appointment_number, appointment_id_display, queue_id, consultation_type, consultation_fee, fee_master_id, doctor_id
        FROM ${quoteIdentifier(TABLE_NAME)} WHERE id = $1 LIMIT 1`,
       [bodyAppointmentId],
     );
@@ -314,7 +340,7 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
 
   if (!apptRecord) {
     let queryStr = `
-      SELECT id, patient_id, patient_name, patient_phone, appointment_number, appointment_id_display, queue_id
+      SELECT id, appointment_date, patient_id, patient_name, patient_phone, appointment_number, appointment_id_display, queue_id, consultation_type, consultation_fee, fee_master_id, doctor_id
       FROM ${quoteIdentifier(TABLE_NAME)}
       WHERE LOWER(patient_name) = LOWER($1)
         AND appointment_date = $2
@@ -356,6 +382,25 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
   }
   const queueIdValue = await generateQueueId(pool, today);
 
+  const scheduledDate =
+    normalizeDateStr(apptRecord.appointment_date) || today;
+  const scheduledConsType =
+    String(bodyConsultationType ?? "").trim() ||
+    apptRecord.consultation_type ||
+    "General Consultation";
+
+  const resolvedScheduledFee =
+    apptRecord.consultation_fee !== null &&
+    apptRecord.consultation_fee !== undefined &&
+    Number(apptRecord.consultation_fee) > 0
+      ? null
+      : await resolveConsultationFeeWithClient(pool, {
+          doctorId: apptRecord.doctor_id,
+          doctorName: doctor,
+          consultationType: scheduledConsType,
+          consultationDate: scheduledDate,
+        });
+
   await pool.query(
     `UPDATE ${quoteIdentifier(TABLE_NAME)}
      SET check_in_time = NOW(),
@@ -368,7 +413,11 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
          attendant_name = $6,
          attendant_phone = $7,
          attendant_gender = $8,
-         attendant_relation = $9
+         attendant_relation = $9,
+         doctor_id = COALESCE($10, doctor_id),
+         consultation_type = COALESCE($11, consultation_type),
+         consultation_fee = COALESCE(consultation_fee, $12),
+         fee_master_id = COALESCE(fee_master_id, $13)
      WHERE id = $2`,
     [
       apptNum,
@@ -380,6 +429,10 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
       attendantPhone || null,
       attendantGender || null,
       attendantRelation || null,
+      resolvedScheduledFee?.doctorId ?? null,
+      scheduledConsType,
+      resolvedScheduledFee?.found ? resolvedScheduledFee.consultationFee : null,
+      resolvedScheduledFee?.feeMasterId ?? null,
     ],
   );
 

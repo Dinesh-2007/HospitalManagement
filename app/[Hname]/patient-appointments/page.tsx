@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../components/page-layout";
 import { PatientProfileLayout } from "../../../components/patient-profile-layout";
+import { useHospitalCurrency } from "../../../components/context/HospitalCurrencyContext";
 import { withSalutation } from "../../../lib/salutation";
 import { fetchAppointments, fetchFormRows } from "@/lib/api";
 
@@ -15,6 +16,8 @@ type AppointmentRow = {
   appointment_end_time?: string | null;
   department?: string | null;
   doctor?: string | null;
+  consultation_type?: string | null;
+  consultation_fee?: number | string | null;
   status?: string | null;
   reschedule_count?: number | null;
   reschedule_history?: Array<{ fromDate?: string; fromTime?: string; toDate?: string; toTime?: string }> | null;
@@ -41,6 +44,8 @@ type DisplayRow = {
   appointment_end_time: string | null;
   department: string | null;
   doctor: string | null;
+  consultation_type?: string | null;
+  consultation_fee?: number | null;
   status: string;
   displayStatus: string;
   reschedule_count: number | null;
@@ -79,6 +84,12 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
     const time = a.appointment_time ?? null;
     const endTime = a.appointment_end_time ?? null;
     const pname = patientLabel ?? a.patient_name ?? null;
+    const parsedFee =
+      a.consultation_fee !== null && a.consultation_fee !== undefined && a.consultation_fee !== ""
+        ? Number(a.consultation_fee)
+        : null;
+    const feeValue = parsedFee !== null && Number.isFinite(parsedFee) ? parsedFee : null;
+    const consultType = a.consultation_type ?? null;
 
     const currentStatus = a.status || "Scheduled";
 
@@ -91,6 +102,8 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
         appointment_end_time: endTime,
         department: a.department ?? null,
         doctor: a.doctor ?? null,
+        consultation_type: consultType,
+        consultation_fee: feeValue,
         status: "Cancelled",
         displayStatus: "Cancelled",
         reschedule_count: a.reschedule_count ?? null,
@@ -111,6 +124,8 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
             appointment_end_time: null,
             department: a.department ?? null,
             doctor: a.doctor ?? null,
+            consultation_type: consultType,
+            consultation_fee: null,
             status: "Cancelled",
             displayStatus: "Cancelled",
             reschedule_count: null,
@@ -127,6 +142,8 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
         appointment_end_time: endTime,
         department: a.department ?? null,
         doctor: a.doctor ?? null,
+        consultation_type: consultType,
+        consultation_fee: feeValue,
         status: "Rescheduled",
         displayStatus: "Rescheduled",
         reschedule_count: a.reschedule_count ?? null,
@@ -154,6 +171,8 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
         appointment_end_time: endTime,
         department: a.department ?? null,
         doctor: a.doctor ?? null,
+        consultation_type: consultType,
+        consultation_fee: feeValue,
         status: scheduledStatusLabel,
         displayStatus: scheduledStatusLabel,
         reschedule_count: a.reschedule_count ?? null,
@@ -171,6 +190,8 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
         appointment_end_time: endTime,
         department: a.department ?? null,
         doctor: a.transferred_from_doctor,
+        consultation_type: consultType,
+        consultation_fee: null,
         status: "Transferred",
         displayStatus: `Transferred → ${a.doctor}`,
         reschedule_count: null,
@@ -193,6 +214,7 @@ function synthesizeRows(appts: AppointmentRow[], patientLabel: string | null): D
 export default function HospitalPatientAppointmentsPage() {
   const params = useParams();
   const hname = params?.Hname ? decodeURIComponent(params.Hname as string) : null;
+  const { formatCurrency } = useHospitalCurrency();
 
   // Logged-in patient
   const [self, setSelf] = useState<{ phone: string; name: string; gender: string } | null>(null);
@@ -535,6 +557,7 @@ export default function HospitalPatientAppointmentsPage() {
                       <th className="pb-4 pr-6 font-semibold text-gray-500 uppercase tracking-wider text-xs dark:text-gray-400">Time</th>
                       <th className="pb-4 pr-6 font-semibold text-gray-500 uppercase tracking-wider text-xs dark:text-gray-400">Department</th>
                       <th className="pb-4 pr-6 font-semibold text-gray-500 uppercase tracking-wider text-xs dark:text-gray-400">Doctor</th>
+                      <th className="pb-4 pr-6 font-semibold text-gray-500 uppercase tracking-wider text-xs dark:text-gray-400">Fee</th>
                       <th className="pb-4 font-semibold text-gray-500 uppercase tracking-wider text-xs dark:text-gray-400">Status</th>
                     </tr>
                   </thead>
@@ -600,7 +623,17 @@ export default function HospitalPatientAppointmentsPage() {
                             </span>
                           </td>
                           <td className="py-4 pr-6 text-gray-900 font-medium dark:text-white whitespace-nowrap">
-                            {row.doctor || "–"}
+                            <div>{row.doctor || "–"}</div>
+                            {row.consultation_type && (
+                              <div className="text-[11px] font-normal text-gray-500 dark:text-gray-400">
+                                {row.consultation_type}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-4 pr-6 text-gray-800 font-medium dark:text-gray-200 whitespace-nowrap">
+                            {row.consultation_fee !== null && row.consultation_fee !== undefined
+                              ? formatCurrency(row.consultation_fee)
+                              : "–"}
                           </td>
                           <td className="py-4">
                             <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-sm ${badgeClass}`}>

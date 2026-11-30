@@ -32,6 +32,10 @@ type InvoiceRecord = {
   payment_method?: string;
   transaction_id?: string;
   doctor_name?: string;
+  consultation_type?: string;
+  consultation_fee?: string | number;
+  fee_master_id?: number | null;
+  consultation_date?: string;
   details?: string;
   remarks?: string;
   patient_id?: string;
@@ -47,6 +51,10 @@ type PendingConsultation = {
   department: string;
   diagnosis_name?: string;
   consultation_amount?: string | number;
+  consultation_type?: string;
+  consultation_date?: string;
+  fee_master_id?: number | null;
+  pricing_source?: string;
   created_at: string;
   patient_id?: string;
   visit_type?: string;
@@ -248,12 +256,23 @@ type PendingConsultation = {
               ? transactionId || `TXN-${Date.now().toString().slice(-6)}`
               : null,
           doctorName: activeCheckout.doctor,
+          consultationType: activeCheckout.consultation_type || "General Consultation",
+          consultationFee: subtotal,
+          feeMasterId: activeCheckout.fee_master_id ?? null,
+          consultationDate:
+            activeCheckout.consultation_date ||
+            activeCheckout.appointment_date ||
+            undefined,
           remarks: billingRemarks,
           details: {
             doctor: activeCheckout.doctor,
             department: activeCheckout.department,
             diagnosis: activeCheckout.diagnosis_name,
             visitType: "OP",
+            consultationType: activeCheckout.consultation_type || "General Consultation",
+            consultationDate:
+              activeCheckout.consultation_date ||
+              activeCheckout.appointment_date,
             pricingTier: consRateOption,
             originalVisitDate: consFollowUpInfo?.originalVisitDate,
           },
@@ -449,6 +468,8 @@ type PendingConsultation = {
                   <p>Patient Phone: <strong className="text-gray-900 dark:text-white">{activeCheckout.patient_phone || "—"}</strong></p>
                   <p>Patient ID: <strong className="text-gray-900 dark:text-white">{activeCheckout.patient_id || "—"}</strong></p>
                   <p>Doctor Name: {activeCheckout.doctor} ({activeCheckout.department})</p>
+                  <p>Consultation Type: <strong className="text-gray-900 dark:text-white">{activeCheckout.consultation_type || "General Consultation"}</strong></p>
+                  <p>Consultation Date: <strong className="text-gray-900 dark:text-white">{formatDisplayDate(activeCheckout.consultation_date || activeCheckout.appointment_date || activeCheckout.created_at)}</strong></p>
                   <p>Token / Visit ID: {activeCheckout.token_number}</p>
                   {activeCheckout.diagnosis_name && <p>Diagnosis: <strong className="text-brand-600">{activeCheckout.diagnosis_name}</strong></p>}
                 </div>
@@ -550,9 +571,9 @@ type PendingConsultation = {
                       <th className="px-3 py-2 text-left">Doctor</th>
                       <th className="px-3 py-2 text-left">Department</th>
                       <th className="px-3 py-2 text-left">Visit Token</th>
-                      <th className="px-3 py-2 text-left">Type</th>
+                      <th className="px-3 py-2 text-left">Consultation Type</th>
                       <th className="px-3 py-2 text-left">Consultation Fee</th>
-                      <th className="px-3 py-2 text-left">Date & Time</th>
+                      <th className="px-3 py-2 text-left">Date &amp; Time</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 dark:divide-gray-800 bg-white dark:bg-transparent">
@@ -567,9 +588,9 @@ type PendingConsultation = {
                         <td className="px-3 py-2.5 text-gray-700 dark:text-gray-300">{c.doctor}</td>
                         <td className="px-3 py-2.5 text-gray-700 dark:text-gray-300">{c.department}</td>
                         <td className="px-3 py-2.5 text-gray-700 dark:text-gray-300">{c.token_number}</td>
-                        <td className="px-3 py-2.5 text-gray-700 dark:text-gray-300">{c.visit_type === 'walk-in' ? 'OP' : (c.visit_type || 'OP').toUpperCase()}</td>
-                        <td className="px-3 py-2.5 font-bold text-gray-900 dark:text-white">{formatCurrency(Number(c.consultation_amount))}</td>
-                        <td className="px-3 py-2.5 text-slate-500">{formatDisplayDate(c.appointment_date || c.created_at)} {c.appointment_time || ''}</td>
+                        <td className="px-3 py-2.5 text-gray-700 dark:text-gray-300">{c.consultation_type || "General Consultation"}</td>
+                        <td className="px-3 py-2.5 font-bold text-gray-900 dark:text-white">{formatCurrency(Number(c.consultation_amount || 0))}</td>
+                        <td className="px-3 py-2.5 text-slate-500">{formatDisplayDate(c.consultation_date || c.appointment_date || c.created_at)} {c.appointment_time || ''}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -770,6 +791,12 @@ type PendingConsultation = {
                   <div className="text-right">
                     <p>Date: {formatDisplayDate(viewInvoiceModal.created_at, true)}</p>
                     <p>Bill Type: <strong>{viewInvoiceModal.billing_type}</strong></p>
+                    {viewInvoiceModal.consultation_type && (
+                      <p>Consultation: {viewInvoiceModal.consultation_type}</p>
+                    )}
+                    {viewInvoiceModal.consultation_date && (
+                      <p>Consultation Date: {formatDisplayDate(viewInvoiceModal.consultation_date)}</p>
+                    )}
                     {viewInvoiceModal.doctor_name && <p>Doctor: {viewInvoiceModal.doctor_name}</p>}
                   </div>
                 </div>

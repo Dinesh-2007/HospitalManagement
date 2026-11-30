@@ -7,10 +7,18 @@ import { useGeoLocationsByName } from "@/lib/hooks/use-geo-locations";
 import { validateDateOfBirth } from "../../../lib/date-validation";
 import { formatDateTime } from "../../../lib/date-format";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
+import { useHospitalCurrency } from "../../../components/context/HospitalCurrencyContext";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { LiveHospitalClock } from "../../../components/ui/live-hospital-clock";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
-import { fetchFormRowsBatch, fetchVitals, patientSignIn, patientSignUp, performCheckIn } from "@/lib/api";
+import {
+  fetchFormRowsBatch,
+  fetchVitals,
+  patientSignIn,
+  patientSignUp,
+  performCheckIn,
+  resolveConsultationFeeApi,
+} from "@/lib/api";
 import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
 
 const CHECKIN_TOPICS = ["appointments", "vitals"] as const;
@@ -55,6 +63,7 @@ export default function CheckInPage() {
   const router = useRouter();
   const hname = params?.Hname as string;
   const { todayDate, timezone } = useHospitalTimezone();
+  const { formatCurrency } = useHospitalCurrency();
   const [date, setDate] = useState(() => todayDate);
   const [searchQuery, setSearchQuery] = useState("");
   const [rows, setRows] = useState<VitalsRow[]>([]);
@@ -114,8 +123,37 @@ export default function CheckInPage() {
   });
   const [walkInDept, setWalkInDept] = useState("");
   const [walkInDoctor, setWalkInDoctor] = useState("");
+  const [walkInConsultationType, setWalkInConsultationType] = useState("General Consultation");
+  const [walkInResolvedFee, setWalkInResolvedFee] = useState<number | null>(null);
   const [walkInError, setWalkInError] = useState("");
   const [walkInSubmitting, setWalkInSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!hname || !walkInDoctor || !showWalkInModal) {
+        setWalkInResolvedFee(null);
+        return;
+      }
+      resolveConsultationFeeApi(hname, {
+        doctorName: walkInDoctor,
+        consultationType: walkInConsultationType,
+        date,
+      })
+        .then((res) => {
+          if (!cancelled) {
+            setWalkInResolvedFee(res.found ? res.consultationFee : null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setWalkInResolvedFee(null);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hname, walkInDoctor, walkInConsultationType, date, showWalkInModal]);
 
   // Attendant state for scheduled check-in
   const [attendantCheckInRow, setAttendantCheckInRow] = useState<VitalsRow | null>(null);
@@ -282,6 +320,7 @@ export default function CheckInPage() {
         patientPhone: walkInRegForm.mobile,
         department: walkInDept,
         doctor: walkInDoctor,
+        consultationType: walkInConsultationType,
         isWalkIn: true,
         patientId: patientId || internalId,
         appointmentDate: date,
@@ -1191,6 +1230,32 @@ export default function CheckInPage() {
                         Please select a department first to view available doctors.
                       </div>
                     )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Consultation Type</label>
+                      <select
+                        value={walkInConsultationType}
+                        onChange={(e) => setWalkInConsultationType(e.target.value)}
+                        className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
+                      >
+                        <option value="General Consultation">General Consultation</option>
+                        <option value="Follow-up">Follow-up</option>
+                        <option value="Specialist Consultation">Specialist Consultation</option>
+                        <option value="Emergency Consultation">Emergency Consultation</option>
+                        <option value="Walk-in Consultation">Walk-in Consultation</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Applicable Consultation Fee</label>
+                      <div className="flex h-11 items-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm font-bold text-gray-900">
+                        {!walkInDoctor
+                          ? "Select a doctor"
+                          : walkInResolvedFee !== null
+                            ? formatCurrency(walkInResolvedFee)
+                            : "No fee configured for today"}
+                      </div>
+                    </div>
                   </div>
                   <div className="pt-4 border-t border-gray-100">
                     <h4 className="text-sm font-semibold text-gray-800 mb-3">Attendant Information</h4>

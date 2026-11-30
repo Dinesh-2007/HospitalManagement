@@ -37,6 +37,10 @@ export type ConsultationRow = Record<string, unknown> & {
   next_visit_date?: string;
   consultationAmount?: string;
   consultation_amount?: string;
+  consultationType?: string;
+  consultation_type?: string;
+  feeMasterId?: string | number;
+  fee_master_id?: string | number;
   prescriptionData?: string;
   prescription_data?: string;
   patientType?: string;
@@ -87,6 +91,8 @@ export const DEFAULT_FORM_VALUES = {
   attenderSignature: "",
   recordsHandledOverBy: "",
   consultationAmount: "",
+  consultationType: "General Consultation",
+  feeMasterId: "",
   prescriptionData: "",
   prescriptionNotes: "",
   sended: "",

@@ -2,6 +2,7 @@ import { getSafeDbName } from "@/lib/db/pool";
 
 export type RealtimeTopic =
   | "appointments"
+  | "consultation_fees"
   | "vitals"
   | "consultations"
   | "pharmacy"

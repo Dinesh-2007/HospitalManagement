@@ -24,6 +24,7 @@ export const mastersData: NavigationSection[] = [
       { title: "Consultant Doctor", href: "/masters/consultant-doctor-management/consultant-doctor" },
       { title: "Consultant Doctor Schedule", href: "/masters/consultant-doctor-management/consultant-doctor-schedule" },
       { title: "Department Master", href: "/masters/consultant-doctor-management/department-master" },
+      { title: "Consultation Fee Management", href: "/masters/consultant-doctor-management/consultation-fee-management" },
     ],
   },
   {

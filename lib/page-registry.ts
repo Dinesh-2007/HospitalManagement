@@ -24,6 +24,7 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/masters/consultant-doctor-management/consultant-doctor", label: "Consultant Doctor", group: "Masters", subgroup: "Consultant Doctor Management" },
   { key: "/masters/consultant-doctor-management/consultant-doctor-schedule", label: "Consultant Doctor Schedule", group: "Masters", subgroup: "Consultant Doctor Management" },
   { key: "/masters/consultant-doctor-management/department-master", label: "Department Master", group: "Masters", subgroup: "Consultant Doctor Management" },
+  { key: "/masters/consultant-doctor-management/consultation-fee-management", label: "Consultation Fee Management", group: "Masters", subgroup: "Consultant Doctor Management" },
 
   // Masters - Lab Hospital Facility Masters
   { key: "/masters/lab-hospital-facility-masters/lab", label: "Lab", group: "Masters", subgroup: "Lab Hospital Facility Masters" },

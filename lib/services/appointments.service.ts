@@ -14,6 +14,10 @@ import {
 } from "@/lib/api/response";
 import { parsePagination } from "@/lib/validation/parse";
 import { publishTenantEvent } from "@/lib/realtime/event-bus";
+import {
+  normalizeDateStr,
+  resolveConsultationFeeWithClient,
+} from "@/lib/services/consultation-fee.service";
 
 export type AppointmentRecord = {
   appointmentId?: string | number;
@@ -21,6 +25,7 @@ export type AppointmentRecord = {
   appointmentDay?: string;
   department?: string;
   doctor?: string;
+  consultationType?: string;
   patientId?: string;
   patientName?: string;
   patientPhone?: string;
@@ -49,6 +54,10 @@ type AppointmentRow = {
   appointment_day: string | null;
   department: string;
   doctor: string;
+  doctor_id?: number | null;
+  consultation_type?: string | null;
+  consultation_fee?: string | number | null;
+  fee_master_id?: number | null;
   patient_id: string | null;
   patient_name: string;
   patient_phone: string | null;
@@ -136,9 +145,7 @@ function parseDoctorNames(value: string) {
 }
 
 function normalizeDateKey(value: unknown) {
-  const text = String(value ?? "").trim();
-  const match = text.match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : text;
+  return normalizeDateStr(value) || String(value ?? "").trim();
 }
 
 function dayNameForDate(value: string) {
@@ -755,6 +762,8 @@ export async function queryAppointments(
         const appointmentDay = String(body.appointmentDay ?? "").trim();
         const department = String(body.department ?? "").trim();
         const doctor = String(body.doctor ?? "").trim();
+        const consultationType =
+          String(body.consultationType ?? "").trim() || "General Consultation";
         const patientName = String(body.patientName ?? "").trim();
         const patientId = String(body.patientId ?? "").trim();
         const patientPhone = String(body.patientPhone ?? "").trim();
@@ -785,88 +794,105 @@ export async function queryAppointments(
         }
 
         try {
-          const existingSlot = await pool.query(
-            `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
-       WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4
-         AND status IN ${ACTIVE_STATUSES_SQL}
-       LIMIT 1`,
-            [appointmentDate, department, doctor, appointmentTime],
-          );
-          if ((existingSlot.rowCount ?? 0) > 0) {
-            throw new ConflictError("This appointment time is already booked.");
-          }
+          const row = await withTransaction(pool, async (client) => {
+            const existingSlot = await client.query(
+              `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+         WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4
+           AND status IN ${ACTIVE_STATUSES_SQL}
+         LIMIT 1`,
+              [appointmentDate, department, doctor, appointmentTime],
+            );
+            if ((existingSlot.rowCount ?? 0) > 0) {
+              throw new ConflictError("This appointment time is already booked.");
+            }
 
-          const { displayId: appointmentIdDisplay } =
-            await generateAppointmentDisplayId(pool, appointmentDate);
+            const { displayId: appointmentIdDisplay } =
+              await generateAppointmentDisplayId(client, appointmentDate);
 
-          let finalPatientId = patientId || null;
-          if (!finalPatientId) {
-            if (patientPhone) {
-              const phoneMatch = await pool.query<{ patient_id: string | null }>(
-                `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
-           WHERE regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
-              OR regexp_replace(COALESCE(mobile_country_code, '') || COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
-              OR (length(regexp_replace($1, '\\D', '', 'g')) >= 10 AND length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace($1, '\\D', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10))
-           LIMIT 1`,
-                [patientPhone],
-              );
-              if (phoneMatch.rows[0]?.patient_id) {
-                finalPatientId = phoneMatch.rows[0].patient_id;
+            let finalPatientId = patientId || null;
+            if (!finalPatientId) {
+              if (patientPhone) {
+                const phoneMatch = await client.query<{ patient_id: string | null }>(
+                  `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
+             WHERE regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
+                OR regexp_replace(COALESCE(mobile_country_code, '') || COALESCE(mobile, ''), '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g')
+                OR (length(regexp_replace($1, '\\D', '', 'g')) >= 10 AND length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace($1, '\\D', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10))
+             LIMIT 1`,
+                  [patientPhone],
+                );
+                if (phoneMatch.rows[0]?.patient_id) {
+                  finalPatientId = phoneMatch.rows[0].patient_id;
+                }
+              }
+              if (!finalPatientId && patientName) {
+                const nameMatch = await client.query<{ patient_id: string | null }>(
+                  `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
+             WHERE LOWER(TRIM(patient_name)) = LOWER(TRIM($1))
+                OR LOWER(TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))) = LOWER(TRIM($1))
+             LIMIT 1`,
+                  [patientName],
+                );
+                if (nameMatch.rows[0]?.patient_id) {
+                  finalPatientId = nameMatch.rows[0].patient_id;
+                }
               }
             }
-            if (!finalPatientId && patientName) {
-              const nameMatch = await pool.query<{ patient_id: string | null }>(
-                `SELECT patient_id FROM ${quoteIdentifier(PATIENT_TABLE)}
-           WHERE LOWER(TRIM(patient_name)) = LOWER(TRIM($1))
-              OR LOWER(TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))) = LOWER(TRIM($1))
-           LIMIT 1`,
-                [patientName],
-              );
-              if (nameMatch.rows[0]?.patient_id) {
-                finalPatientId = nameMatch.rows[0].patient_id;
-              }
-            }
-          }
 
-          const inserted = await pool.query<AppointmentRow>(
-            `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (
-         appointment_date, appointment_day, department, doctor, patient_name, patient_id,
-         patient_phone, appointment_time, appointment_end_time, time_slot_minutes, patient_type, reason,
-         appointment_id_display
-       )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-       RETURNING *`,
-            [
+            // Resolve consultation fee dynamically using effective-date pricing engine
+            const resolvedFee = await resolveConsultationFeeWithClient(client, {
+              doctorName: doctor,
+              consultationType,
+              consultationDate: appointmentDate,
+            });
+
+            const inserted = await client.query<AppointmentRow>(
+              `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (
+           appointment_date, appointment_day, department, doctor, doctor_id,
+           consultation_type, consultation_fee, fee_master_id,
+           patient_name, patient_id, patient_phone, appointment_time,
+           appointment_end_time, time_slot_minutes, patient_type, reason,
+           appointment_id_display
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         RETURNING *`,
+              [
+                appointmentDate,
+                appointmentDay || null,
+                department,
+                doctor,
+                resolvedFee.doctorId,
+                consultationType,
+                resolvedFee.found ? resolvedFee.consultationFee : null,
+                resolvedFee.feeMasterId,
+                patientName,
+                finalPatientId || null,
+                patientPhone || null,
+                appointmentTime,
+                appointmentEndTime || null,
+                Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
+                  ? timeSlotMinutes
+                  : null,
+                "scheduled",
+                reason || null,
+                appointmentIdDisplay,
+              ],
+            );
+
+            const insertedRow = inserted.rows[0];
+            await insertAudit(client, {
+              appointmentId: insertedRow.id,
+              patientId: insertedRow.patient_id,
+              patientName: insertedRow.patient_name,
+              patientPhone: insertedRow.patient_phone,
+              action: "Scheduled",
+              newDoctor: insertedRow.doctor,
               appointmentDate,
-              appointmentDay || null,
-              department,
-              doctor,
-              patientName,
-              finalPatientId || null,
-              patientPhone || null,
-              appointmentTime,
-              appointmentEndTime || null,
-              Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
-                ? timeSlotMinutes
-                : null,
-              "scheduled",
-              reason || null,
-              appointmentIdDisplay,
-            ],
-          );
+              newStartTime: appointmentTime,
+              newEndTime: appointmentEndTime || null,
+              remarks: reason || null,
+            });
 
-          const row = inserted.rows[0];
-          await insertAudit(pool, {
-            appointmentId: row.id,
-            patientId: row.patient_id,
-            patientName: row.patient_name,
-            patientPhone: row.patient_phone,
-            action: "Scheduled",
-            newDoctor: row.doctor,
-            appointmentDate,
-            newStartTime: appointmentTime,
-            newEndTime: appointmentEndTime || null,
-            remarks: reason || null,
+            return insertedRow;
           });
 
           publishTenantEvent(hname, "appointments");
@@ -955,9 +981,22 @@ export async function queryAppointments(
             );
           }
 
+          const resolvedTransferFee = await resolveConsultationFeeWithClient(
+            client,
+            {
+              doctorName: transferToDoctor,
+              consultationType:
+                current.consultation_type || "General Consultation",
+              consultationDate: normalizeDateKey(current.appointment_date),
+            },
+          );
+
           const updated = await client.query<AppointmentRow>(
             `UPDATE ${quoteIdentifier(TABLE_NAME)}
        SET doctor = $2,
+           doctor_id = COALESCE($9, doctor_id),
+           consultation_fee = COALESCE($10, consultation_fee),
+           fee_master_id = COALESCE($11, fee_master_id),
            appointment_time = $3::time,
            appointment_end_time = $4::time,
            time_slot_minutes = $5,
@@ -979,6 +1018,11 @@ export async function queryAppointments(
               current.doctor,
               transferredByName || null,
               transferredByUsername || null,
+              resolvedTransferFee.doctorId,
+              resolvedTransferFee.found
+                ? resolvedTransferFee.consultationFee
+                : null,
+              resolvedTransferFee.feeMasterId,
             ],
           );
           const row = updated.rows[0];
@@ -1141,7 +1185,10 @@ export async function queryAppointments(
           normalizeTime(String(currentRow.appointment_time ?? "")) !==
           appointmentTime ||
           String(currentRow.department ?? "").trim() !== department ||
-          String(currentRow.doctor ?? "").trim() !== doctor;
+          String(currentRow.doctor ?? "").trim() !== doctor ||
+          (body.consultationType &&
+            String(currentRow.consultation_type ?? "General Consultation").trim() !==
+              String(body.consultationType).trim());
         if (!hasScheduleChanged) {
           return currentRow;
         }
@@ -1149,51 +1196,82 @@ export async function queryAppointments(
           throw new ConflictError("Appointment can be rescheduled only 3 times.");
         }
 
-        try {
-          const existingSlot = await pool.query(
-            `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
-       WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4::time AND id <> $5
-         AND status IN ${ACTIVE_STATUSES_SQL}
-       LIMIT 1`,
-            [appointmentDate, department, doctor, appointmentTime, appointmentId],
-          );
-          if ((existingSlot.rowCount ?? 0) > 0) {
-            throw new ConflictError("This appointment time is already booked.");
-          }
+        const consultationType =
+          String(body.consultationType ?? "").trim() ||
+          currentRow.consultation_type ||
+          "General Consultation";
 
-          const updated = await pool.query(
-            `UPDATE ${quoteIdentifier(TABLE_NAME)}
-       SET appointment_date = $1::date, appointment_day = $2, department = $3, doctor = $4,
-           patient_name = $5, patient_id = $6, patient_phone = $7, appointment_time = $8::time,
-           appointment_end_time = $9::time, time_slot_minutes = $10, patient_type = 'scheduled',
-           reason = $11, status = 'Rescheduled', cancelled_by_role = NULL, cancelled_by_name = NULL,
-           cancelled_by_username = NULL, cancelled_reason = NULL, cancelled_at = NULL,
-           transferred_from_doctor = NULL, transferred_to_doctor = NULL, transferred_by_name = NULL,
-           transferred_by_username = NULL, transferred_at = NULL,
-           reschedule_history = COALESCE(reschedule_history, '[]'::jsonb) || jsonb_build_array(
-             jsonb_build_object('fromDate', appointment_date::text, 'fromTime', appointment_time::text, 'toDate', $1::text, 'toTime', $8::text, 'updatedAt', NOW())
-           ),
-           reschedule_count = reschedule_count + 1, updated_at = NOW()
-       WHERE id = $12
-       RETURNING *`,
-            [
-              appointmentDate,
-              appointmentDay || null,
-              department,
-              doctor,
-              patientName,
-              patientId || null,
-              patientPhone || null,
-              appointmentTime,
-              appointmentEndTime || null,
-              Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
-                ? timeSlotMinutes
-                : null,
-              reason || null,
-              appointmentId,
-            ],
-          );
-          const updatedRow = updated.rows[0];
+        try {
+          const updatedRow = await withTransaction(pool, async (client) => {
+            const existingSlot = await client.query(
+              `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+         WHERE appointment_date = $1 AND department = $2 AND doctor = $3 AND appointment_time = $4::time AND id <> $5
+           AND status IN ${ACTIVE_STATUSES_SQL}
+         LIMIT 1`,
+              [appointmentDate, department, doctor, appointmentTime, appointmentId],
+            );
+            if ((existingSlot.rowCount ?? 0) > 0) {
+              throw new ConflictError("This appointment time is already booked.");
+            }
+
+            // Re-resolve consultation fee for rescheduled date/doctor/type (unless already billed)
+            const billedCheck = await client.query(
+              `SELECT id FROM billing_invoice WHERE token_number = $1 AND billing_type = 'Consultation' LIMIT 1`,
+              [String(appointmentId)],
+            ).catch(() => ({ rowCount: 0 }));
+
+            const isBilled = (billedCheck.rowCount ?? 0) > 0;
+            const resolvedFee = isBilled
+              ? null
+              : await resolveConsultationFeeWithClient(client, {
+                  doctorName: doctor,
+                  consultationType,
+                  consultationDate: appointmentDate,
+                });
+
+            const updated = await client.query<AppointmentRow>(
+              `UPDATE ${quoteIdentifier(TABLE_NAME)}
+         SET appointment_date = $1::date, appointment_day = $2, department = $3, doctor = $4,
+             patient_name = $5, patient_id = $6, patient_phone = $7, appointment_time = $8::time,
+             appointment_end_time = $9::time, time_slot_minutes = $10, patient_type = 'scheduled',
+             reason = $11, status = 'Rescheduled', cancelled_by_role = NULL, cancelled_by_name = NULL,
+             cancelled_by_username = NULL, cancelled_reason = NULL, cancelled_at = NULL,
+             transferred_from_doctor = NULL, transferred_to_doctor = NULL, transferred_by_name = NULL,
+             transferred_by_username = NULL, transferred_at = NULL,
+             doctor_id = COALESCE($13, doctor_id),
+             consultation_type = COALESCE($14, consultation_type),
+             consultation_fee = CASE WHEN $17 THEN consultation_fee ELSE $15 END,
+             fee_master_id = CASE WHEN $17 THEN fee_master_id ELSE $16 END,
+             reschedule_history = COALESCE(reschedule_history, '[]'::jsonb) || jsonb_build_array(
+               jsonb_build_object('fromDate', appointment_date::text, 'fromTime', appointment_time::text, 'toDate', $1::text, 'toTime', $8::text, 'updatedAt', NOW())
+             ),
+             reschedule_count = reschedule_count + 1, updated_at = NOW()
+         WHERE id = $12
+         RETURNING *`,
+              [
+                appointmentDate,
+                appointmentDay || null,
+                department,
+                doctor,
+                patientName,
+                patientId || null,
+                patientPhone || null,
+                appointmentTime,
+                appointmentEndTime || null,
+                Number.isFinite(timeSlotMinutes) && timeSlotMinutes > 0
+                  ? timeSlotMinutes
+                  : null,
+                reason || null,
+                appointmentId,
+                resolvedFee?.doctorId ?? null,
+                isBilled ? null : consultationType,
+                resolvedFee?.found ? resolvedFee.consultationFee : null,
+                resolvedFee?.feeMasterId ?? null,
+                isBilled,
+              ],
+            );
+            return updated.rows[0];
+          });
           publishTenantEvent(hname, "appointments");
           return updatedRow;
         } catch (error) {

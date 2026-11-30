@@ -35,7 +35,11 @@ export async function ensureBillingSchema(pool: Pool | PoolClient): Promise<void
     ALTER TABLE ${INVOICE}
       ADD COLUMN IF NOT EXISTS registration_fee NUMERIC DEFAULT 0,
       ADD COLUMN IF NOT EXISTS remarks TEXT,
-      ADD COLUMN IF NOT EXISTS patient_id TEXT
+      ADD COLUMN IF NOT EXISTS patient_id TEXT,
+      ADD COLUMN IF NOT EXISTS consultation_type TEXT,
+      ADD COLUMN IF NOT EXISTS consultation_fee NUMERIC(12, 2),
+      ADD COLUMN IF NOT EXISTS fee_master_id BIGINT,
+      ADD COLUMN IF NOT EXISTS consultation_date DATE
   `);
 
   await Promise.all([
@@ -44,7 +48,13 @@ export async function ensureBillingSchema(pool: Pool | PoolClient): Promise<void
       .query(`ALTER TABLE ${DISPENSING} ADD COLUMN IF NOT EXISTS patient_phone TEXT`)
       .catch(() => {}),
     pool
-      .query(`ALTER TABLE ${CONSULTATION} ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled'`)
+      .query(
+        `ALTER TABLE ${CONSULTATION}
+           ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled',
+           ADD COLUMN IF NOT EXISTS consultation_type TEXT,
+           ADD COLUMN IF NOT EXISTS consultation_amount TEXT,
+           ADD COLUMN IF NOT EXISTS fee_master_id BIGINT`,
+      )
       .catch(() => {}),
     pool.query(
       `CREATE INDEX IF NOT EXISTS idx_billing_invoice_created ON ${INVOICE} (created_at DESC)`,

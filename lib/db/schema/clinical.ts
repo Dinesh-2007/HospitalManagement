@@ -173,7 +173,9 @@ export async function ensureClinicalSchema(pool: Pool | PoolClient): Promise<voi
       ALTER TABLE ${CONSULTATION}
         ADD COLUMN IF NOT EXISTS rno TEXT,
         ADD COLUMN IF NOT EXISTS care_plans JSONB,
-        ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled'
+        ADD COLUMN IF NOT EXISTS billing_status TEXT DEFAULT 'Unbilled',
+        ADD COLUMN IF NOT EXISTS consultation_type TEXT,
+        ADD COLUMN IF NOT EXISTS fee_master_id BIGINT
     `);
     await Promise.all([
       pool.query(

@@ -76,6 +76,10 @@ export const billingCreateSchema = z
     paymentMethod: optionalString,
     transactionId: optionalString,
     doctorName: optionalString,
+    consultationType: optionalString,
+    consultationFee: z.coerce.number().optional(),
+    feeMasterId: nullablePositiveInt,
+    consultationDate: optionalString,
     details: z.unknown().optional(),
     remarks: optionalString,
     patientId: optionalString,
@@ -98,6 +102,7 @@ export const checkInSchema = z
     department: optionalString,
     doctor: optionalString,
     patientId: optionalString,
+    consultationType: optionalString,
     isWalkIn: z.boolean().optional(),
     appointmentId: optionalId,
     appointmentDate: optionalString,
@@ -199,6 +204,7 @@ export const appointmentCreateSchema = z
     appointmentDay: optionalString,
     department: optionalString,
     doctor: optionalString,
+    consultationType: optionalString,
     patientId: optionalString,
     patientName: optionalString,
     patientPhone: optionalString,
@@ -227,6 +233,7 @@ export const appointmentUpdateSchema = z
     appointmentDay: optionalString,
     department: optionalString,
     doctor: optionalString,
+    consultationType: optionalString,
     patientId: optionalString,
     patientName: optionalString,
     patientPhone: optionalString,
@@ -405,5 +412,31 @@ export const superAdminChangePasswordSchema = z
 export const superAdminDeleteSchema = z
   .object({
     id: positiveInt,
+  })
+  .loose();
+
+export const consultationFeeCreateSchema = z
+  .object({
+    doctorId: positiveInt,
+    consultationType: nonEmptyString("Consultation type"),
+    consultationFee: z.coerce
+      .number()
+      .positive("Consultation fee must be greater than zero."),
+    activeFrom: nonEmptyString("Active From date"),
+    inactiveFrom: z.string().trim().nullable().optional(),
+    status: z.enum(["Active", "Inactive"]).optional(),
+    remarks: optionalNullableString,
+    supersedeOpenEnded: z.boolean().optional(),
+  })
+  .loose();
+
+export const consultationFeeUpdateSchema = consultationFeeCreateSchema.extend({
+  id: positiveInt,
+});
+
+export const consultationFeePatchSchema = z
+  .object({
+    id: positiveInt,
+    status: z.enum(["Active", "Inactive"]),
   })
   .loose();

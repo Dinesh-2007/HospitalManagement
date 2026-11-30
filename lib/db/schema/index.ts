@@ -9,11 +9,12 @@ import { ensureClinicalSchema } from "@/lib/db/schema/clinical";
 import { ensurePharmacySchema } from "@/lib/db/schema/pharmacy";
 import { ensureBillingSchema } from "@/lib/db/schema/billing";
 import { ensureInfrastructureSchema } from "@/lib/db/schema/infrastructure";
+import { ensureConsultationFeeSchema } from "@/lib/db/schema/consultation-fee";
 
 export { ensureDynamicMasterTable, type DynamicFormField } from "@/lib/db/schema/masters";
 
 export const CURRENT_MAIN_SCHEMA_VERSION = 1;
-export const CURRENT_TENANT_SCHEMA_VERSION = 1;
+export const CURRENT_TENANT_SCHEMA_VERSION = 2;
 
 declare global {
   var __hsmsMainSchemaPromise: Promise<void> | undefined;
@@ -126,6 +127,7 @@ export async function ensureTenantSchema(
       await ensurePharmacySchema(client);
       await ensureBillingSchema(client);
       await ensureInfrastructureSchema(client);
+      await ensureConsultationFeeSchema(client);
       await writeSchemaVersion(client, CURRENT_TENANT_SCHEMA_VERSION);
     } finally {
       client.release();

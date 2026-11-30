@@ -28,6 +28,7 @@ import {
 } from "./types";
 import { getCurrentUser, getCurrentUserRole } from "../../actions/user";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
+import { useHospitalCurrency } from "../../../components/context/HospitalCurrencyContext";
 import {
   createFormRow,
   fetchAppointments,
@@ -36,6 +37,7 @@ import {
   fetchVitals,
   type FormFieldPayload,
   lookupIcdCode,
+  resolveConsultationFeeApi,
   searchIcd11,
   updateAppointment,
   updateFormRow,
@@ -65,6 +67,7 @@ export default function DoctorConsultationPage() {
 
   // Hospital-timezone-aware "today" — fixes UTC vs local date mismatch
   const { todayDate: todayDateFromCtx } = useHospitalTimezone();
+  const { formatCurrency } = useHospitalCurrency();
   // Use a ref so loadData (which is called in a useEffect) always reads the latest value
   const todayDateRef = useRef(todayDateFromCtx);
   useEffect(() => { todayDateRef.current = todayDateFromCtx; }, [todayDateFromCtx]);
@@ -334,7 +337,17 @@ const handleVitalsClick = (row: VitalsRow) => {
   setDetailTab("Patient Details");
   setEditingRecordId(null);
   setPatientType("OP");
-  setFormValues({ ...DEFAULT_FORM_VALUES, tokenNumber: text(row, ["appointment_id"]), patientDetails: patientName(row) });
+  const initialConsType = text(row, ["consultation_type"]) || "General Consultation";
+  const initialFee = text(row, ["consultation_fee"]);
+  const initialFeeMasterId = text(row, ["fee_master_id"]);
+  setFormValues({
+    ...DEFAULT_FORM_VALUES,
+    tokenNumber: text(row, ["appointment_id"]),
+    patientDetails: patientName(row),
+    consultationType: initialConsType,
+    consultationAmount: initialFee,
+    feeMasterId: initialFeeMasterId,
+  });
   setErrorMessage("");
   setSuccessMessage("");
   // Auto-select doctor for patient in admin side
@@ -396,6 +409,8 @@ const handleConsultationClick = (row: ConsultationRow) => {
     attenderSignature: text(row, ["attenderSignature", "attender_signature"]) || "",
     recordsHandledOverBy: text(row, ["recordsHandledOverBy", "records_handed_over_by"]) || "",
     consultationAmount: text(row, ["consultationAmount", "consultation_amount"]),
+    consultationType: text(row, ["consultationType", "consultation_type"]) || "General Consultation",
+    feeMasterId: text(row, ["feeMasterId", "fee_master_id"]),
     prescriptionData: text(row, ["prescriptionData", "prescription_data"]),
     prescriptionNotes: text(row, ["prescriptionNotes", "prescription_notes"]) || "",
     sended: text(row, ["sended"]),
@@ -509,6 +524,47 @@ const goToNextTab = () => {
   if (idx < DETAIL_TABS.length - 1) setDetailTab(DETAIL_TABS[idx + 1]);
 };
 
+// Dynamically resolve consultation fee based on doctor, consultation type, and actual consultation date
+useEffect(() => {
+  if (!hname || !selectedPatientRow || queueTab === "Completed") return;
+  const effectiveDoctor = selectedDoctor || text(selectedPatientRow, ["doctor"]);
+  if (!effectiveDoctor) return;
+  const effectiveDate =
+    text(selectedPatientRow, ["appointment_date"]).slice(0, 10) ||
+    todayDateFromCtx;
+  const consType = formValues.consultationType || "General Consultation";
+
+  let cancelled = false;
+  resolveConsultationFeeApi(hname, {
+    doctorName: effectiveDoctor,
+    consultationType: consType,
+    date: effectiveDate,
+  })
+    .then((res) => {
+      if (cancelled) return;
+      if (res.found && res.consultationFee !== null) {
+        setFormValues((prev) => ({
+          ...prev,
+          consultationAmount: String(res.consultationFee),
+          feeMasterId: res.feeMasterId ? String(res.feeMasterId) : "",
+        }));
+      }
+    })
+    .catch(() => {
+      // retain existing amount on lookup failure
+    });
+  return () => {
+    cancelled = true;
+  };
+}, [
+  hname,
+  selectedPatientRow,
+  selectedDoctor,
+  formValues.consultationType,
+  todayDateFromCtx,
+  queueTab,
+]);
+
 const saveForm = async (status: "Draft" | "Completed", isSended?: boolean) => {
   setSubmittingAction(status);
   setErrorMessage("");
@@ -519,7 +575,14 @@ const saveForm = async (status: "Draft" | "Completed", isSended?: boolean) => {
       .filter((k) => !["tokenNumber", "patientDetails", "sended"].includes(k))
       .map((k): FormFieldPayload => ({
         id: k,
-        type: k === "carePlans" ? "multiselect" : k === "nextVisitDate" ? "date" : "text",
+        type:
+          k === "carePlans"
+            ? "multiselect"
+            : k === "nextVisitDate"
+              ? "date"
+              : k === "feeMasterId"
+                ? "number"
+                : "text",
       }))
       .concat([
         { id: "status", type: "text" },
@@ -976,6 +1039,35 @@ return (
                   <h3 className="mb-5 text-lg font-semibold text-gray-800 dark:text-gray-100 border-b border-gray-100 pb-3 dark:border-gray-800">
                     1. Clinical Assessment
                   </h3>
+                  <div className="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4 rounded-xl border border-brand-100 bg-brand-50/40 p-4 dark:border-brand-900/40 dark:bg-brand-950/20">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400">
+                        Consultation Type
+                      </label>
+                      <select
+                        disabled={queueTab === "Completed"}
+                        value={formValues.consultationType || "General Consultation"}
+                        onChange={(e) => updateFormValue("consultationType", e.target.value)}
+                        className="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-brand-500 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                      >
+                        <option value="General Consultation">General Consultation</option>
+                        <option value="Follow-up">Follow-up</option>
+                        <option value="Specialist Consultation">Specialist Consultation</option>
+                        <option value="Emergency Consultation">Emergency Consultation</option>
+                        <option value="Walk-in Consultation">Walk-in Consultation</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400">
+                        Applicable Consultation Fee ({text(selectedPatientRow, ["appointment_date"]).slice(0, 10) || todayDateFromCtx})
+                      </label>
+                      <div className="flex h-10 items-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-bold text-brand-700 dark:border-gray-700 dark:bg-gray-900 dark:text-brand-300">
+                        {formValues.consultationAmount && Number(formValues.consultationAmount) > 0
+                          ? formatCurrency(Number(formValues.consultationAmount))
+                          : "No tariff configured"}
+                      </div>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="md:col-span-2">
                       <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-400">Present Illness</label>

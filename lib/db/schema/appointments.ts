@@ -76,6 +76,10 @@ export async function ensureAppointmentsSchema(
     ["attendant_phone", "TEXT"],
     ["attendant_gender", "TEXT"],
     ["attendant_relation", "TEXT"],
+    ["doctor_id", "BIGINT"],
+    ["consultation_type", "TEXT NOT NULL DEFAULT 'General Consultation'"],
+    ["consultation_fee", "NUMERIC(12, 2)"],
+    ["fee_master_id", "BIGINT"],
   ];
 
   const alterClauses = columns

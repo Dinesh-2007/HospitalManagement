@@ -5,7 +5,22 @@ import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { PatientProfileLayout } from "../../../../components/patient-profile-layout";
 import { CalenderIcon } from "../../../../components/icons";
 import { tableNameFromCardTitle } from "../../../../lib/master-form-table";
-import { apiRequest, cancelAppointment as cancelAppointmentApi, createAppointment, tenantApiUrl, updateAppointment } from "@/lib/api";
+import { useHospitalCurrency } from "../../../../components/context/HospitalCurrencyContext";
+import {
+  apiRequest,
+  cancelAppointment as cancelAppointmentApi,
+  createAppointment,
+  resolveConsultationFeeApi,
+  tenantApiUrl,
+  updateAppointment,
+} from "@/lib/api";
+
+const CONSULTATION_TYPES = [
+  "General Consultation",
+  "Follow-up",
+  "Specialist Consultation",
+  "Emergency Consultation",
+];
 
 
 type RawRow = Record<string, unknown>;
@@ -283,6 +298,10 @@ export default function AppointmentCalendarPage() {
   const [selectedStep, setSelectedStep] = useState<number | null>(null);
   const [selectedHour, setSelectedHour] = useState<Slot | null>(null);
   const [selectedSlot, setSelectedSlot] = useState("");
+  const [consultationType, setConsultationType] = useState("General Consultation");
+  const [resolvedFee, setResolvedFee] = useState<number | null>(null);
+  const [isLoadingFee, setIsLoadingFee] = useState(false);
+  const { formatCurrency } = useHospitalCurrency();
   const [scheduleRows, setScheduleRows] = useState<ScheduleRow[]>([]);
   const [appointmentRows, setAppointmentRows] = useState<AppointmentRow[]>([]);
   const [patientAppointments, setPatientAppointments] = useState<AppointmentRow[]>([]);
@@ -298,6 +317,8 @@ export default function AppointmentCalendarPage() {
     department: string;
     date: string;
     slot: string;
+    consultationType?: string;
+    consultationFee?: number | null;
   } | null>(null);
   const [cancelSuccessData, setCancelSuccessData] = useState<{
     appointmentNumber?: string;
@@ -420,6 +441,38 @@ export default function AppointmentCalendarPage() {
   }, [scheduleRows, weekDaysList]);
 
   const effectiveSelectedDate = selectedDate ?? firstAvailableDate;
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!hname || !doctor || !effectiveSelectedDate) {
+        setResolvedFee(null);
+        setIsLoadingFee(false);
+        return;
+      }
+      setIsLoadingFee(true);
+      resolveConsultationFeeApi(hname, {
+        doctorName: doctor,
+        consultationType,
+        date: toKey(effectiveSelectedDate),
+      })
+        .then((res) => {
+          if (!cancelled) {
+            setResolvedFee(res.found ? res.consultationFee : null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setResolvedFee(null);
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingFee(false);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hname, doctor, consultationType, effectiveSelectedDate]);
   const scheduleSlotMinutes = useMemo(() => {
     // Accept any positive integer from the schedule — not just 10 or 20
     const values = selectedDaySchedules
@@ -567,6 +620,7 @@ export default function AppointmentCalendarPage() {
       appointmentDay: weekDayNames[effectiveSelectedDate.getDay()],
       department,
       doctor,
+      consultationType,
       patientId: String(patient.id ?? ""),
       patientName: patient.patient_name ?? "",
       patientPhone: patient.mobile ?? "",
@@ -582,6 +636,12 @@ export default function AppointmentCalendarPage() {
       (patientAppointment?.appointment_id_display ? String(patientAppointment.appointment_id_display) : "") ||
       (data.row?.id ? `APT-${data.row.id}` : "");
 
+    const bookedFeeRaw = data.row?.consultation_fee;
+    const bookedFee =
+      bookedFeeRaw !== null && bookedFeeRaw !== undefined && Number.isFinite(Number(bookedFeeRaw))
+        ? Number(bookedFeeRaw)
+        : resolvedFee;
+
     setSuccessData({
       type: isReschedule ? "reschedule" : "book",
       appointmentNumber: apptNumber,
@@ -589,6 +649,8 @@ export default function AppointmentCalendarPage() {
       department,
       date: toKey(effectiveSelectedDate),
       slot: formatTimeRange(selectedSlot, addMinutes(selectedSlot, activeStep)),
+      consultationType: data.row?.consultation_type ? String(data.row.consultation_type) : consultationType,
+      consultationFee: bookedFee,
     });
 
     setIsRescheduling(false);
@@ -899,7 +961,7 @@ export default function AppointmentCalendarPage() {
                         Selected Slot Details
                       </div>
                       <div className="p-4 bg-white/50">
-                        <div className="grid grid-cols-2 gap-4 text-sm">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Date</p>
                             <p className="mt-1 font-medium text-gray-800">{effectiveSelectedDate ? formatDay(effectiveSelectedDate) : "Not selected"}</p>
@@ -907,6 +969,25 @@ export default function AppointmentCalendarPage() {
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Slot Time</p>
                             <p className="mt-1 font-medium text-gray-800">{selectedSlot ? formatTimeRange(selectedSlot, addMinutes(selectedSlot, activeStep)) : "Not selected"}</p>
+                          </div>
+                          <div>
+                            <label htmlFor="bookingConsType" className="text-xs font-semibold uppercase tracking-wide text-gray-400 block">Consultation Type</label>
+                            <select
+                              id="bookingConsType"
+                              value={consultationType}
+                              onChange={(e) => setConsultationType(e.target.value)}
+                              className="mt-1 h-9 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-xs font-medium text-gray-800 focus:border-brand-500"
+                            >
+                              {CONSULTATION_TYPES.map((t) => (
+                                <option key={t} value={t}>{t}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Consultation Fee</p>
+                            <p className="mt-1 font-bold text-brand-700">
+                              {isLoadingFee ? "Calculating..." : resolvedFee !== null ? formatCurrency(resolvedFee) : "As per hospital tariff"}
+                            </p>
                           </div>
                         </div>
                       </div>
@@ -1008,6 +1089,18 @@ export default function AppointmentCalendarPage() {
                 <span className="text-gray-500">Slot</span>
                 <span className="font-semibold text-brand-600 dark:text-brand-400">{successData.slot}</span>
               </div>
+              {successData.consultationType && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-500">Type</span>
+                  <span className="font-semibold text-gray-900 dark:text-white">{successData.consultationType}</span>
+                </div>
+              )}
+              {successData.consultationFee !== null && successData.consultationFee !== undefined && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-500">Consultation Fee</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{formatCurrency(successData.consultationFee)}</span>
+                </div>
+              )}
             </div>
 
             <button
@@ -1210,6 +1303,16 @@ export default function AppointmentCalendarPage() {
                   <span className="text-brand-600 dark:text-brand-400 font-medium font-semibold uppercase tracking-wider text-[10px]">Slot</span>
                   <span className="font-bold text-brand-700 dark:text-brand-300">{selectedSlot ? formatTimeRange(selectedSlot, addMinutes(selectedSlot, activeStep)) : "-"}</span>
                 </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-brand-600 dark:text-brand-400 font-medium font-semibold uppercase tracking-wider text-[10px]">Type</span>
+                  <span className="font-bold text-gray-900 dark:text-white">{consultationType}</span>
+                </div>
+                {resolvedFee !== null && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-brand-600 dark:text-brand-400 font-medium font-semibold uppercase tracking-wider text-[10px]">Fee</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-300">{formatCurrency(resolvedFee)}</span>
+                  </div>
+                )}
               </div>
             )}
 
