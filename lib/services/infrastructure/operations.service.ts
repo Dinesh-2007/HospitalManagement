@@ -441,11 +441,63 @@ export async function handleOperationsAction(
         String(patientId),
       );
 
-      const billTotals = await client.query<{ grand_total: string }>(
-        `SELECT COALESCE(SUM(total_amount), 0) AS grand_total FROM bed_billing_line WHERE patient_id = $1 AND status = 'Closed'`,
+      const closedLinesRes = await client.query<{
+        id: number;
+        bed_name: string | null;
+        room_name: string | null;
+        ward_name: string | null;
+        rate_per_day: string | number;
+        start_at: string;
+        end_at: string | null;
+        days_count: number | null;
+        total_amount: string | number | null;
+      }>(
+        `SELECT id, bed_name, room_name, ward_name, rate_per_day, start_at, end_at, days_count, total_amount
+         FROM bed_billing_line
+         WHERE patient_id = $1 AND status = 'Closed' AND admission_ref IS NULL
+         ORDER BY start_at ASC`,
         [patientId],
       );
-      const grandTotal = Number(billTotals.rows[0]?.grand_total ?? 0);
+      const billingLines = closedLinesRes.rows.map((line) => ({
+        id: line.id,
+        bedName: line.bed_name,
+        roomName: line.room_name,
+        wardName: line.ward_name,
+        ratePerDay: Number(line.rate_per_day ?? 0),
+        startAt: line.start_at,
+        endAt: line.end_at,
+        daysCount: Number(line.days_count ?? 1),
+        totalAmount: Number(line.total_amount ?? 0),
+      }));
+      const grandTotal =
+        Math.round(
+          (billingLines.reduce((acc, l) => acc + l.totalAmount, 0) +
+            Number.EPSILON) *
+            100,
+        ) / 100;
+
+      // Resolve patient phone from registration or appointments for complete invoice records
+      let patientPhone: string | null = null;
+      if (await tableExists(client, "patient_registration")) {
+        const prRes = await client.query<{ phone?: string | null; mobile?: string | null }>(
+          `SELECT * FROM patient_registration WHERE patient_id = $1 LIMIT 1`,
+          [patientId],
+        );
+        const pr = prRes.rows[0] as Record<string, unknown> | undefined;
+        patientPhone =
+          String(
+            pr?.phone ?? pr?.phone_number ?? pr?.mobile ?? pr?.contact_number ?? "",
+          ).trim() || null;
+      }
+      if (!patientPhone && (await tableExists(client, "appointments"))) {
+        const apptRes = await client.query<{ patient_phone: string | null }>(
+          `SELECT patient_phone FROM appointments
+           WHERE patient_id = $1 AND patient_phone IS NOT NULL AND patient_phone <> ''
+           ORDER BY created_at DESC LIMIT 1`,
+          [patientId],
+        );
+        patientPhone = apptRes.rows[0]?.patient_phone || null;
+      }
 
       const today = getDateCompactInTimezone(tz.timezone);
       const seqRes = await client.query<{ seq: string }>(
@@ -456,23 +508,29 @@ export async function handleOperationsAction(
 
       await client.query(
         `INSERT INTO billing_invoice
-           (invoice_number, patient_name, token_number, billing_type, subtotal, payable_amount,
+           (invoice_number, patient_name, patient_phone, token_number, billing_type,
+            subtotal, registration_fee, tax_amount, discount_amount, payable_amount,
             payment_status, doctor_name, details, remarks, patient_id)
-         VALUES ($1, $2, $3, $4, $5, $6, 'Pending', NULL, $7, $8, $9)`,
+         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 0, $7, 'Pending', NULL, $8, $9, $10)`,
         [
           invoiceNumber,
           bed.patient_name,
+          patientPhone,
           patientId,
-          "IP Admission",
+          "Discharge",
           grandTotal,
           grandTotal,
           JSON.stringify({
             bedAmount,
             grandTotal,
             bedName: bed.description || bed.bed_number,
-            ward: bed.ward_name,
+            roomName: bed.room_name,
+            wardName: bed.ward_name,
+            dischargeReason,
+            dischargedAt: new Date().toISOString(),
+            billingLines,
           }),
-          dischargeNotes || null,
+          dischargeNotes || dischargeReason || null,
           patientId,
         ],
       );

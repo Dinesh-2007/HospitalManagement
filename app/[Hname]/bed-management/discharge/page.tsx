@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
 import { FormattedDateTime } from "../../../../components/ui/formatted-date-time";
+import { useHospitalCurrency } from "../../../../components/context/HospitalCurrencyContext";
 import { getCurrentUser } from "../../../../app/actions/user";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
 import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
@@ -38,6 +39,7 @@ type BillingLine = {
 export default function ClinicalDischargePage() {
   const params = useParams();
   const hname = params?.Hname as string;
+  const { formatCurrency } = useHospitalCurrency();
 
   const [currentUser, setCurrentUser] = useState<string>("");
   const [admissions, setAdmissions] = useState<AllocationRow[]>([]);
@@ -130,7 +132,7 @@ export default function ClinicalDischargePage() {
       });
 
       setMessage(
-        `Patient ${selectedAdmission.patient_name} discharged successfully! Billing Invoice generated: ${data.invoiceNumber} (Total: ₹${data.grandTotal}). Bed moved to Housekeeping Cleaning status.`
+        `Patient ${selectedAdmission.patient_name} discharged successfully! Draft Billing Invoice generated: ${data.invoiceNumber} (Total: ${formatCurrency(Number(data.grandTotal ?? 0))}). Bed moved to Housekeeping Cleaning status.`
       );
       setSelectedAdmission(null);
       void loadAdmissions();
@@ -281,10 +283,10 @@ export default function ClinicalDischargePage() {
                         <div key={line.id} className="flex items-center justify-between text-xs p-2 rounded bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800">
                           <div>
                             <span className="font-medium text-gray-800 dark:text-gray-200">{line.bed_name}</span>
-                            <span className="text-gray-400 ml-1">(@ ₹{line.rate_per_day}/day)</span>
+                            <span className="text-gray-400 ml-1">(@ {formatCurrency(Number(line.rate_per_day ?? 0))}/day)</span>
                           </div>
-                          <span className={`font-mono font-semibold ${line.status === "Open" ? "text-amber-600" : "text-gray-600"}`}>
-                            {line.status === "Open" ? "Active (Accruing)" : `₹${line.total_amount}`}
+                          <span className={`font-mono font-semibold ${line.status === "Open" ? "text-amber-600" : "text-gray-600 dark:text-gray-300"}`}>
+                            {line.status === "Open" ? "Active (Accruing)" : formatCurrency(Number(line.total_amount ?? 0))}
                           </span>
                         </div>
                       ))}

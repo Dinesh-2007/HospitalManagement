@@ -20,6 +20,18 @@ const INVOICE_TABLE = "billing_invoice";
 const DISPENSING_TABLE = "pharmacy_dispensing";
 const CONSULTATION_TABLE = "doctor_consultation_entry";
 
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function assertNonNegativeAmount(val: unknown, fieldLabel: string): number {
+  const num = Number(val ?? 0);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new ValidationError(`${fieldLabel} must be a valid non-negative number.`);
+  }
+  return round2(num);
+}
+
 async function generateInvoiceNumber(
   client: PoolClient,
   timezone: string,
@@ -37,28 +49,46 @@ async function syncRelatedBillingStatus(
   billingType: string,
   paymentStatus: string,
   tokenNumber: string,
+  invoiceNumber?: string | null,
 ) {
   if (billingType === "Pharmacy") {
-    await client.query(
-      `UPDATE ${quoteIdentifier(DISPENSING_TABLE)} SET payment_status = $1 WHERE token_number = $2`,
-      [paymentStatus, tokenNumber],
-    );
+    const nextPharmacyStatus =
+      paymentStatus === "Cancelled" ? "Pending" : paymentStatus;
+    await client
+      .query(
+        `UPDATE ${quoteIdentifier(DISPENSING_TABLE)} SET payment_status = $1 WHERE token_number = $2`,
+        [nextPharmacyStatus, tokenNumber],
+      )
+      .catch(() => {});
   }
 
   if (billingType === "Consultation") {
-    try {
-      await client.query(
+    await client
+      .query(
         `UPDATE ${quoteIdentifier(CONSULTATION_TABLE)} SET billing_status = $1 WHERE token_number = $2`,
         [paymentStatus === "Paid" ? "Billed" : "Unbilled", tokenNumber],
-      );
-    } catch {
-      // Ignore if doctor_consultation_entry table does not exist yet
-    }
+      )
+      .catch(() => {});
+  }
+
+  if (
+    (billingType === "Discharge" || billingType === "IP Admission") &&
+    paymentStatus === "Cancelled" &&
+    invoiceNumber
+  ) {
+    await client
+      .query(
+        `UPDATE bed_billing_line SET admission_ref = NULL, updated_at = NOW() WHERE admission_ref = $1`,
+        [invoiceNumber],
+      )
+      .catch(() => {});
   }
 }
 
 export type BillingListFilters = {
   search?: string | null;
+  billingType?: string | null;
+  status?: string | null;
   patientName?: string | null;
   patientPhone?: string | null;
   fromDate?: string | null;
@@ -68,11 +98,56 @@ export type BillingListFilters = {
 };
 
 function clampLimit(val?: number, fallback = 100): number {
-  return val && Number.isFinite(val) && val > 0 ? Math.min(Math.floor(val), 500) : fallback;
+  return val && Number.isFinite(val) && val > 0
+    ? Math.min(Math.floor(val), 500)
+    : fallback;
 }
 
 function clampOffset(val?: number): number {
   return val && Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+}
+
+function appendBillingTypeClause(
+  billingType: string | null | undefined,
+  paramsArr: unknown[],
+  nextParam: number,
+): { clause: string; nextParam: number } {
+  const clean = billingType?.trim();
+  if (!clean) return { clause: "", nextParam };
+  if (clean === "Discharge") {
+    return {
+      clause: ` AND billing_type IN ('Discharge', 'IP Admission')`,
+      nextParam,
+    };
+  }
+  paramsArr.push(clean);
+  return {
+    clause: ` AND billing_type = $${nextParam}`,
+    nextParam: nextParam + 1,
+  };
+}
+
+function appendDateRangeClauses(
+  filters: BillingListFilters,
+  timezone: string,
+  paramsArr: unknown[],
+  nextParam: number,
+): { clause: string; nextParam: number } {
+  let clause = "";
+  let idx = nextParam;
+
+  if (filters.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.fromDate)) {
+    clause += ` AND (created_at AT TIME ZONE $${idx})::date >= $${idx + 1}::date`;
+    paramsArr.push(timezone, filters.fromDate);
+    idx += 2;
+  }
+  if (filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate)) {
+    clause += ` AND (created_at AT TIME ZONE $${idx})::date <= $${idx + 1}::date`;
+    paramsArr.push(timezone, filters.toDate);
+    idx += 2;
+  }
+
+  return { clause, nextParam: idx };
 }
 
 export async function getBillingHistory(
@@ -80,15 +155,37 @@ export async function getBillingHistory(
   filters: BillingListFilters,
 ) {
   const pool = await getTenantDB(hname);
+  const tz = await getHospitalTimezone(hname);
   await ensureTenantSchema(pool, hname);
 
   let queryStr = `SELECT * FROM ${quoteIdentifier(INVOICE_TABLE)} WHERE 1=1`;
   const paramsArr: unknown[] = [];
   let nextParam = 1;
 
-  if (filters.search) {
-    queryStr += ` AND (LOWER(invoice_number) LIKE LOWER($${nextParam}) OR LOWER(patient_name) LIKE LOWER($${nextParam}) OR patient_phone LIKE $${nextParam} OR LOWER(doctor_name) LIKE LOWER($${nextParam}) OR LOWER(patient_id) LIKE LOWER($${nextParam}))`;
-    paramsArr.push(`%${filters.search}%`);
+  const typePart = appendBillingTypeClause(
+    filters.billingType,
+    paramsArr,
+    nextParam,
+  );
+  queryStr += typePart.clause;
+  nextParam = typePart.nextParam;
+
+  if (filters.status && filters.status.trim()) {
+    queryStr += ` AND payment_status = $${nextParam}`;
+    paramsArr.push(filters.status.trim());
+    nextParam++;
+  }
+
+  if (filters.search && filters.search.trim()) {
+    queryStr += ` AND (
+      LOWER(invoice_number) LIKE LOWER($${nextParam})
+      OR LOWER(patient_name) LIKE LOWER($${nextParam})
+      OR COALESCE(patient_phone, '') LIKE $${nextParam}
+      OR LOWER(COALESCE(doctor_name, '')) LIKE LOWER($${nextParam})
+      OR LOWER(COALESCE(patient_id, '')) LIKE LOWER($${nextParam})
+      OR LOWER(COALESCE(token_number, '')) LIKE LOWER($${nextParam})
+    )`;
+    paramsArr.push(`%${filters.search.trim()}%`);
     nextParam++;
   } else if (filters.patientName || filters.patientPhone) {
     queryStr += ` AND (LOWER(patient_name) = LOWER($${nextParam}) OR patient_phone = $${nextParam + 1})`;
@@ -96,16 +193,14 @@ export async function getBillingHistory(
     nextParam += 2;
   }
 
-  if (filters.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.fromDate)) {
-    queryStr += ` AND created_at >= $${nextParam}::date`;
-    paramsArr.push(filters.fromDate);
-    nextParam++;
-  }
-  if (filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate)) {
-    queryStr += ` AND created_at < ($${nextParam}::date + INTERVAL '1 day')`;
-    paramsArr.push(filters.toDate);
-    nextParam++;
-  }
+  const datePart = appendDateRangeClauses(
+    filters,
+    tz.timezone,
+    paramsArr,
+    nextParam,
+  );
+  queryStr += datePart.clause;
+  nextParam = datePart.nextParam;
 
   const limit = clampLimit(filters.limit);
   const offset = clampOffset(filters.offset);
@@ -121,6 +216,8 @@ export async function checkConsultationFollowUp(
   patientName: string | null,
   doctor: string | null,
   diagnosis: string | null,
+  excludeConsultationId?: number | null,
+  excludeToken?: string | null,
 ) {
   if (!patientName || !doctor || !diagnosis) {
     throw new ValidationError(
@@ -139,16 +236,39 @@ export async function checkConsultationFollowUp(
     };
   }
 
-  const pastConsultations = await pool.query(
-    `SELECT * FROM ${quoteIdentifier(CONSULTATION_TABLE)}
+  let queryStr = `SELECT id, created_at, token_number
+     FROM ${quoteIdentifier(CONSULTATION_TABLE)}
      WHERE LOWER(patient_details) = LOWER($1)
-       AND doctor = $2
+       AND LOWER(doctor) = LOWER($2)
        AND LOWER(diagnosis_name) = LOWER($3)
-       AND status = 'Completed'
-     ORDER BY created_at ASC`,
-    [patientName, doctor, diagnosis],
-  );
+       AND status = 'Completed'`;
+  const paramsArr: unknown[] = [
+    patientName.trim(),
+    doctor.trim(),
+    diagnosis.trim(),
+  ];
+  let nextParam = 4;
 
+  if (
+    excludeConsultationId !== null &&
+    excludeConsultationId !== undefined &&
+    Number.isFinite(excludeConsultationId) &&
+    excludeConsultationId > 0
+  ) {
+    queryStr += ` AND id <> $${nextParam}`;
+    paramsArr.push(excludeConsultationId);
+    nextParam++;
+  }
+
+  if (excludeToken && excludeToken.trim()) {
+    queryStr += ` AND COALESCE(token_number, '') <> $${nextParam}`;
+    paramsArr.push(excludeToken.trim());
+    nextParam++;
+  }
+
+  queryStr += ` ORDER BY created_at ASC`;
+
+  const pastConsultations = await pool.query(queryStr, paramsArr);
   const isFollowUp = (pastConsultations.rowCount ?? 0) > 0;
   const originalVisit = isFollowUp ? pastConsultations.rows[0] : null;
 
@@ -159,78 +279,235 @@ export async function checkConsultationFollowUp(
   };
 }
 
+export async function checkVisitDiscount(hname: string, tokenNumber: string | null) {
+  const cleanToken = tokenNumber?.trim();
+  if (!cleanToken) {
+    return {
+      hasDiscount: false,
+      invoiceNumber: null as string | null,
+      billingType: null as string | null,
+      discountAmount: 0,
+    };
+  }
+
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const res = await pool.query<{
+    invoice_number: string;
+    billing_type: string;
+    discount_amount: string | number;
+  }>(
+    `SELECT invoice_number, billing_type, discount_amount
+     FROM ${quoteIdentifier(INVOICE_TABLE)}
+     WHERE token_number = $1
+       AND COALESCE(discount_amount, 0) > 0
+       AND payment_status <> 'Cancelled'
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [cleanToken],
+  );
+
+  const existing = res.rows[0];
+  if (!existing) {
+    return {
+      hasDiscount: false,
+      invoiceNumber: null as string | null,
+      billingType: null as string | null,
+      discountAmount: 0,
+    };
+  }
+
+  return {
+    hasDiscount: true,
+    invoiceNumber: existing.invoice_number,
+    billingType: existing.billing_type,
+    discountAmount: Number(existing.discount_amount ?? 0),
+  };
+}
+
+type PendingBedBillingLine = {
+  id: number;
+  patient_id: string;
+  bed_name: string | null;
+  room_name: string | null;
+  ward_name: string | null;
+  rate_per_day: string | number;
+  start_at: string;
+  end_at: string | null;
+  days_count: number | null;
+  total_amount: string | number | null;
+  status: string;
+  computed_days: number;
+  computed_amount: string | number;
+};
+
 export async function getPendingBillings(hname: string) {
   const pool = await getTenantDB(hname);
   const tz = await getHospitalTimezone(hname);
   const todayDate = getTodayInTimezone(tz.timezone);
   await ensureTenantSchema(pool, hname);
 
-  const [hasConsultationTable, hasBedAllocationTable] = await Promise.all([
-    tableExists(pool, CONSULTATION_TABLE),
-    tableExists(pool, "bed_allocation"),
-  ]);
+  const [hasConsultationTable, hasBedAllocationTable, hasBedBillingLineTable] =
+    await Promise.all([
+      tableExists(pool, CONSULTATION_TABLE),
+      tableExists(pool, "bed_allocation"),
+      tableExists(pool, "bed_billing_line"),
+    ]);
 
-  const [consultationsRes, dispensingsRes, dischargesRes] = await Promise.all([
-    hasConsultationTable
-      ? pool.query<Record<string, unknown>>(
-          `SELECT c.*,
-                  a.id AS resolved_appointment_id,
-                  a.doctor_id AS appointment_doctor_id,
-                  a.patient_id,
-                  a.patient_phone,
-                  a.patient_type AS visit_type,
-                  a.department,
-                  TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS appointment_date,
-                  a.appointment_time,
-                  a.consultation_type AS appointment_consultation_type,
-                  a.consultation_fee AS appointment_consultation_fee,
-                  a.fee_master_id AS appointment_fee_master_id,
-                  TO_CHAR((c.created_at AT TIME ZONE $1), 'YYYY-MM-DD') AS consultation_created_date
-           FROM ${quoteIdentifier(CONSULTATION_TABLE)} c
-           LEFT JOIN appointments a ON (
-             (c.token_number ~ '^[0-9]+$' AND a.id = CAST(c.token_number AS BIGINT))
-             OR (c.token_number IS NOT NULL AND a.appointment_id_display = c.token_number)
-           )
-           LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = c.token_number AND b.billing_type = 'Consultation'
-           WHERE c.status = 'Completed' AND (c.billing_status = 'Unbilled' OR c.billing_status IS NULL) AND b.id IS NULL
-           ORDER BY c.created_at DESC`,
-          [tz.timezone],
-        )
-      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    pool.query(
-      `SELECT d.*,
-              COALESCE(NULLIF(d.patient_phone, ''), appt.patient_phone) AS patient_phone,
-              appt.patient_id
-       FROM ${quoteIdentifier(DISPENSING_TABLE)} d
-       LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON b.token_number = d.token_number AND b.billing_type = 'Pharmacy'
-       LEFT JOIN appointments appt ON appt.id::text = d.token_number::text
-       WHERE b.id IS NULL
-         AND COALESCE(d.dispense_status, 'Dispensed') NOT IN ('Returned', 'Cancelled')
-       ORDER BY d.created_at DESC`,
-    ),
-    hasBedAllocationTable
-      ? pool.query(
-          `SELECT ba.*,
-                  COALESCE(appt.patient_phone, '') AS patient_phone,
-                  COALESCE(bbl.total_amount, 500) AS billing_amount
-           FROM bed_allocation ba
-           LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b ON (b.patient_id = ba.patient_id OR b.token_number = ba.patient_id) AND b.billing_type = 'Discharge'
-           LEFT JOIN (
-             SELECT DISTINCT ON (patient_id) patient_id, patient_phone
-             FROM appointments
-             WHERE patient_id IS NOT NULL
-             ORDER BY patient_id, created_at DESC
-           ) appt ON appt.patient_id = ba.patient_id
-           LEFT JOIN (
-             SELECT patient_id, SUM(COALESCE(total_amount, 0)) AS total_amount
+  const [consultationsRes, dispensingsRes, dischargesRes, openBedLinesRes] =
+    await Promise.all([
+      hasConsultationTable
+        ? pool.query<Record<string, unknown>>(
+            `SELECT c.*,
+                    a.id AS resolved_appointment_id,
+                    a.doctor_id AS appointment_doctor_id,
+                    a.patient_id,
+                    a.patient_phone,
+                    a.patient_type AS visit_type,
+                    a.department,
+                    TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS appointment_date,
+                    a.appointment_time,
+                    a.consultation_type AS appointment_consultation_type,
+                    a.consultation_fee AS appointment_consultation_fee,
+                    a.fee_master_id AS appointment_fee_master_id,
+                    TO_CHAR((c.created_at AT TIME ZONE $1), 'YYYY-MM-DD') AS consultation_created_date
+             FROM ${quoteIdentifier(CONSULTATION_TABLE)} c
+             LEFT JOIN appointments a ON (
+               (c.token_number ~ '^[0-9]+$' AND a.id = CAST(c.token_number AS BIGINT))
+               OR (c.token_number IS NOT NULL AND a.appointment_id_display = c.token_number)
+             )
+             LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b
+               ON b.token_number = c.token_number
+              AND b.billing_type = 'Consultation'
+              AND b.payment_status <> 'Cancelled'
+             WHERE c.status = 'Completed'
+               AND (c.billing_status = 'Unbilled' OR c.billing_status IS NULL)
+               AND b.id IS NULL
+             ORDER BY c.created_at DESC`,
+            [tz.timezone],
+          )
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      pool.query(
+        `SELECT d.*,
+                COALESCE(NULLIF(d.patient_phone, ''), appt.patient_phone) AS patient_phone,
+                appt.patient_id
+         FROM ${quoteIdentifier(DISPENSING_TABLE)} d
+         LEFT JOIN ${quoteIdentifier(INVOICE_TABLE)} b
+           ON b.token_number = d.token_number
+          AND b.billing_type = 'Pharmacy'
+          AND b.payment_status <> 'Cancelled'
+         LEFT JOIN appointments appt ON appt.id::text = d.token_number::text
+         WHERE b.id IS NULL
+           AND COALESCE(d.dispense_status, 'Dispensed') NOT IN ('Returned', 'Cancelled')
+         ORDER BY d.created_at DESC`,
+      ),
+      hasBedAllocationTable
+        ? pool.query<Record<string, unknown>>(
+            `SELECT latest.*,
+                    COALESCE(appt.patient_phone, '') AS patient_phone
+             FROM (
+               SELECT DISTINCT ON (ba.patient_id) ba.*
+               FROM bed_allocation ba
+               WHERE ba.status IN ('Discharged', 'Active')
+                 AND ba.patient_id IS NOT NULL
+                 AND ba.patient_id <> ''
+               ORDER BY ba.patient_id, ba.allocated_at DESC
+             ) latest
+             LEFT JOIN (
+               SELECT DISTINCT ON (patient_id) patient_id, patient_phone
+               FROM appointments
+               WHERE patient_id IS NOT NULL
+               ORDER BY patient_id, created_at DESC
+             ) appt ON appt.patient_id = latest.patient_id
+             WHERE NOT EXISTS (
+               SELECT 1
+               FROM ${quoteIdentifier(INVOICE_TABLE)} b
+               WHERE (b.patient_id = latest.patient_id OR b.token_number = latest.patient_id)
+                 AND b.billing_type IN ('Discharge', 'IP Admission')
+                 AND b.payment_status <> 'Cancelled'
+                 AND b.created_at >= latest.allocated_at - INTERVAL '1 minute'
+             )
+             ORDER BY latest.allocated_at DESC`,
+          )
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      hasBedBillingLineTable
+        ? pool.query<PendingBedBillingLine>(
+            `SELECT id,
+                    patient_id,
+                    bed_name,
+                    room_name,
+                    ward_name,
+                    COALESCE(rate_per_day, 0) AS rate_per_day,
+                    start_at,
+                    end_at,
+                    days_count,
+                    total_amount,
+                    status,
+                    CASE
+                      WHEN status = 'Closed' AND days_count IS NOT NULL THEN days_count
+                      ELSE GREATEST(1, CEIL(EXTRACT(EPOCH FROM (COALESCE(end_at, NOW()) - start_at)) / 86400.0))::int
+                    END AS computed_days,
+                    CASE
+                      WHEN status = 'Closed' AND total_amount IS NOT NULL THEN total_amount
+                      ELSE COALESCE(rate_per_day, 0) * GREATEST(1, CEIL(EXTRACT(EPOCH FROM (COALESCE(end_at, NOW()) - start_at)) / 86400.0))
+                    END AS computed_amount
              FROM bed_billing_line
-             GROUP BY patient_id
-           ) bbl ON bbl.patient_id = ba.patient_id
-           WHERE b.id IS NULL
-           ORDER BY ba.allocated_at DESC`,
-        )
-      : Promise.resolve({ rows: [] as unknown[] }),
-  ]);
+             WHERE admission_ref IS NULL
+             ORDER BY start_at ASC`,
+          )
+        : Promise.resolve({ rows: [] as PendingBedBillingLine[] }),
+    ]);
+
+  // Group unbilled bed_billing_line rows by patient_id
+  const bedLinesByPatient = new Map<
+    string,
+    Array<{
+      id: number;
+      bedName: string;
+      roomName: string;
+      wardName: string;
+      ratePerDay: number;
+      startAt: string;
+      endAt: string | null;
+      daysCount: number;
+      totalAmount: number;
+      status: string;
+    }>
+  >();
+
+  for (const row of openBedLinesRes.rows) {
+    const pid = String(row.patient_id ?? "").trim();
+    if (!pid) continue;
+    const list = bedLinesByPatient.get(pid) ?? [];
+    list.push({
+      id: row.id,
+      bedName: String(row.bed_name ?? "Bed"),
+      roomName: String(row.room_name ?? ""),
+      wardName: String(row.ward_name ?? ""),
+      ratePerDay: round2(Number(row.rate_per_day ?? 0)),
+      startAt: row.start_at,
+      endAt: row.end_at,
+      daysCount: Number(row.computed_days ?? 1),
+      totalAmount: round2(Number(row.computed_amount ?? 0)),
+      status: String(row.status ?? "Open"),
+    });
+    bedLinesByPatient.set(pid, list);
+  }
+
+  const enrichedDischarges = dischargesRes.rows.map((row) => {
+    const pid = String(row.patient_id ?? "").trim();
+    const lines = bedLinesByPatient.get(pid) ?? [];
+    const totalAmount = round2(
+      lines.reduce((acc, item) => acc + item.totalAmount, 0),
+    );
+    return {
+      ...row,
+      billing_amount: totalAmount,
+      billing_lines: lines,
+      stay_status: String(row.status ?? "Active"),
+    };
+  });
 
   // Resolve effective consultation fee from consultation_fee_master for each unbilled visit
   // using the actual consultation date and consultation type (never blindly using today's date).
@@ -295,7 +572,7 @@ export async function getPendingBillings(hname: string) {
   return {
     pendingConsultations: enrichedConsultations,
     pendingDispensings: dispensingsRes.rows,
-    pendingDischarges: dischargesRes.rows,
+    pendingDischarges: enrichedDischarges,
   };
 }
 
@@ -309,27 +586,48 @@ export async function listInvoices(
       : options;
 
   const pool = await getTenantDB(hname);
+  const tz = await getHospitalTimezone(hname);
   await ensureTenantSchema(pool, hname);
 
   let queryStr = `SELECT * FROM ${quoteIdentifier(INVOICE_TABLE)} WHERE 1=1`;
   const paramsArr: unknown[] = [];
   let nextParam = 1;
 
-  if (filters.search) {
-    queryStr += ` AND (LOWER(invoice_number) LIKE LOWER($${nextParam}) OR LOWER(patient_name) LIKE LOWER($${nextParam}) OR patient_phone LIKE $${nextParam} OR LOWER(doctor_name) LIKE LOWER($${nextParam}) OR LOWER(patient_id) LIKE LOWER($${nextParam}))`;
-    paramsArr.push(`%${filters.search}%`);
+  const typePart = appendBillingTypeClause(
+    filters.billingType,
+    paramsArr,
+    nextParam,
+  );
+  queryStr += typePart.clause;
+  nextParam = typePart.nextParam;
+
+  if (filters.status && filters.status.trim()) {
+    queryStr += ` AND payment_status = $${nextParam}`;
+    paramsArr.push(filters.status.trim());
     nextParam++;
   }
-  if (filters.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.fromDate)) {
-    queryStr += ` AND created_at >= $${nextParam}::date`;
-    paramsArr.push(filters.fromDate);
+
+  if (filters.search && filters.search.trim()) {
+    queryStr += ` AND (
+      LOWER(invoice_number) LIKE LOWER($${nextParam})
+      OR LOWER(patient_name) LIKE LOWER($${nextParam})
+      OR COALESCE(patient_phone, '') LIKE $${nextParam}
+      OR LOWER(COALESCE(doctor_name, '')) LIKE LOWER($${nextParam})
+      OR LOWER(COALESCE(patient_id, '')) LIKE LOWER($${nextParam})
+      OR LOWER(COALESCE(token_number, '')) LIKE LOWER($${nextParam})
+    )`;
+    paramsArr.push(`%${filters.search.trim()}%`);
     nextParam++;
   }
-  if (filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate)) {
-    queryStr += ` AND created_at < ($${nextParam}::date + INTERVAL '1 day')`;
-    paramsArr.push(filters.toDate);
-    nextParam++;
-  }
+
+  const datePart = appendDateRangeClauses(
+    filters,
+    tz.timezone,
+    paramsArr,
+    nextParam,
+  );
+  queryStr += datePart.clause;
+  nextParam = datePart.nextParam;
 
   const limit = clampLimit(filters.limit);
   const offset = clampOffset(filters.offset);
@@ -342,7 +640,7 @@ export async function listInvoices(
 
 export type CreateInvoiceInput = {
   patientName?: string;
-  patientPhone?: string;
+  patientPhone?: string | null;
   tokenNumber?: string;
   billingType?: string;
   subtotal?: number;
@@ -351,16 +649,16 @@ export type CreateInvoiceInput = {
   discountAmount?: number;
   payableAmount?: number;
   paymentStatus?: string;
-  paymentMethod?: string;
-  transactionId?: string;
-  doctorName?: string;
-  consultationType?: string;
+  paymentMethod?: string | null;
+  transactionId?: string | null;
+  doctorName?: string | null;
+  consultationType?: string | null;
   consultationFee?: number;
   feeMasterId?: number | null;
-  consultationDate?: string;
+  consultationDate?: string | null;
   details?: unknown;
-  remarks?: string;
-  patientId?: string;
+  remarks?: string | null;
+  patientId?: string | null;
 };
 
 export async function createInvoice(hname: string, body: CreateInvoiceInput) {
@@ -388,13 +686,30 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
   } = body;
 
   if (
-    !patientName ||
-    !tokenNumber ||
-    !billingType ||
+    !patientName?.trim() ||
+    !tokenNumber?.trim() ||
+    !billingType?.trim() ||
     subtotal === undefined ||
     payableAmount === undefined
   ) {
     throw new ValidationError("Missing required billing details.");
+  }
+
+  const cleanSubtotal = assertNonNegativeAmount(subtotal, "Subtotal");
+  const cleanRegFee = assertNonNegativeAmount(
+    registrationFee ?? 0,
+    "Registration / additional fee",
+  );
+  const cleanTax = assertNonNegativeAmount(taxAmount ?? 0, "Tax amount");
+  const cleanDiscount = assertNonNegativeAmount(
+    discountAmount ?? 0,
+    "Discount amount",
+  );
+  const cleanPayable = assertNonNegativeAmount(payableAmount, "Payable amount");
+  const cleanStatus = paymentStatus || "Pending";
+
+  if (!["Paid", "Pending", "Cancelled"].includes(cleanStatus)) {
+    throw new ValidationError("Invalid payment status.");
   }
 
   const pool = await getTenantDB(hname);
@@ -402,26 +717,57 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
   await ensureTenantSchema(pool, hname);
 
   const resultInvoice = await withTransaction(pool, async (client) => {
-    if (billingType === "Consultation") {
-      const existingConsInv = await client.query<{ id: number }>(
-        `SELECT id FROM ${quoteIdentifier(INVOICE_TABLE)} WHERE token_number = $1 AND billing_type = 'Consultation' LIMIT 1`,
-        [tokenNumber],
+    // Prevent duplicate active (non-cancelled) invoices for the same token + billing type
+    if (
+      billingType === "Consultation" ||
+      billingType === "Pharmacy" ||
+      billingType === "Discharge"
+    ) {
+      const dupQuery =
+        billingType === "Discharge"
+          ? `SELECT invoice_number FROM ${quoteIdentifier(INVOICE_TABLE)}
+             WHERE token_number = $1
+               AND billing_type IN ('Discharge', 'IP Admission')
+               AND payment_status <> 'Cancelled'
+               AND created_at >= NOW() - INTERVAL '30 days'
+             LIMIT 1`
+          : `SELECT invoice_number FROM ${quoteIdentifier(INVOICE_TABLE)}
+             WHERE token_number = $1
+               AND billing_type = $2
+               AND payment_status <> 'Cancelled'
+             LIMIT 1`;
+      const dupParams =
+        billingType === "Discharge"
+          ? [tokenNumber.trim()]
+          : [tokenNumber.trim(), billingType];
+      const existingInv = await client.query<{ invoice_number: string }>(
+        dupQuery,
+        dupParams,
       );
-      if ((existingConsInv.rowCount ?? 0) > 0) {
+      if ((existingInv.rowCount ?? 0) > 0) {
         throw new ConflictError(
-          `A consultation invoice already exists for Token ${tokenNumber}.`,
+          `A ${billingType.toLowerCase()} invoice (${existingInv.rows[0].invoice_number}) already exists for Token ${tokenNumber}.`,
         );
       }
     }
 
-    if ((discountAmount ?? 0) > 0) {
-      const existingDiscountResult = await client.query<{ cnt: string }>(
-        `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(INVOICE_TABLE)} WHERE token_number = $1 AND discount_amount > 0`,
-        [tokenNumber],
+    if (cleanDiscount > 0) {
+      const existingDiscountResult = await client.query<{
+        invoice_number: string;
+        billing_type: string;
+      }>(
+        `SELECT invoice_number, billing_type
+         FROM ${quoteIdentifier(INVOICE_TABLE)}
+         WHERE token_number = $1
+           AND COALESCE(discount_amount, 0) > 0
+           AND payment_status <> 'Cancelled'
+         LIMIT 1`,
+        [tokenNumber.trim()],
       );
-      if (Number(existingDiscountResult.rows[0]?.cnt || 0) > 0) {
+      if ((existingDiscountResult.rowCount ?? 0) > 0) {
+        const dup = existingDiscountResult.rows[0];
         throw new ValidationError(
-          `A visit-level discount has already been applied to another invoice for this visit (Token: ${tokenNumber}). To prevent double-discounting, you cannot apply another discount to this invoice.`,
+          `A visit-level discount has already been applied on ${dup.billing_type} invoice ${dup.invoice_number} for Token ${tokenNumber}. To prevent double-discounting, remove the discount before saving.`,
         );
       }
     }
@@ -429,7 +775,7 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
     const invoiceNumber = await generateInvoiceNumber(client, tz.timezone);
     const snapshotFee =
       billingType === "Consultation"
-        ? Number(consultationFee ?? subtotal)
+        ? assertNonNegativeAmount(consultationFee ?? cleanSubtotal, "Consultation fee")
         : null;
     const validConsDate =
       consultationDate && /^\d{4}-\d{2}-\d{2}$/.test(consultationDate.trim())
@@ -447,24 +793,26 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
        RETURNING *`,
       [
         invoiceNumber,
-        patientName,
-        patientPhone || null,
-        tokenNumber,
-        billingType,
-        subtotal,
-        registrationFee || 0,
-        taxAmount || 0,
-        discountAmount || 0,
-        payableAmount,
-        paymentStatus || "Pending",
-        paymentMethod || null,
-        transactionId || null,
-        doctorName || null,
-        typeof details === "object" ? JSON.stringify(details) : details || null,
-        remarks || null,
-        patientId || null,
+        patientName.trim(),
+        patientPhone?.trim() || null,
+        tokenNumber.trim(),
+        billingType.trim(),
+        cleanSubtotal,
+        cleanRegFee,
+        cleanTax,
+        cleanDiscount,
+        cleanPayable,
+        cleanStatus,
+        cleanStatus === "Paid" ? paymentMethod?.trim() || "Cash" : null,
+        cleanStatus === "Paid" ? transactionId?.trim() || null : null,
+        doctorName?.trim() || null,
+        typeof details === "object" && details !== null
+          ? JSON.stringify(details)
+          : details || null,
+        remarks?.trim() || null,
+        patientId?.trim() || null,
         billingType === "Consultation"
-          ? consultationType || "General Consultation"
+          ? consultationType?.trim() || "General Consultation"
           : null,
         snapshotFee,
         billingType === "Consultation" ? feeMasterId ?? null : null,
@@ -476,9 +824,21 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
     await syncRelatedBillingStatus(
       client,
       billingType,
-      paymentStatus || "Pending",
-      tokenNumber,
+      cleanStatus,
+      tokenNumber.trim(),
+      invoiceNumber,
     );
+
+    if (billingType === "Discharge" && patientId?.trim()) {
+      await client
+        .query(
+          `UPDATE bed_billing_line
+           SET admission_ref = $1, updated_at = NOW()
+           WHERE patient_id = $2 AND status = 'Closed' AND admission_ref IS NULL`,
+          [invoiceNumber, patientId.trim()],
+        )
+        .catch(() => {});
+    }
 
     // Freeze snapshot on appointment & consultation entry so historical records reflect billed fee
     if (billingType === "Consultation" && snapshotFee !== null) {
@@ -493,7 +853,7 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
             String(snapshotFee),
             consultationType || null,
             feeMasterId ?? null,
-            tokenNumber,
+            tokenNumber.trim(),
           ],
         )
         .catch(() => {});
@@ -508,7 +868,7 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
             snapshotFee,
             consultationType || null,
             feeMasterId ?? null,
-            tokenNumber,
+            tokenNumber.trim(),
           ],
         )
         .catch(() => {});
@@ -517,7 +877,12 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
     return newInvoice;
   });
 
-  publishTenantEvent(hname, ["billing", "consultations", "pharmacy"]);
+  publishTenantEvent(
+    hname,
+    billingType === "Discharge"
+      ? ["billing", "infrastructure"]
+      : ["billing", "consultations", "pharmacy"],
+  );
   return resultInvoice;
 }
 
@@ -526,8 +891,8 @@ export async function updateInvoicePayment(
   body: {
     id?: number;
     paymentStatus?: string;
-    paymentMethod?: string;
-    transactionId?: string;
+    paymentMethod?: string | null;
+    transactionId?: string | null;
   },
 ) {
   const { id, paymentStatus, paymentMethod, transactionId } = body;
@@ -535,24 +900,55 @@ export async function updateInvoicePayment(
     throw new ValidationError("Invoice ID and paymentStatus are required.");
   }
 
+  if (!["Paid", "Pending", "Cancelled"].includes(paymentStatus)) {
+    throw new ValidationError("Invalid paymentStatus value.");
+  }
+
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
   const resultInvoice = await withTransaction(pool, async (client) => {
+    const existingRes = await client.query<{
+      id: number;
+      invoice_number: string;
+      billing_type: string;
+      token_number: string;
+      payment_status: string;
+    }>(
+      `SELECT id, invoice_number, billing_type, token_number, payment_status
+       FROM ${quoteIdentifier(INVOICE_TABLE)}
+       WHERE id = $1
+       FOR UPDATE`,
+      [id],
+    );
+
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new NotFoundError("Invoice not found.");
+    }
+
+    if (existing.payment_status === "Paid") {
+      throw new ConflictError(
+        `Invoice ${existing.invoice_number} is already marked Paid and cannot be modified.`,
+      );
+    }
+
+    if (existing.payment_status === "Cancelled") {
+      throw new ConflictError(
+        `Invoice ${existing.invoice_number} is already Cancelled and cannot be modified.`,
+      );
+    }
+
     const result = await client.query(
       `UPDATE ${quoteIdentifier(INVOICE_TABLE)}
        SET payment_status = $1,
-           payment_method = COALESCE($2, payment_method),
-           transaction_id = COALESCE($3, transaction_id),
+           payment_method = CASE WHEN $1 = 'Paid' THEN COALESCE($2, payment_method, 'Cash') ELSE payment_method END,
+           transaction_id = CASE WHEN $1 = 'Paid' THEN COALESCE($3, transaction_id) ELSE transaction_id END,
            updated_at = NOW()
        WHERE id = $4
        RETURNING *`,
-      [paymentStatus, paymentMethod || null, transactionId || null, id],
+      [paymentStatus, paymentMethod?.trim() || null, transactionId?.trim() || null, id],
     );
-
-    if (result.rowCount === 0) {
-      throw new NotFoundError("Invoice not found.");
-    }
 
     const updatedInvoice = result.rows[0];
     await syncRelatedBillingStatus(
@@ -560,11 +956,17 @@ export async function updateInvoicePayment(
       updatedInvoice.billing_type,
       paymentStatus,
       updatedInvoice.token_number,
+      updatedInvoice.invoice_number,
     );
 
     return updatedInvoice;
   });
 
-  publishTenantEvent(hname, ["billing", "consultations", "pharmacy"]);
+  publishTenantEvent(hname, [
+    "billing",
+    "consultations",
+    "pharmacy",
+    "infrastructure",
+  ]);
   return resultInvoice;
 }

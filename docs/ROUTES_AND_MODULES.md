@@ -46,9 +46,10 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 - `/queue-management/in-patient` (`in-patient/page.tsx`) — Inpatient admission queue.
 
 ### Billing (`app/[Hname]/billing/`)
-- `/billing/consultation-billing` -> renders `components/consultation-billing-dashboard.tsx`
-- `/billing/pharmacy-billing` -> renders `components/pharmacy-billing-dashboard.tsx`
-- `/billing/discharge-billing` -> renders `components/discharge-billing-dashboard.tsx`
+Shared TailAdmin theme components, KPI summary strip, timezone-safe date filtering, Pay Draft modal, and XSS-safe printable/PDF invoice renderer live in `components/billing/billing-shared.tsx`:
+- `/billing/consultation-billing` -> renders `components/consultation-billing-dashboard.tsx` (active discount schema presets, registration fee, tax, draft pay/cancel, printable/PDF receipt)
+- `/billing/pharmacy-billing` -> renders `components/pharmacy-billing-dashboard.tsx` (batch/expiry & GST breakdown, returned-medicine offset, active discount schema presets, draft pay/cancel, printable/PDF receipt)
+- `/billing/discharge-billing` -> renders `components/discharge-billing-dashboard.tsx` (itemized `bed_billing_line` ledger, clinical-discharge draft sync, active discount schema presets, tax/misc charges, draft pay/cancel, printable/PDF receipt)
 
 ### Bed Management (`app/[Hname]/bed-management/`)
 - `layout.tsx` — shared layout for bed management section

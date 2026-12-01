@@ -3,6 +3,7 @@ import { requireStaffModuleAccess } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
   checkConsultationFollowUp,
+  checkVisitDiscount,
   createInvoice,
   getBillingHistory,
   getPendingBillings,
@@ -35,6 +36,8 @@ export async function GET(
     const { searchParams } = new URL(request.url);
     const action = searchParams.get("action");
     const search = searchParams.get("search");
+    const billingType = searchParams.get("billingType");
+    const status = searchParams.get("status");
     const { limit, offset } = parsePagination(searchParams, {
       defaultLimit: 100,
       maxLimit: 500,
@@ -45,6 +48,8 @@ export async function GET(
     if (action === "history") {
       const invoices = await getBillingHistory(hname, {
         search,
+        billingType,
+        status,
         patientName: searchParams.get("patientName"),
         patientPhone: searchParams.get("patientPhone"),
         limit,
@@ -56,11 +61,23 @@ export async function GET(
     }
 
     if (action === "check-followup") {
+      const excludeIdRaw = searchParams.get("excludeId");
+      const excludeId = excludeIdRaw ? Number(excludeIdRaw) : null;
       const data = await checkConsultationFollowUp(
         hname,
         searchParams.get("patientName"),
         searchParams.get("doctor"),
         searchParams.get("diagnosis"),
+        Number.isFinite(excludeId) ? excludeId : null,
+        searchParams.get("excludeToken"),
+      );
+      return NextResponse.json(data);
+    }
+
+    if (action === "check-discount") {
+      const data = await checkVisitDiscount(
+        hname,
+        searchParams.get("tokenNumber"),
       );
       return NextResponse.json(data);
     }
@@ -72,6 +89,8 @@ export async function GET(
 
     const invoices = await listInvoices(hname, {
       search,
+      billingType,
+      status,
       limit,
       offset,
       fromDate,

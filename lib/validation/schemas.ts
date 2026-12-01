@@ -64,34 +64,46 @@ export const patientAuthDeleteSchema = z
 export const billingCreateSchema = z
   .object({
     patientName: optionalString,
-    patientPhone: optionalString,
+    patientPhone: optionalNullableString,
     tokenNumber: optionalString,
     billingType: optionalString,
-    subtotal: z.coerce.number().optional(),
-    registrationFee: z.coerce.number().optional(),
-    taxAmount: z.coerce.number().optional(),
-    discountAmount: z.coerce.number().optional(),
-    payableAmount: z.coerce.number().optional(),
-    paymentStatus: optionalString,
-    paymentMethod: optionalString,
-    transactionId: optionalString,
-    doctorName: optionalString,
-    consultationType: optionalString,
-    consultationFee: z.coerce.number().optional(),
+    subtotal: z.coerce.number().min(0, "Subtotal cannot be negative.").optional(),
+    registrationFee: z.coerce
+      .number()
+      .min(0, "Additional / registration fee cannot be negative.")
+      .optional(),
+    taxAmount: z.coerce
+      .number()
+      .min(0, "Tax amount cannot be negative.")
+      .optional(),
+    discountAmount: z.coerce
+      .number()
+      .min(0, "Discount amount cannot be negative.")
+      .optional(),
+    payableAmount: z.coerce
+      .number()
+      .min(0, "Payable amount cannot be negative.")
+      .optional(),
+    paymentStatus: z.enum(["Paid", "Pending", "Cancelled"]).optional(),
+    paymentMethod: optionalNullableString,
+    transactionId: optionalNullableString,
+    doctorName: optionalNullableString,
+    consultationType: optionalNullableString,
+    consultationFee: z.coerce.number().min(0).optional(),
     feeMasterId: nullablePositiveInt,
-    consultationDate: optionalString,
+    consultationDate: optionalNullableString,
     details: z.unknown().optional(),
-    remarks: optionalString,
-    patientId: optionalString,
+    remarks: optionalNullableString,
+    patientId: optionalNullableString,
   })
   .loose();
 
 export const billingUpdatePaymentSchema = z
   .object({
     id: positiveInt,
-    paymentStatus: nonEmptyString("paymentStatus"),
-    paymentMethod: optionalString,
-    transactionId: optionalString,
+    paymentStatus: z.enum(["Paid", "Pending", "Cancelled"]),
+    paymentMethod: optionalNullableString,
+    transactionId: optionalNullableString,
   })
   .loose();
 
