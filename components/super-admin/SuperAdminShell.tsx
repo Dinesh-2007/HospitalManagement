@@ -105,7 +105,7 @@ export function SuperAdminShell({ children }: { children: React.ReactNode }) {
       : "lg:ml-[90px]";
 
   return (
-        <div className="min-h-screen xl:flex bg-gray-50 dark:bg-gray-900">
+        <div className="min-h-screen w-full lg:flex bg-gray-50 dark:bg-gray-900">
           <Backdrop />
 
             {/* Sidebar */}

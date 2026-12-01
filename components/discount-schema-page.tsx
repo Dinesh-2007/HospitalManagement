@@ -390,7 +390,7 @@ export function DiscountSchemaPage() {
             </button>
           </div>
 
-          <div className="mt-5 overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 dark:border-gray-800 dark:bg-gray-900">
+          <div className="mt-5 overflow-x-auto rounded-3xl border border-slate-200 bg-slate-50 dark:border-gray-800 dark:bg-gray-900">
             <table className="min-w-full text-sm text-slate-700 dark:text-slate-300">
               <thead className="bg-slate-100 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:bg-gray-800 dark:text-slate-400">
                 <tr>

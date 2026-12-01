@@ -80,7 +80,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 ### Shared Components & Contexts
 - `components/context/`: `HospitalCurrencyContext.tsx`, `HospitalTimezoneContext.tsx`, `RBACContext.tsx`, `SidebarContext.tsx`, `ThemeContext.tsx`.
 - `components/super-admin/`: `SuperAdminShell.tsx`.
-- `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out).
+- `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out), `components/global-search.tsx` (`GlobalSearch` Ctrl+K / Cmd+K command palette).
 - `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`.
 - `components/page-layout.tsx`, `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
 - `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `formatted-date-time.tsx`, `input-field.tsx`, `label.tsx`, `live-hospital-clock.tsx` (isolated 1s interval clock), `multi-select.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.

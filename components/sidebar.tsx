@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { NavigationSection } from "../lib/navigation";
 import { navigation } from "../lib/navigation";
 import {
@@ -96,6 +96,14 @@ type ItemProps = {
   hname?: string;
 };
 
+function hasActiveDescendant(node: NavigationSection, pathname: string): boolean {
+  if (node.href && node.href === pathname) return true;
+  if (node.items) {
+    return node.items.some((child) => hasActiveDescendant(child, pathname));
+  }
+  return false;
+}
+
 function SidebarItem({
   node,
   parentKey = "",
@@ -109,6 +117,7 @@ function SidebarItem({
   const nodeKey = getNodeKey(node, parentKey);
   const hasChildren = Boolean(node.items?.length);
   const isActive = node.href === pathname;
+  const isParentOfActive = hasChildren && hasActiveDescendant(node, pathname);
   const isOpen = Boolean(openMap[nodeKey]);
   const icon = level === 0 ? getSectionIcon(node.title) : null;
 
@@ -122,17 +131,18 @@ function SidebarItem({
       <li>
         <Link
           href={localHref}
-          className={`menu-item group ${isActive ? "menu-item-active" : "menu-item-inactive"} ${isCompact ? "lg:justify-center" : "lg:justify-start"
+          title={node.title}
+          className={`menu-item group min-h-[38px] gap-2.5 px-2.5 py-2 ${isActive ? "menu-item-active" : "menu-item-inactive"} ${isCompact ? "lg:justify-center" : "lg:justify-start"
             }`}
         >
           {icon ? (
             <span
-              className={`${isActive ? "menu-item-icon-active" : "menu-item-icon-inactive"}`}
+              className={`flex h-5 w-5 shrink-0 items-center justify-center ${isActive ? "menu-item-icon-active" : "menu-item-icon-inactive"}`}
             >
               {icon}
             </span>
           ) : null}
-          {!isCompact ? <span className="truncate">{node.title}</span> : null}
+          {!isCompact ? <span className="min-w-0 flex-1 truncate">{node.title}</span> : null}
         </Link>
       </li>
     );
@@ -142,44 +152,63 @@ function SidebarItem({
     <li>
       <button
         type="button"
+        title={node.title}
         onClick={() => onToggle(nodeKey)}
-        className={`menu-item group w-full ${isOpen ? "menu-item-active" : "menu-item-inactive"} ${isCompact ? "lg:justify-center" : "lg:justify-start"
-          }`}
+        className={`menu-item group min-h-[38px] w-full gap-2.5 px-2.5 py-2 text-left ${
+          isParentOfActive
+            ? "bg-brand-50/50 text-brand-600 dark:bg-brand-500/[0.08] dark:text-brand-400"
+            : "menu-item-inactive"
+        } ${isCompact ? "lg:justify-center" : "lg:justify-start"}`}
       >
         {icon ? (
-          <span className={`${isOpen ? "menu-item-icon-active" : "menu-item-icon-inactive"}`}>
+          <span
+            className={`flex h-5 w-5 shrink-0 items-center justify-center ${
+              isParentOfActive
+                ? "text-brand-500 dark:text-brand-400"
+                : "menu-item-icon-inactive"
+            }`}
+          >
             {icon}
           </span>
         ) : null}
-        {!isCompact ? <span className="truncate">{node.title}</span> : null}
+        {!isCompact ? (
+          <span className="min-w-0 flex-1 truncate">{node.title}</span>
+        ) : null}
         {!isCompact ? (
           <ChevronDownIcon
-            className={`ml-auto h-5 w-5 transition-transform duration-200 ${isOpen ? "rotate-180 text-brand-500" : "text-gray-500"
-              }`}
+            className={`ml-auto h-4 w-4 shrink-0 transition-transform duration-200 ${
+              isOpen ? "rotate-180" : ""
+            } ${
+              isParentOfActive
+                ? "text-brand-500 dark:text-brand-400"
+                : "text-gray-400 dark:text-gray-500"
+            }`}
           />
         ) : null}
       </button>
 
-      {!isCompact ? (
-        <div className={`overflow-hidden transition-all duration-300 ${isOpen ? "mt-2" : "mt-0"}`}>
-          {isOpen ? (
-            <ul className={`${level === 0 ? "ml-9" : "ml-4"} space-y-1`}>
-              {node.items?.map((child) => (
-                <SidebarItem
-                  key={getNodeKey(child, nodeKey)}
-                  node={child}
-                  parentKey={nodeKey}
-                  level={level + 1}
-                  pathname={pathname}
-                  isCompact={isCompact}
-                  openMap={openMap}
-                  onToggle={onToggle}
-                  hname={hname}
-                />
-              ))}
-            </ul>
-          ) : null}
-        </div>
+      {!isCompact && isOpen ? (
+        <ul
+          className={
+            level === 0
+              ? "mt-1 space-y-1 pl-7"
+              : "mt-1 ml-3 space-y-1 border-l border-gray-200 pl-3 dark:border-gray-800"
+          }
+        >
+          {node.items?.map((child) => (
+            <SidebarItem
+              key={getNodeKey(child, nodeKey)}
+              node={child}
+              parentKey={nodeKey}
+              level={level + 1}
+              pathname={pathname}
+              isCompact={isCompact}
+              openMap={openMap}
+              onToggle={onToggle}
+              hname={hname}
+            />
+          ))}
+        </ul>
       ) : null}
     </li>
   );
@@ -227,36 +256,39 @@ export function Sidebar() {
     () => collectOpenKeys(filteredNavigation, normalizedPathname),
     [normalizedPathname, filteredNavigation],
   );
-  const [openMap, setOpenMap] = useState<OpenMap>({});
-  const syncedPathname = useRef<string>("");
+  const [openState, setOpenState] = useState<{ path: string; map: OpenMap }>({
+    path: normalizedPathname,
+    map: {},
+  });
 
-  useEffect(() => {
-    if (syncedPathname.current === normalizedPathname) {
-      return;
-    }
-
-    syncedPathname.current = normalizedPathname;
-    setOpenMap((current) => {
-      const next = { ...current };
-
-      for (const key of initialOpen) {
-        next[key] = true;
+  const effectiveOpenMap = useMemo(() => {
+    const base = openState.path === normalizedPathname ? openState.map : {};
+    const merged: OpenMap = { ...base };
+    for (const key of initialOpen) {
+      if (merged[key] === undefined) {
+        merged[key] = true;
       }
-
-      return next;
-    });
-  }, [initialOpen, normalizedPathname]);
+    }
+    return merged;
+  }, [openState, normalizedPathname, initialOpen]);
 
   const handleToggle = (key: string) => {
-    setOpenMap((current) => ({
-      ...current,
-      [key]: !current[key],
-    }));
+    setOpenState((current) => {
+      const base = current.path === normalizedPathname ? current.map : {};
+      const currentVal = base[key] ?? initialOpen.includes(key);
+      return {
+        path: normalizedPathname,
+        map: {
+          ...base,
+          [key]: !currentVal,
+        },
+      };
+    });
   };
 
   return (
     <aside
-      className={`fixed top-0 left-0 z-50 flex h-screen flex-col border-r border-gray-200 bg-white px-4 text-gray-900 transition-all duration-300 ease-in-out dark:border-gray-800 dark:bg-gray-900 ${isExpanded || isMobileOpen || isHovered ? "w-[290px]" : "w-[90px]"
+      className={`fixed top-0 left-0 z-50 flex h-screen flex-col border-r border-gray-200 bg-white px-3 text-gray-900 transition-all duration-300 ease-in-out dark:border-gray-800 dark:bg-gray-900 ${isExpanded || isMobileOpen || isHovered ? "w-[290px]" : "w-[90px]"
         } ${isMobileOpen ? "translate-x-0" : "-translate-x-full"} lg:translate-x-0`}
       onMouseEnter={() => {
         if (!isExpanded) {
@@ -311,7 +343,7 @@ export function Sidebar() {
                         node={section}
                         pathname={normalizedPathname}
                         isCompact={isCompact}
-                        openMap={openMap}
+                        openMap={effectiveOpenMap}
                         onToggle={handleToggle}
                         hname={hname}
                       />

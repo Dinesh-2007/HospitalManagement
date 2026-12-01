@@ -635,11 +635,11 @@ export function HeaderUserDropdown() {
         <Dropdown
           isOpen={isDropdownOpen}
           onClose={() => setDropdownOpen(false)}
-          className="absolute right-0 top-full z-50 mt-2 w-48 rounded border border-gray-200 bg-white shadow-lg"
+          className="absolute right-0 top-full z-50 mt-2 w-48 rounded-xl border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-700 dark:bg-gray-900"
         >
           {isDoctor ? <DropdownItem onClick={() => setProfileModalOpen(true)}>Profile</DropdownItem> : null}
           <DropdownItem onClick={() => setChangePasswordModalOpen(true)}>Change Password</DropdownItem>
-          <DropdownItem onClick={handleLogout} className="text-red-600">
+          <DropdownItem onClick={handleLogout} className="text-red-600 dark:text-red-400">
             Logout
           </DropdownItem>
         </Dropdown>

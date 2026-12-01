@@ -30,6 +30,7 @@ All backend HTTP endpoints live under `app/api/`, delegate business logic to `li
 | `/api/[Hname]/patient-auth` | `POST` (`signin` / `signup`), `GET`, `PUT`, `DELETE` | `POST`: `requireTenantEnabled` + rate-limited; `GET`/`PUT`/`DELETE`: `requireStaffOrPatientAuth` | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`patientSignIn`, `patientSignUp`, `fetchFamilyMembers`, `updatePatient`, `deletePatient`) |
 | `/api/[Hname]/patient-records` | `GET` | `requireStaffModuleAccess` (`/records`, `/doctor-consultation`, `/doctor-schedule`, `/patient-history`) | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`fetchPatientRecords`) |
 | `/api/[Hname]/patient-search` | `GET` | `requireStaffModuleAccess` (clinical, registration, billing, pharmacy, bed, records modules) | `lib/services/patients.service.ts` | `lib/api/patients.ts` (`searchPatients`) |
+| `/api/[Hname]/global-search` | `GET` | `requireStaffAuth` + per-module RBAC & SuperAdmin feature-gate checks | `lib/services/global-search.service.ts` | `lib/api/global-search.ts` (`fetchGlobalSearch`) |
 | `/api/[Hname]/vitals` | `GET`, `POST` | `requireStaffModuleAccess` (`/patient-vitals`, `/doctor-consultation`, `/bed-management/care-plan`, plus `/records` on `GET`) | `lib/services/vitals.service.ts` | `lib/api/clinical.ts` (`fetchVitals`, `saveVitals`) |
 
 ### SuperAdmin Endpoints (`app/api/super-admin/*`)

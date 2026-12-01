@@ -64,7 +64,7 @@ export function PageLayout({ title, children }: PageLayoutProps) {
   };
 
   return (
-    <section className="w-full min-w-0 min-h-full rounded-2xl border bg-white px-4 py-5 dark:bg-transparent sm:px-5 lg:px-6">
+    <section className="w-full min-w-0 min-h-full rounded-2xl border border-gray-200 bg-white px-4 py-5 dark:border-gray-800 dark:bg-gray-900/50 sm:px-5 lg:px-6">
           <h1 className="sr-only">{title}</h1>
           <div className="w-full min-w-0 space-y-6">
             {matchedGroup ? (
