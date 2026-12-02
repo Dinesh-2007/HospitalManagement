@@ -80,10 +80,11 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 
 ### Shared Components & Contexts
 - `components/context/`: `HospitalCurrencyContext.tsx`, `HospitalTimezoneContext.tsx`, `RBACContext.tsx`, `SidebarContext.tsx`, `ThemeContext.tsx`.
-- `components/super-admin/`: `SuperAdminShell.tsx`.
-- `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out), `components/global-search.tsx` (`GlobalSearch` Ctrl+K / Cmd+K command palette).
-- `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`.
-- `components/page-layout.tsx`, `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
+- `components/super-admin/`: `SuperAdminShell.tsx` (fluid `w-full lg:flex` SuperAdmin layout shell).
+- `components/dashboard-shell.tsx`: Fluid `w-full lg:flex` tenant dashboard shell with `w-full min-w-0` content container.
+- `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out), `components/global-search.tsx` (`GlobalSearch` portal-rendered `Ctrl+K` / `Cmd+K` command palette with fuzzy/alias matching, recent pages, quick actions, and debounced `/api/[Hname]/global-search` record lookup).
+- `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`, separating expanded state from active route state (`hasActiveDescendant`) and auto-expanding active ancestors.
+- `components/page-layout.tsx` (fluid `w-full min-w-0` card container with `←` back-to-masters header link), `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
 - `components/ui/`: `asset-multi-select.tsx`, `button.tsx`, `formatted-date-time.tsx`, `input-field.tsx`, `label.tsx`, `live-hospital-clock.tsx` (isolated 1s interval clock), `multi-select.tsx`, `page-breadcrumb.tsx`, `phone-input.tsx`.
 - `components/icons/`: React SVG icon components exported via `components/icons/index.tsx` (includes `SettingsIcon`).
 - `components/profile/page.tsx`: Doctor personal & professional profile editor.
