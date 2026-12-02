@@ -1,0 +1,690 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  fetchDailyClosingReport,
+  type DailyClosingReportResponse,
+  type DailyReportDoctorSummary,
+} from "@/lib/api";
+import { formatDateOnly, formatDateTime } from "@/lib/date-format";
+import { formatMinutesLabel } from "./shared-badges";
+
+type DailyClosingReportTabProps = {
+  hname: string;
+  todayDate: string;
+  timezone: string;
+  departments: string[];
+  doctors: string[];
+  initialDepartment?: string;
+  initialDoctor?: string;
+  formatCurrency: (val: number) => string;
+};
+
+function addDays(dateStr: string, delta: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!m) return dateStr;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + delta));
+  return d.toISOString().slice(0, 10);
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function DailyClosingReportTab({
+  hname,
+  todayDate,
+  timezone,
+  departments,
+  doctors,
+  initialDepartment = "",
+  initialDoctor = "",
+  formatCurrency,
+}: DailyClosingReportTabProps) {
+  const [fromDate, setFromDate] = useState(todayDate);
+  const [toDate, setToDate] = useState(todayDate);
+  const [deptFilter, setDeptFilter] = useState(initialDepartment);
+  const [doctorFilter, setDoctorFilter] = useState(initialDoctor);
+  const [report, setReport] = useState<DailyClosingReportResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [drillDoctor, setDrillDoctor] = useState<DailyReportDoctorSummary | null>(null);
+
+  const loadReport = useCallback(async () => {
+    if (!hname) return;
+    setLoading(true);
+    setError("");
+    try {
+      const data = await fetchDailyClosingReport(hname, {
+        fromDate,
+        toDate,
+        department: deptFilter || undefined,
+        doctor: doctorFilter || undefined,
+      });
+      setReport(data);
+      if (doctorFilter && data.doctors.length === 1) {
+        setDrillDoctor(data.doctors[0]);
+      } else {
+        setDrillDoctor(null);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load daily closing report.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [hname, fromDate, toDate, deptFilter, doctorFilter]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadReport]);
+
+  const activeDoctorDetail = useMemo(() => {
+    if (drillDoctor) return drillDoctor;
+    if (doctorFilter && report?.doctors.length === 1) return report.doctors[0];
+    return null;
+  }, [drillDoctor, doctorFilter, report]);
+
+  const handleExportExcel = () => {
+    if (!report) return;
+    const rowsHtml: string[] = [];
+    if (activeDoctorDetail) {
+      rowsHtml.push(`
+        <tr><th colspan="14">Doctor Daily Closing & Collection Report — ${escapeHtml(activeDoctorDetail.doctorName)} (${escapeHtml(activeDoctorDetail.department)})</th></tr>
+        <tr><th colspan="14">Hospital: ${escapeHtml(report.hospital.name)} | Period: ${escapeHtml(formatDateOnly(report.fromDate))} to ${escapeHtml(formatDateOnly(report.toDate))} | Generated: ${escapeHtml(formatDateTime(report.generatedAt, timezone))}</th></tr>
+        <tr>
+          <th>Patient ID</th><th>Patient Name</th><th>Queue ID</th><th>Visit Type</th><th>Consult Type</th>
+          <th>Date & Time</th><th>Status</th><th>Invoice #</th><th>Fee</th><th>Discount</th><th>Tax</th><th>Net Payable</th><th>Amount Paid</th><th>Outstanding</th><th>Method</th><th>Payment Status</th>
+        </tr>
+      `);
+      for (const t of activeDoctorDetail.transactions) {
+        rowsHtml.push(`
+          <tr>
+            <td>${escapeHtml(t.patientId)}</td>
+            <td>${escapeHtml(t.patientName)}</td>
+            <td>${escapeHtml(t.queueId)}</td>
+            <td>${escapeHtml(t.visitType)}</td>
+            <td>${escapeHtml(t.consultationType)}</td>
+            <td>${escapeHtml(formatDateTime(t.consultationDateTime, timezone))}</td>
+            <td>${escapeHtml(t.consultationStatus)}</td>
+            <td>${escapeHtml(t.invoiceNumber ?? "—")}</td>
+            <td>${t.consultationFee}</td>
+            <td>${t.discount}</td>
+            <td>${t.tax}</td>
+            <td>${t.netPayable}</td>
+            <td>${t.amountPaid}</td>
+            <td>${t.outstandingAmount}</td>
+            <td>${escapeHtml(t.paymentMethod ?? "—")}</td>
+            <td>${escapeHtml(t.paymentStatus)}</td>
+          </tr>
+        `);
+      }
+    } else {
+      rowsHtml.push(`
+        <tr><th colspan="14">Daily Closing & Collection Summary — ${escapeHtml(report.hospital.name)}</th></tr>
+        <tr><th colspan="14">Period: ${escapeHtml(formatDateOnly(report.fromDate))} to ${escapeHtml(formatDateOnly(report.toDate))} | Generated By: ${escapeHtml(report.generatedBy)} at ${escapeHtml(formatDateTime(report.generatedAt, timezone))}</th></tr>
+        <tr>
+          <th>Doctor</th><th>Department</th><th>Scheduled</th><th>Walk-ins</th><th>Completed</th><th>Pending</th><th>Cancelled/No-show</th>
+          <th>Gross</th><th>Discounts</th><th>Net Payable</th><th>Collected</th><th>Outstanding</th><th>Refunds</th><th>Net Collection</th>
+        </tr>
+      `);
+      for (const d of report.doctors) {
+        rowsHtml.push(`
+          <tr>
+            <td>${escapeHtml(d.doctorName)}</td>
+            <td>${escapeHtml(d.department)}</td>
+            <td>${d.scheduledAppointments}</td>
+            <td>${d.walkInPatients}</td>
+            <td>${d.completedConsultations}</td>
+            <td>${d.pendingConsultations}</td>
+            <td>${d.cancelledAppointments + d.noShowPatients}</td>
+            <td>${d.grossCharges}</td>
+            <td>${d.discounts}</td>
+            <td>${d.netPayable}</td>
+            <td>${d.amountCollected}</td>
+            <td>${d.outstandingAmount}</td>
+            <td>${d.refunds}</td>
+            <td>${d.netCollection}</td>
+          </tr>
+        `);
+      }
+      rowsHtml.push(`
+        <tr>
+          <th>Total</th><th>—</th>
+          <th>${report.totals.scheduledAppointments}</th><th>${report.totals.walkInPatients}</th>
+          <th>${report.totals.completedConsultations}</th><th>${report.totals.pendingConsultations}</th><th>${report.totals.cancelledOrNoShow}</th>
+          <th>${report.totals.grossCharges}</th><th>${report.totals.discounts}</th><th>${report.totals.netPayable}</th>
+          <th>${report.totals.amountCollected}</th><th>${report.totals.outstandingAmount}</th><th>${report.totals.refunds}</th><th>${report.totals.netCollection}</th>
+        </tr>
+      `);
+    }
+
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;}th,td{border:1px solid #ccc;padding:6px 8px;}th{background:#f3f4f6;font-weight:bold;}</style></head><body><table>${rowsHtml.join("")}</table></body></html>`;
+    const blob = new Blob([html], { type: "application/vnd.ms-excel;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `daily-closing-report-${fromDate}-to-${toDate}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handlePrintOrPdf = () => {
+    if (!report) return;
+    const win = window.open("", "_blank", "width=1024,height=780");
+    if (!win) return;
+
+    const dateLabel =
+      report.fromDate === report.toDate
+        ? formatDateOnly(report.fromDate)
+        : `${formatDateOnly(report.fromDate)} – ${formatDateOnly(report.toDate)}`;
+
+    const docDetailHtml = activeDoctorDetail
+      ? `
+        <div class="section">
+          <h3>Doctor Information</h3>
+          <div class="grid-3">
+            <div><span>Doctor:</span> <strong>${escapeHtml(activeDoctorDetail.doctorName)}</strong></div>
+            <div><span>Doctor ID:</span> <strong>${escapeHtml(activeDoctorDetail.doctorId || "—")}</strong></div>
+            <div><span>Department:</span> <strong>${escapeHtml(activeDoctorDetail.department)}</strong></div>
+            <div><span>Specialization:</span> <strong>${escapeHtml(activeDoctorDetail.specialization || "—")}</strong></div>
+            <div><span>Consult Hours:</span> <strong>${escapeHtml(activeDoctorDetail.consultationHours || "—")}</strong></div>
+            <div><span>First / Last Consult:</span> <strong>${escapeHtml(formatDateTime(activeDoctorDetail.firstConsultationStart, timezone))} / ${escapeHtml(formatDateTime(activeDoctorDetail.lastConsultationEnd, timezone))}</strong></div>
+          </div>
+        </div>
+        <div class="section">
+          <h3>Activity & Financial Summary</h3>
+          <div class="grid-4">
+            <div class="kpi"><div>Scheduled / Walk-in</div><strong>${activeDoctorDetail.scheduledAppointments} / ${activeDoctorDetail.walkInPatients}</strong></div>
+            <div class="kpi"><div>Completed / Pending</div><strong>${activeDoctorDetail.completedConsultations} / ${activeDoctorDetail.pendingConsultations}</strong></div>
+            <div class="kpi"><div>Gross / Discounts</div><strong>${escapeHtml(formatCurrency(activeDoctorDetail.grossCharges))} / ${escapeHtml(formatCurrency(activeDoctorDetail.discounts))}</strong></div>
+            <div class="kpi"><div>Collected / Net</div><strong>${escapeHtml(formatCurrency(activeDoctorDetail.amountCollected))} / ${escapeHtml(formatCurrency(activeDoctorDetail.netCollection))}</strong></div>
+          </div>
+        </div>
+        <div class="section">
+          <h3>Payment Mode Breakdown</h3>
+          <table>
+            <thead><tr><th>Payment Mode</th><th>Transactions</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+              ${activeDoctorDetail.paymentModes.map((pm) => `<tr><td>${escapeHtml(pm.method)}</td><td>${pm.transactions}</td><td class="num">${escapeHtml(formatCurrency(pm.amount))}</td></tr>`).join("") || `<tr><td colspan="3">No collections recorded.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+        <div class="section">
+          <h3>Patient-wise Transaction Breakdown</h3>
+          <table>
+            <thead>
+              <tr><th>PID</th><th>Patient</th><th>Queue</th><th>Visit</th><th>Status</th><th>Invoice</th><th class="num">Net</th><th class="num">Paid</th><th class="num">Due</th><th>Method</th></tr>
+            </thead>
+            <tbody>
+              ${activeDoctorDetail.transactions.map((t) => `
+                <tr>
+                  <td>${escapeHtml(t.patientId)}</td>
+                  <td>${escapeHtml(t.patientName)}</td>
+                  <td>${escapeHtml(t.queueId)}</td>
+                  <td>${escapeHtml(t.visitType)}</td>
+                  <td>${escapeHtml(t.consultationStatus)}</td>
+                  <td>${escapeHtml(t.invoiceNumber ?? "—")}</td>
+                  <td class="num">${escapeHtml(formatCurrency(t.netPayable))}</td>
+                  <td class="num">${escapeHtml(formatCurrency(t.amountPaid))}</td>
+                  <td class="num">${escapeHtml(formatCurrency(t.outstandingAmount))}</td>
+                  <td>${escapeHtml(t.paymentMethod ?? "—")}</td>
+                </tr>
+              `).join("") || `<tr><td colspan="10">No patient visits recorded.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `
+      : `
+        <div class="section">
+          <h3>Hospital-wide Summary</h3>
+          <div class="grid-4">
+            <div class="kpi"><div>Total Visits</div><strong>${report.totals.totalAssignedPatients} (${report.totals.completedConsultations} Done)</strong></div>
+            <div class="kpi"><div>Gross / Discounts</div><strong>${escapeHtml(formatCurrency(report.totals.grossCharges))} / ${escapeHtml(formatCurrency(report.totals.discounts))}</strong></div>
+            <div class="kpi"><div>Net Payable</div><strong>${escapeHtml(formatCurrency(report.totals.netPayable))}</strong></div>
+            <div class="kpi"><div>Net Collection</div><strong>${escapeHtml(formatCurrency(report.totals.netCollection))}</strong></div>
+          </div>
+        </div>
+        <div class="section">
+          <h3>All Doctors Summary</h3>
+          <table>
+            <thead>
+              <tr><th>Doctor</th><th>Department</th><th class="num">Visits</th><th class="num">Done</th><th class="num">Gross</th><th class="num">Net</th><th class="num">Collected</th><th class="num">Due</th><th class="num">Refunds</th><th class="num">Net Coll.</th></tr>
+            </thead>
+            <tbody>
+              ${report.doctors.map((d) => `
+                <tr>
+                  <td>${escapeHtml(d.doctorName)}</td>
+                  <td>${escapeHtml(d.department)}</td>
+                  <td class="num">${d.totalAssignedPatients}</td>
+                  <td class="num">${d.completedConsultations}</td>
+                  <td class="num">${escapeHtml(formatCurrency(d.grossCharges))}</td>
+                  <td class="num">${escapeHtml(formatCurrency(d.netPayable))}</td>
+                  <td class="num">${escapeHtml(formatCurrency(d.amountCollected))}</td>
+                  <td class="num">${escapeHtml(formatCurrency(d.outstandingAmount))}</td>
+                  <td class="num">${escapeHtml(formatCurrency(d.refunds))}</td>
+                  <td class="num"><strong>${escapeHtml(formatCurrency(d.netCollection))}</strong></td>
+                </tr>
+              `).join("")}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th colspan="2">Grand Totals</th>
+                <th class="num">${report.totals.totalAssignedPatients}</th>
+                <th class="num">${report.totals.completedConsultations}</th>
+                <th class="num">${escapeHtml(formatCurrency(report.totals.grossCharges))}</th>
+                <th class="num">${escapeHtml(formatCurrency(report.totals.netPayable))}</th>
+                <th class="num">${escapeHtml(formatCurrency(report.totals.amountCollected))}</th>
+                <th class="num">${escapeHtml(formatCurrency(report.totals.outstandingAmount))}</th>
+                <th class="num">${escapeHtml(formatCurrency(report.totals.refunds))}</th>
+                <th class="num">${escapeHtml(formatCurrency(report.totals.netCollection))}</th>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      `;
+
+    win.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8" />
+        <title>Daily Closing & Collection Report</title>
+        <style>
+          @page { size: A4 landscape; margin: 14mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 10px; color: #6b7280; } }
+          body { font-family: Arial, sans-serif; color: #111827; margin: 0; font-size: 11px; }
+          .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e3a8a; padding-bottom: 10px; margin-bottom: 14px; }
+          .hosp-title { font-size: 18px; font-weight: bold; color: #1e3a8a; }
+          .meta { font-size: 10px; color: #4b5563; line-height: 1.5; }
+          .section { margin-bottom: 14px; page-break-inside: avoid; }
+          h3 { font-size: 12px; margin: 0 0 6px 0; color: #1f2937; text-transform: uppercase; letter-spacing: 0.04em; }
+          .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: #f9fafb; padding: 8px; border: 1px solid #e5e7eb; border-radius: 6px; }
+          .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+          .kpi { border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; background: #f9fafb; }
+          .kpi div { font-size: 10px; color: #6b7280; }
+          .kpi strong { font-size: 13px; color: #111827; }
+          table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+          thead { display: table-header-group; }
+          tr { page-break-inside: avoid; }
+          th, td { border: 1px solid #d1d5db; padding: 5px 7px; text-align: left; }
+          th { background: #f3f4f6; font-weight: 600; font-size: 10px; text-transform: uppercase; }
+          .num { text-align: right; }
+          .footer { margin-top: 16px; border-top: 1px solid #e5e7eb; padding-top: 8px; display: flex; justify-content: space-between; font-size: 10px; color: #6b7280; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div style="display:flex;gap:12px;align-items:center;">
+            ${report.hospital.logoUrl ? `<img src="${escapeHtml(report.hospital.logoUrl)}" alt="Logo" style="height:44px;width:44px;object-fit:contain;" />` : ""}
+            <div>
+              <div class="hosp-title">${escapeHtml(report.hospital.name)}</div>
+              <div class="meta">${escapeHtml(report.hospital.address)}</div>
+              <div class="meta">${[report.hospital.phone, report.hospital.email].filter(Boolean).map(escapeHtml).join(" · ")}</div>
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:14px;font-weight:bold;">Daily Closing & Collection Report</div>
+            <div class="meta">Period: <strong>${escapeHtml(dateLabel)}</strong></div>
+            <div class="meta">Timezone: ${escapeHtml(timezone)}</div>
+          </div>
+        </div>
+        ${docDetailHtml}
+        <div class="footer">
+          <div>Generated By: ${escapeHtml(report.generatedBy)}</div>
+          <div>Generated At: ${escapeHtml(formatDateTime(report.generatedAt, timezone))}</div>
+        </div>
+        <script>window.onload = function() { window.print(); };</script>
+      </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Controls & Export Toolbar */}
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900/60">
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="flex items-center gap-1.5 pb-1">
+            <button
+              type="button"
+              onClick={() => {
+                setFromDate(todayDate);
+                setToDate(todayDate);
+              }}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                fromDate === todayDate && toDate === todayDate
+                  ? "bg-brand-500 text-white"
+                  : "border border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const y = addDays(todayDate, -1);
+                setFromDate(y);
+                setToDate(y);
+              }}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                fromDate === addDays(todayDate, -1) && toDate === fromDate
+                  ? "bg-brand-500 text-white"
+                  : "border border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
+              }`}
+            >
+              Yesterday
+            </button>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-gray-500">From Date</label>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-gray-500">To Date</label>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-gray-500">Department</label>
+            <select
+              value={deptFilter}
+              onChange={(e) => {
+                setDeptFilter(e.target.value);
+                setDrillDoctor(null);
+              }}
+              className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-gray-500">Doctor</label>
+            <select
+              value={doctorFilter}
+              onChange={(e) => {
+                setDoctorFilter(e.target.value);
+                setDrillDoctor(null);
+              }}
+              className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+            >
+              <option value="">All Doctors</option>
+              {doctors.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!report}
+            onClick={handlePrintOrPdf}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-45 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+          >
+            Download PDF / Print
+          </button>
+          <button
+            type="button"
+            disabled={!report}
+            onClick={handleExportExcel}
+            className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
+          >
+            Export Excel
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      {loading && !report ? (
+        <div className="h-48 animate-pulse rounded-xl border border-gray-200 bg-gray-100/70 dark:border-gray-800 dark:bg-gray-800/50" />
+      ) : report ? (
+        <>
+          {/* Hospital-wide Financial Totals */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              ["Total Patients", `${report.totals.totalAssignedPatients} (${report.totals.completedConsultations} done)`],
+              ["Gross Charges", formatCurrency(report.totals.grossCharges)],
+              ["Discounts / Tax", `${formatCurrency(report.totals.discounts)} / ${formatCurrency(report.totals.tax)}`],
+              ["Net Payable", formatCurrency(report.totals.netPayable)],
+              ["Collected", formatCurrency(report.totals.amountCollected)],
+              ["Outstanding / Refunds", `${formatCurrency(report.totals.outstandingAmount)} / ${formatCurrency(report.totals.refunds)}`],
+            ].map(([label, val]) => (
+              <div key={String(label)} className="rounded-xl border border-gray-200 bg-white p-3.5 dark:border-gray-800 dark:bg-gray-900/60">
+                <div className="text-[11px] font-medium text-gray-500 dark:text-gray-400">{label}</div>
+                <div className="mt-1 text-base font-bold text-gray-900 dark:text-white">{val}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Payment Mode Totals + Department Totals */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900/60">
+              <h3 className="mb-2.5 text-sm font-semibold text-gray-800 dark:text-white">
+                Payment Mode Breakdown (Received in Period)
+              </h3>
+              {report.paymentModeTotals.length === 0 ? (
+                <p className="text-xs text-gray-500">No payment transactions recorded in this period.</p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {report.paymentModeTotals.map((pm) => (
+                    <div key={pm.method} className="rounded-lg border border-gray-200 p-2.5 dark:border-gray-800">
+                      <div className="text-[11px] font-medium text-gray-500">{pm.method}</div>
+                      <div className="text-sm font-bold text-gray-900 dark:text-white">{formatCurrency(pm.amount)}</div>
+                      <div className="text-[10px] text-gray-400">{pm.transactions} txn(s)</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900/60">
+              <h3 className="mb-2.5 text-sm font-semibold text-gray-800 dark:text-white">
+                Department-wise Collection Totals
+              </h3>
+              {report.departmentTotals.length === 0 ? (
+                <p className="text-xs text-gray-500">No department collections recorded.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-100 text-gray-500 dark:border-gray-800">
+                        <th className="py-1.5 text-left">Department</th>
+                        <th className="py-1.5 text-center">Visits</th>
+                        <th className="py-1.5 text-right">Net Payable</th>
+                        <th className="py-1.5 text-right">Collected</th>
+                        <th className="py-1.5 text-right">Due</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                      {report.departmentTotals.map((dt) => (
+                        <tr key={dt.department}>
+                          <td className="py-1.5 font-medium">{dt.department}</td>
+                          <td className="py-1.5 text-center">{dt.totalPatients}</td>
+                          <td className="py-1.5 text-right">{formatCurrency(dt.netPayable)}</td>
+                          <td className="py-1.5 text-right font-semibold text-emerald-600">{formatCurrency(dt.amountCollected)}</td>
+                          <td className="py-1.5 text-right text-amber-600">{formatCurrency(dt.outstandingAmount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Individual Doctor Breakdown OR All Doctors Summary Table */}
+          {activeDoctorDetail ? (
+            <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900/60">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3 dark:border-gray-800">
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                    {activeDoctorDetail.doctorName} — Daily Report
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    {activeDoctorDetail.department}
+                    {activeDoctorDetail.specialization ? ` · ${activeDoctorDetail.specialization}` : ""}
+                    {activeDoctorDetail.consultationHours ? ` · ${activeDoctorDetail.consultationHours}` : ""}
+                  </p>
+                </div>
+                {report.doctors.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrillDoctor(null);
+                      setDoctorFilter("");
+                    }}
+                    className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300"
+                  >
+                    ← Back to All Doctors
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 text-xs">
+                {[
+                  ["Scheduled / Walk-in", `${activeDoctorDetail.scheduledAppointments} / ${activeDoctorDetail.walkInPatients}`],
+                  ["New / Follow-up", `${activeDoctorDetail.newPatients} / ${activeDoctorDetail.followUpPatients}`],
+                  ["Completed / Pending", `${activeDoctorDetail.completedConsultations} / ${activeDoctorDetail.pendingConsultations}`],
+                  ["Cancel / No-show / Xfer", `${activeDoctorDetail.cancelledAppointments} / ${activeDoctorDetail.noShowPatients} / ${activeDoctorDetail.transferredPatients}`],
+                  ["Avg Consult / Wait", `${formatMinutesLabel(activeDoctorDetail.avgConsultationMinutes)} / ${formatMinutesLabel(activeDoctorDetail.avgWaitingMinutes)}`],
+                  ["Net Collection", formatCurrency(activeDoctorDetail.netCollection)],
+                ].map(([l, v]) => (
+                  <div key={String(l)} className="rounded-lg border border-gray-200 p-2.5 dark:border-gray-800">
+                    <div className="text-[11px] text-gray-500">{l}</div>
+                    <div className="mt-0.5 font-bold text-gray-900 dark:text-white">{v}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-gray-200 text-xs dark:divide-gray-800">
+                  <thead className="bg-gray-50 dark:bg-gray-800/80">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Patient</th>
+                      <th className="px-3 py-2 text-left">Queue / Visit</th>
+                      <th className="px-3 py-2 text-left">Consult Type & Time</th>
+                      <th className="px-3 py-2 text-left">Status</th>
+                      <th className="px-3 py-2 text-left">Invoice</th>
+                      <th className="px-3 py-2 text-right">Fee</th>
+                      <th className="px-3 py-2 text-right">Disc / Tax</th>
+                      <th className="px-3 py-2 text-right">Net</th>
+                      <th className="px-3 py-2 text-right">Paid</th>
+                      <th className="px-3 py-2 text-right">Due</th>
+                      <th className="px-3 py-2 text-left">Payment</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                    {activeDoctorDetail.transactions.map((t, idx) => (
+                      <tr key={`${t.patientId}-${idx}`}>
+                        <td className="px-3 py-2">
+                          <div className="font-semibold text-gray-900 dark:text-white">{t.patientName}</div>
+                          <div className="text-[10px] text-gray-500">{t.patientId}</div>
+                        </td>
+                        <td className="px-3 py-2">#{t.queueId} · {t.visitType}</td>
+                        <td className="px-3 py-2">
+                          <div>{t.consultationType}</div>
+                          <div className="text-[10px] text-gray-500">{formatDateTime(t.consultationDateTime, timezone)}</div>
+                        </td>
+                        <td className="px-3 py-2">{t.consultationStatus}</td>
+                        <td className="px-3 py-2 font-mono">{t.invoiceNumber || "—"}</td>
+                        <td className="px-3 py-2 text-right">{formatCurrency(t.consultationFee)}</td>
+                        <td className="px-3 py-2 text-right">{formatCurrency(t.discount)} / {formatCurrency(t.tax)}</td>
+                        <td className="px-3 py-2 text-right font-semibold">{formatCurrency(t.netPayable)}</td>
+                        <td className="px-3 py-2 text-right font-semibold text-emerald-600">{formatCurrency(t.amountPaid)}</td>
+                        <td className="px-3 py-2 text-right text-amber-600">{formatCurrency(t.outstandingAmount)}</td>
+                        <td className="px-3 py-2">{t.paymentMethod || "—"} ({t.paymentStatus})</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900/60">
+              <div className="border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+                <h3 className="text-sm font-semibold text-gray-800 dark:text-white">
+                  All Doctors Summary (Click a doctor row for detailed breakdown)
+                </h3>
+              </div>
+              <table className="min-w-full divide-y divide-gray-200 text-xs sm:text-sm dark:divide-gray-800">
+                <thead className="bg-gray-50 dark:bg-gray-800/80">
+                  <tr>
+                    <th className="px-3.5 py-2.5 text-left">Doctor</th>
+                    <th className="px-3.5 py-2.5 text-left">Department</th>
+                    <th className="px-3 py-2.5 text-center">Appts / Walk-in</th>
+                    <th className="px-3 py-2.5 text-center">Done / Pending</th>
+                    <th className="px-3 py-2.5 text-center">Cancel / No-show</th>
+                    <th className="px-3 py-2.5 text-right">Gross</th>
+                    <th className="px-3 py-2.5 text-right">Discounts</th>
+                    <th className="px-3 py-2.5 text-right">Net Payable</th>
+                    <th className="px-3 py-2.5 text-right">Collected</th>
+                    <th className="px-3 py-2.5 text-right">Outstanding</th>
+                    <th className="px-3 py-2.5 text-right">Net Collection</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {report.doctors.length === 0 ? (
+                    <tr>
+                      <td colSpan={11} className="px-4 py-8 text-center text-gray-500">
+                        No doctor activity or collections recorded for this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    report.doctors.map((d) => (
+                      <tr
+                        key={`${d.department}-${d.doctorName}`}
+                        onClick={() => setDrillDoctor(d)}
+                        className="cursor-pointer transition hover:bg-brand-50/50 dark:hover:bg-gray-800/60"
+                      >
+                        <td className="px-3.5 py-2.5 font-semibold text-brand-600 dark:text-brand-400">
+                          {d.doctorName}
+                        </td>
+                        <td className="px-3.5 py-2.5">{d.department}</td>
+                        <td className="px-3 py-2.5 text-center">{d.scheduledAppointments} / {d.walkInPatients}</td>
+                        <td className="px-3 py-2.5 text-center">{d.completedConsultations} / {d.pendingConsultations}</td>
+                        <td className="px-3 py-2.5 text-center">{d.cancelledAppointments + d.noShowPatients}</td>
+                        <td className="px-3 py-2.5 text-right">{formatCurrency(d.grossCharges)}</td>
+                        <td className="px-3 py-2.5 text-right">{formatCurrency(d.discounts)}</td>
+                        <td className="px-3 py-2.5 text-right font-medium">{formatCurrency(d.netPayable)}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-emerald-600">{formatCurrency(d.amountCollected)}</td>
+                        <td className="px-3 py-2.5 text-right text-amber-600">{formatCurrency(d.outstandingAmount)}</td>
+                        <td className="px-3 py-2.5 text-right font-bold text-gray-900 dark:text-white">{formatCurrency(d.netCollection)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
