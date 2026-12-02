@@ -1130,12 +1130,24 @@ export async function queryAppointments(
             "Lab",
             "Pharmacy",
             "Completed",
+            "No-show",
+            "Walked-out",
           ];
           if (!allowedStatuses.includes(body.status)) {
             throw new ValidationError("Invalid status.");
           }
+          const isConsltOrCompleted =
+            body.status === "Conslt" || body.status === "Completed";
           const updated = await pool.query(
-            `UPDATE ${quoteIdentifier(TABLE_NAME)} SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+            isConsltOrCompleted
+              ? `UPDATE ${quoteIdentifier(TABLE_NAME)}
+                 SET status = $1,
+                     consultation_started_at = COALESCE(consultation_started_at, NOW()),
+                     consultation_ended_at = COALESCE(consultation_ended_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id = $2
+                 RETURNING *`
+              : `UPDATE ${quoteIdentifier(TABLE_NAME)} SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
             [body.status, appointmentId],
           );
           if (updated.rowCount === 0) {

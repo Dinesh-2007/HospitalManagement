@@ -1,9 +1,10 @@
 import type { Pool } from "pg";
 import { getTenantDB } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
-import { isColumnGenerated } from "@/lib/db/helpers";
+import { isColumnGenerated, tableExists } from "@/lib/db/helpers";
 import { quoteIdentifier } from "@/lib/master-form-table";
 import {
+  getDayNameInTimezone,
   getHospitalTimezone,
   getNowTimeShortInTimezone,
   getTodayInTimezone,
@@ -243,6 +244,21 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
     });
     const currentTime =
       appointmentTime || getNowTimeShortInTimezone(tz.timezone);
+
+    // Revalidate doctor availability & capacity before inserting walk-in
+    const availability = await getDepartmentDoctorAvailability(hname);
+    const targetDoc = availability.departments
+      .flatMap((d) => d.doctors)
+      .find(
+        (d) =>
+          d.name.trim().toLowerCase() === doctor.trim().toLowerCase() &&
+          d.department.trim().toLowerCase() === department.trim().toLowerCase(),
+      );
+    if (targetDoc && targetDoc.availabilityStatus !== "Available") {
+      throw new ValidationError(
+        `Dr. ${targetDoc.name} is currently ${targetDoc.availabilityStatus.toLowerCase()} (${targetDoc.availabilityReason}).`,
+      );
+    }
 
     const walkInNum = await generateWalkInNumber(pool, today);
     const dateCompact = today.replace(/-/g, "");
@@ -516,5 +532,404 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
     queueId: queueIdValue,
     patientId: resolvedPatientId,
     patientName: apptRecord.patient_name,
+  };
+}
+
+export type DoctorAvailabilityStatus = "Available" | "Full" | "Unavailable";
+
+export type DoctorAvailabilityItem = {
+  name: string;
+  code: string;
+  department: string;
+  specialization: string;
+  totalAppointments: number;
+  checkedIn: number;
+  walkedOut: number;
+  remainingAppointments: number | null;
+  appointmentLimit: number | null;
+  patientsWaiting: number;
+  availabilityStatus: DoctorAvailabilityStatus;
+  availabilityReason: string;
+  scheduleWindow: string | null;
+};
+
+export type DepartmentAvailabilitySummary = {
+  name: string;
+  code: string;
+  totalDoctors: number;
+  availableDoctors: number;
+  patientsWaiting: number;
+  isAvailable: boolean;
+  doctors: DoctorAvailabilityItem[];
+};
+
+export type CheckInAvailabilityResponse = {
+  today: string;
+  timezone: string;
+  departments: DepartmentAvailabilitySummary[];
+};
+
+function parseDaysList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        return parsed.map((v) => String(v).trim()).filter(Boolean);
+      }
+    } catch {
+      return value
+        .replace(/[\[\]"]/g, "")
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function parseTimeToMinutes(timeStr: string): number | null {
+  const clean = timeStr.trim().slice(0, 5);
+  const match = /^(\d{1,2}):(\d{2})$/.exec(clean);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
+}
+
+function isTimestampActiveNow(
+  activeFromRaw: unknown,
+  inactiveFromRaw: unknown,
+  nowDate: Date,
+): { active: boolean; reason: string } {
+  if (activeFromRaw) {
+    const activeFrom = new Date(String(activeFromRaw));
+    if (!Number.isNaN(activeFrom.getTime()) && nowDate < activeFrom) {
+      return { active: false, reason: "Not yet active" };
+    }
+  }
+  if (inactiveFromRaw) {
+    const inactiveFrom = new Date(String(inactiveFromRaw));
+    if (!Number.isNaN(inactiveFrom.getTime()) && nowDate >= inactiveFrom) {
+      return { active: false, reason: "Inactive" };
+    }
+  }
+  return { active: true, reason: "" };
+}
+
+export async function getDepartmentDoctorAvailability(
+  hname: string,
+): Promise<CheckInAvailabilityResponse> {
+  const pool = await getTenantDB(hname);
+  const tz = await getHospitalTimezone(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const today = getTodayInTimezone(tz.timezone);
+  const dayName = getDayNameInTimezone(tz.timezone);
+  const nowTime = getNowTimeShortInTimezone(tz.timezone);
+  const nowMinutes = parseTimeToMinutes(nowTime);
+  const nowDate = new Date();
+
+  const [hasDeptTable, hasDoctorTable, hasScheduleTable] = await Promise.all([
+    tableExists(pool, "department_master"),
+    tableExists(pool, "consultant_doctor_master"),
+    tableExists(pool, "consultant_doctor_schedule"),
+  ]);
+
+  const [deptRes, doctorRes, scheduleRes, apptRes, overrideRes] = await Promise.all([
+    hasDeptTable
+      ? pool.query<Record<string, unknown>>(
+          `SELECT * FROM ${quoteIdentifier("department_master")} ORDER BY id ASC`,
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    hasDoctorTable
+      ? pool.query<Record<string, unknown>>(
+          `SELECT * FROM ${quoteIdentifier("consultant_doctor_master")} ORDER BY id ASC`,
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    hasScheduleTable
+      ? pool.query<Record<string, unknown>>(
+          `SELECT * FROM ${quoteIdentifier("consultant_doctor_schedule")} ORDER BY id ASC`,
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    pool.query<Record<string, unknown>>(
+      `SELECT doctor, department, status, check_in_time
+       FROM ${quoteIdentifier(TABLE_NAME)}
+       WHERE appointment_date = $1
+         AND LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'canceled')`,
+      [today],
+    ),
+    pool
+      .query<{ doctor_name: string; status: string; reason: string | null }>(
+        `SELECT doctor_name, status, reason
+         FROM doctor_status_overrides
+         WHERE effective_date = $1::date`,
+        [today],
+      )
+      .catch(() => ({ rows: [] as { doctor_name: string; status: string; reason: string | null }[] })),
+  ]);
+
+  const overrideMap = new Map<string, { status: string; reason: string | null }>();
+  for (const ov of overrideRes.rows) {
+    const key = String(ov.doctor_name ?? "").trim().toLowerCase();
+    if (key) {
+      overrideMap.set(key, {
+        status: String(ov.status ?? ""),
+        reason: ov.reason ? String(ov.reason) : null,
+      });
+    }
+  }
+
+  // Index today's appointments by normalized doctor name
+  const statsByDoctor = new Map<
+    string,
+    { total: number; checkedIn: number; walkedOut: number }
+  >();
+  for (const row of apptRes.rows) {
+    const docKey = String(row.doctor ?? "").trim().toLowerCase();
+    if (!docKey) continue;
+    const current = statsByDoctor.get(docKey) ?? {
+      total: 0,
+      checkedIn: 0,
+      walkedOut: 0,
+    };
+    current.total += 1;
+    const status = String(row.status ?? "").trim().toLowerCase();
+    const hasCheckIn =
+      Boolean(row.check_in_time) ||
+      [
+        "checked in",
+        "vitals",
+        "conslt",
+        "lab",
+        "pharmacy",
+        "completed",
+        "walked out",
+        "walkedout",
+      ].includes(status);
+    if (hasCheckIn) current.checkedIn += 1;
+    if (status === "walked out" || status === "walkedout" || status === "completed") {
+      current.walkedOut += 1;
+    }
+    statsByDoctor.set(docKey, current);
+  }
+
+  // Group schedules by normalized doctor name
+  const schedulesByDoctor = new Map<string, Record<string, unknown>[]>();
+  for (const sched of scheduleRes.rows) {
+    const docKey = String(
+      sched.consultant_doctor_name ?? sched.consultantDoctorName ?? "",
+    )
+      .trim()
+      .toLowerCase();
+    if (!docKey) continue;
+    const list = schedulesByDoctor.get(docKey) ?? [];
+    list.push(sched);
+    schedulesByDoctor.set(docKey, list);
+  }
+
+  // Build department map from department_master
+  const deptMap = new Map<
+    string,
+    { name: string; code: string; doctors: DoctorAvailabilityItem[] }
+  >();
+  for (const row of deptRes.rows) {
+    const name = String(
+      row.department_type ??
+        row.departmentType ??
+        row.department_name ??
+        row.name ??
+        row.code ??
+        "",
+    ).trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!deptMap.has(key)) {
+      deptMap.set(key, {
+        name,
+        code: String(row.code ?? "").trim(),
+        doctors: [],
+      });
+    }
+  }
+
+  // Evaluate each doctor's availability & queue stats
+  for (const row of doctorRes.rows) {
+    const name = String(
+      row.doctor_consultant_name ??
+        row.doctorConsultantName ??
+        row.consultant_doctor_name ??
+        row.name ??
+        "",
+    ).trim();
+    if (!name) continue;
+
+    const deptName = String(
+      row.clinic ?? row.department ?? row.department_type ?? row.departmentType ?? "",
+    ).trim();
+    if (!deptName) continue;
+
+    const deptKey = deptName.toLowerCase();
+    if (!deptMap.has(deptKey)) {
+      deptMap.set(deptKey, { name: deptName, code: "", doctors: [] });
+    }
+
+    const docKey = name.toLowerCase();
+    const stats = statsByDoctor.get(docKey) ?? {
+      total: 0,
+      checkedIn: 0,
+      walkedOut: 0,
+    };
+    const patientsWaiting = Math.max(0, stats.checkedIn - stats.walkedOut);
+
+    const activeState = isTimestampActiveNow(
+      row.active_from ?? row.activeFrom,
+      row.inactive_from ?? row.inactiveFrom,
+      nowDate,
+    );
+
+    const docSchedules = schedulesByDoctor.get(docKey) ?? [];
+    const matchingTodaySchedules = docSchedules.filter((s) => {
+      const schedActive = isTimestampActiveNow(
+        s.active_from ?? s.activeFrom,
+        s.inactive_from ?? s.inactiveFrom,
+        nowDate,
+      );
+      if (!schedActive.active) return false;
+
+      const fromDate = normalizeDateStr(
+        s.appointment_from_date ?? s.appointmentFromDate,
+      );
+      const toDate = normalizeDateStr(
+        s.appointment_to_date ?? s.appointmentToDate,
+      );
+      if (fromDate && today < fromDate) return false;
+      if (toDate && today > toDate) return false;
+
+      const days = parseDaysList(s.days_available ?? s.daysAvailable);
+      if (days.length > 0 && !days.some((d) => d.toLowerCase() === dayName.toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+
+    // Check time window on matching schedules
+    let scheduleWindow: string | null = null;
+    let hasActiveTimeWindow = false;
+    let shiftEnded = false;
+    let slotCapacityFromSchedule: number | null = null;
+
+    for (const s of matchingTodaySchedules) {
+      const fromTime = String(s.available_time_from ?? s.availableTimeFrom ?? "").trim().slice(0, 5);
+      const toTime = String(s.available_time_to ?? s.availableTimeTo ?? "").trim().slice(0, 5);
+      const fromMin = fromTime ? parseTimeToMinutes(fromTime) : null;
+      const toMin = toTime ? parseTimeToMinutes(toTime) : null;
+      const slotMinutes = Number(s.time_slot_minutes ?? s.timeSlotMinutes ?? 0);
+
+      if (fromTime && toTime && !scheduleWindow) {
+        scheduleWindow = `${fromTime} – ${toTime}`;
+      }
+
+      if (fromMin !== null && toMin !== null && slotMinutes > 0 && toMin > fromMin) {
+        const slots = Math.floor((toMin - fromMin) / slotMinutes);
+        slotCapacityFromSchedule = (slotCapacityFromSchedule ?? 0) + slots;
+      }
+
+      if (toMin !== null && nowMinutes !== null && nowMinutes > toMin) {
+        shiftEnded = true;
+      } else {
+        hasActiveTimeWindow = true;
+      }
+    }
+
+    const rawLimit = Number(
+      row.appointment_schedule_limit ?? row.appointmentScheduleLimit ?? 0,
+    );
+    const appointmentLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? rawLimit
+        : slotCapacityFromSchedule !== null && slotCapacityFromSchedule > 0
+          ? slotCapacityFromSchedule
+          : null;
+
+    const remainingAppointments =
+      appointmentLimit !== null ? Math.max(0, appointmentLimit - stats.total) : null;
+
+    let availabilityStatus: DoctorAvailabilityStatus = "Available";
+    let availabilityReason = "Available today";
+    const manualOverride = overrideMap.get(docKey) ?? null;
+
+    if (!activeState.active) {
+      availabilityStatus = "Unavailable";
+      availabilityReason = activeState.reason;
+    } else if (manualOverride) {
+      if (
+        manualOverride.status === "On Break" ||
+        manualOverride.status === "Off Duty" ||
+        manualOverride.status === "Unavailable"
+      ) {
+        availabilityStatus = "Unavailable";
+        availabilityReason = manualOverride.reason || manualOverride.status;
+      } else if (remainingAppointments !== null && remainingAppointments <= 0) {
+        availabilityStatus = "Full";
+        availabilityReason = "Appointment limit reached";
+      }
+    } else if (matchingTodaySchedules.length === 0) {
+      availabilityStatus = "Unavailable";
+      availabilityReason = "No schedule today";
+    } else if (!hasActiveTimeWindow && shiftEnded) {
+      availabilityStatus = "Unavailable";
+      availabilityReason = "Shift ended";
+    } else if (remainingAppointments !== null && remainingAppointments <= 0) {
+      availabilityStatus = "Full";
+      availabilityReason = "Appointment limit reached";
+    }
+
+    deptMap.get(deptKey)!.doctors.push({
+      name,
+      code: String(row.code ?? "").trim(),
+      department: deptName,
+      specialization: String(row.specialization ?? "").trim(),
+      totalAppointments: stats.total,
+      checkedIn: stats.checkedIn,
+      walkedOut: stats.walkedOut,
+      remainingAppointments,
+      appointmentLimit,
+      patientsWaiting,
+      availabilityStatus,
+      availabilityReason,
+      scheduleWindow,
+    });
+  }
+
+  const departments: DepartmentAvailabilitySummary[] = Array.from(deptMap.values()).map(
+    (dept) => {
+      const totalDoctors = dept.doctors.length;
+      const availableDoctors = dept.doctors.filter(
+        (d) => d.availabilityStatus === "Available",
+      ).length;
+      const patientsWaiting = dept.doctors.reduce(
+        (sum, d) => sum + d.patientsWaiting,
+        0,
+      );
+      return {
+        name: dept.name,
+        code: dept.code,
+        totalDoctors,
+        availableDoctors,
+        patientsWaiting,
+        isAvailable: availableDoctors > 0,
+        doctors: dept.doctors,
+      };
+    },
+  );
+
+  return {
+    today,
+    timezone: tz.timezone,
+    departments,
   };
 }

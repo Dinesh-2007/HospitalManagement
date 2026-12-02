@@ -464,7 +464,28 @@ export async function createFormRow(
   }
 
   if (tableName === "doctor_consultation_entry") {
-    publishTenantEvent(hname, ["consultations", "care_plans", "pharmacy", "billing"]);
+    if (values.tokenNumber) {
+      const tokenStr = String(values.tokenNumber).trim();
+      const isCompleted = String(values.status ?? "").trim().toLowerCase() === "completed";
+      if (tokenStr) {
+        await pool
+          .query(
+            isCompleted
+              ? `UPDATE appointments
+                 SET consultation_started_at = COALESCE(consultation_started_at, NOW()),
+                     consultation_ended_at = COALESCE(consultation_ended_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id::text = $1 OR appointment_id_display = $1`
+              : `UPDATE appointments
+                 SET consultation_started_at = COALESCE(consultation_started_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id::text = $1 OR appointment_id_display = $1`,
+            [tokenStr],
+          )
+          .catch(() => {});
+      }
+    }
+    publishTenantEvent(hname, ["consultations", "appointments", "care_plans", "pharmacy", "billing"]);
   } else if (tableName === "pharmacy_dispensing") {
     publishTenantEvent(hname, ["pharmacy", "billing"]);
   }
@@ -551,7 +572,28 @@ export async function updateFormRow(
   }
 
   if (tableName === "doctor_consultation_entry") {
-    publishTenantEvent(hname, ["consultations", "care_plans", "pharmacy", "billing"]);
+    if (values.tokenNumber) {
+      const tokenStr = String(values.tokenNumber).trim();
+      const isCompleted = String(values.status ?? "").trim().toLowerCase() === "completed";
+      if (tokenStr) {
+        await pool
+          .query(
+            isCompleted
+              ? `UPDATE appointments
+                 SET consultation_started_at = COALESCE(consultation_started_at, NOW()),
+                     consultation_ended_at = COALESCE(consultation_ended_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id::text = $1 OR appointment_id_display = $1`
+              : `UPDATE appointments
+                 SET consultation_started_at = COALESCE(consultation_started_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id::text = $1 OR appointment_id_display = $1`,
+            [tokenStr],
+          )
+          .catch(() => {});
+      }
+    }
+    publishTenantEvent(hname, ["consultations", "appointments", "care_plans", "pharmacy", "billing"]);
   } else if (tableName === "pharmacy_dispensing") {
     publishTenantEvent(hname, ["pharmacy", "billing"]);
   }
@@ -585,7 +627,7 @@ export async function deleteFormRow(
   }
 
   if (tableName === "doctor_consultation_entry") {
-    publishTenantEvent(hname, ["consultations", "care_plans", "pharmacy", "billing"]);
+    publishTenantEvent(hname, ["consultations", "appointments", "care_plans", "pharmacy", "billing"]);
   } else if (tableName === "pharmacy_dispensing") {
     publishTenantEvent(hname, ["pharmacy", "billing"]);
   }

@@ -24,7 +24,7 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 | Route | File(s) | Purpose |
 | --- | --- | --- |
 | `/dashboard` | `app/[Hname]/dashboard/page.tsx`, `components/admin-dashboard-page.tsx` | Admin-only live daily operations dashboard (appointments, walk-ins, available doctors + shift ranges, OP, IP, exits, pharmacy, revenue) with click-to-drill-down detail tables |
-| `/checkin` | `app/[Hname]/checkin/page.tsx` | Patient check-in (scheduled appointments + walk-in registration, attendant capture, QR tokens) |
+| `/checkin` | `app/[Hname]/checkin/` (`page.tsx`, `_components/overview-tab.tsx`, `_components/department-availability-tab.tsx`, `_components/doctor-live-status-tab.tsx`, `_components/patient-queue-tab.tsx`, `_components/daily-closing-report-tab.tsx`, `_components/shared-badges.tsx`) | 5-tab Reception Operations & Daily Closing Dashboard (overview KPIs, department availability cards, live doctor status & manual overrides, patient check-in/queue drawer, walk-in department/doctor dashboard, and doctor-wise daily closing PDF/Excel/Print reports) |
 | `/patient-registration` | `app/[Hname]/patient-registration/page.tsx` | Staff registration of patients and family links |
 | `/patient-vitals` | `app/[Hname]/patient-vitals/page.tsx` | Record & update patient vitals (BP, temperature, SpO2, BMI, sugar) |
 | `/doctor-consultation` | `app/[Hname]/doctor-consultation/` (`page.tsx`, `types.ts`, `prescription-table.tsx`, `_components/multi-select-dropdown.tsx`, `_components/screening-imaging-table.tsx`, `_components/doctor-treatment-note-group.tsx`, `_components/care-plan-table.tsx`) | Doctor consultation queue (Upcoming/Draft/Completed), ICD-11 diagnosis search, imaging, care plan & prescription entry |
@@ -46,10 +46,9 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 - `/queue-management/in-patient` (`in-patient/page.tsx`) — Inpatient admission queue.
 
 ### Billing (`app/[Hname]/billing/`)
-Shared TailAdmin theme components, KPI summary strip, timezone-safe date filtering, Pay Draft modal, and XSS-safe printable/PDF invoice renderer live in `components/billing/billing-shared.tsx`:
-- `/billing/consultation-billing` -> renders `components/consultation-billing-dashboard.tsx` (active discount schema presets, registration fee, tax, draft pay/cancel, printable/PDF receipt)
-- `/billing/pharmacy-billing` -> renders `components/pharmacy-billing-dashboard.tsx` (batch/expiry & GST breakdown, returned-medicine offset, active discount schema presets, draft pay/cancel, printable/PDF receipt)
-- `/billing/discharge-billing` -> renders `components/discharge-billing-dashboard.tsx` (itemized `bed_billing_line` ledger, clinical-discharge draft sync, active discount schema presets, tax/misc charges, draft pay/cancel, printable/PDF receipt)
+- `/billing/consultation-billing` -> renders `components/consultation-billing-dashboard.tsx`
+- `/billing/pharmacy-billing` -> renders `components/pharmacy-billing-dashboard.tsx`
+- `/billing/discharge-billing` -> renders `components/discharge-billing-dashboard.tsx`
 
 ### Bed Management (`app/[Hname]/bed-management/`)
 - `layout.tsx` — shared layout for bed management section
@@ -65,7 +64,7 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 - **Accounts & Finance**: `account-type`, `bank-master`, `credit-card-type-master`, `currency`, `ledger-master`, `ledger-type`, `pay-mode`, `payment-terms`, `reason`, `sub-ledger-master`, `tax-master`, `service` (under `/masters/pharmacy-inventory-masters/service`).
 - **Administrative & General**: `holiday-master`, `holiday-type`, `medical-certificate`, `reason`, `relationship`.
 - **Clinical**: `allergy`, `disease`, `medicine-usage`, `patient-details`, `patient-type`, `symptoms`.
-- **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule` (custom schedule CRUD page with date-range day auto-detection, time window/slot calculation, and live schedule summary backed by `@/lib/api` form helpers for `consultant_doctor_schedule` and `consultant_doctor_master`), `consultation-fee-management` (dynamic date-range doctor consultation fee scheduling & automatic pricing preview via `components/consultation-fee-management-page.tsx`), `department-master`.
+- **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule` (custom schedule CRUD page with date-range day auto-detection, time window/slot calculation, and live schedule summary backed by `@/lib/api` form helpers for `consultant_doctor_schedule` and `consultant_doctor_master`), `department-master`.
 - **Lab & Hospital Facility**: `assets` (under `/masters/pharmacy-inventory-masters/assets`), `bed`, `bed-type`, `building-master`, `equipment-master`, `floor-master`, `lab`, `medicine-usage`, `operation-theater`, `room-master`, `room-purpose`, `room-type`, `ward`.
 - **Pharmacy & Inventory**: `generic-master`, `hospital-master`, `item-category`, `item-master` (SKU catalog with `genericName`, `strength`, `dosageForm`, `hsnCode`, `taxPercent`, `conversionFactor`), `item-uom`, `manufacturer`, `medical-certificate`, `medicine-usage`, `vendor-master`, `warehouse-master`.
 - **Active/Inactive Lifecycle Fields**: Only `ledger-master`, `sub-ledger-master`, `consultant-doctor`, and `consultant-doctor-schedule` retain `activeFrom`, `inactiveFrom`, and `inactiveReason` form fields; all other masters omit them from the UI (existing DB columns remain intact for backward compatibility).
@@ -80,6 +79,10 @@ Most master screens are driven by `lib/navigation.ts` (`mastersData`) and render
 
 ### Shared Components & Contexts
 - `components/context/`: `HospitalCurrencyContext.tsx`, `HospitalTimezoneContext.tsx`, `RBACContext.tsx`, `SidebarContext.tsx`, `ThemeContext.tsx`.
+- `components/super-admin/`: `SuperAdminShell.tsx`.
+- `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out), `components/global-search.tsx` (`GlobalSearch` Ctrl+K / Cmd+K command palette).
+- `components/sidebar.tsx` + `components/left-sidebar.css`: RBAC-filtered navigation sidebar built from `lib/navigation.ts`.
+- `components/page-layout.tsx`, `components/backdrop.tsx`, `components/dropdown.tsx`, `components/dropdown-item.tsx`, `components/date-picker.tsx`, `components/patient-profile-layout.tsx`.
 - `components/super-admin/`: `SuperAdminShell.tsx` (fluid `w-full lg:flex` SuperAdmin layout shell).
 - `components/dashboard-shell.tsx`: Fluid `w-full lg:flex` tenant dashboard shell with `w-full min-w-0` content container.
 - `components/header/`: `header.tsx`, `header-user-dropdown.tsx` (user menu, password change modal, sign out), `components/global-search.tsx` (`GlobalSearch` portal-rendered `Ctrl+K` / `Cmd+K` command palette with fuzzy/alias matching, recent pages, quick actions, and debounced `/api/[Hname]/global-search` record lookup).

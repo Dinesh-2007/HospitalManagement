@@ -8,18 +8,32 @@ import { validateDateOfBirth } from "../../../lib/date-validation";
 import { formatDateTime } from "../../../lib/date-format";
 import { useHospitalTimezone } from "../../../components/context/HospitalTimezoneContext";
 import { useHospitalCurrency } from "../../../components/context/HospitalCurrencyContext";
+import { useRBAC } from "../../../components/context/RBACContext";
 import { PhoneInputField } from "../../../components/ui/phone-input";
 import { LiveHospitalClock } from "../../../components/ui/live-hospital-clock";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
 import {
+  fetchCheckInAvailability,
   fetchFormRowsBatch,
+  fetchReceptionDashboard,
   fetchVitals,
   patientSignIn,
   patientSignUp,
   performCheckIn,
   resolveConsultationFeeApi,
+  updateDoctorOperationalStatusApi,
+  type CheckInAvailabilityResponse,
+  type DepartmentAvailabilitySummary,
+  type ManualDoctorOverrideStatus,
+  type ReceptionDashboardResponse,
+  type ReceptionQueueRow,
 } from "@/lib/api";
 import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+import { OverviewTab, type ReceptionTabKey } from "./_components/overview-tab";
+import { DepartmentAvailabilityTab } from "./_components/department-availability-tab";
+import { DoctorLiveStatusTab } from "./_components/doctor-live-status-tab";
+import { PatientQueueTab } from "./_components/patient-queue-tab";
+import { DailyClosingReportTab } from "./_components/daily-closing-report-tab";
 
 const CHECKIN_TOPICS = ["appointments", "vitals"] as const;
 
@@ -64,7 +78,16 @@ export default function CheckInPage() {
   const hname = params?.Hname as string;
   const { todayDate, timezone } = useHospitalTimezone();
   const { formatCurrency } = useHospitalCurrency();
+  const { isAdmin, canAccess } = useRBAC();
   const [date, setDate] = useState(() => todayDate);
+  const [activeTab, setActiveTab] = useState<ReceptionTabKey>("overview");
+  const [dashboardData, setDashboardData] = useState<ReceptionDashboardResponse | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [autoRefreshSeconds, setAutoRefreshSeconds] = useState<number>(30);
+  const [queueQuickFilter, setQueueQuickFilter] = useState<string>("All");
+  const [reportInitialDept, setReportInitialDept] = useState<string>("");
+  const [reportInitialDoctor, setReportInitialDoctor] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [rows, setRows] = useState<VitalsRow[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
@@ -80,6 +103,10 @@ export default function CheckInPage() {
   // Walk-in modal state variables
   const [showWalkInModal, setShowWalkInModal] = useState(false);
   const [walkInStep, setWalkInStep] = useState<"phone" | "register" | "consultation">("phone");
+  const [availabilityData, setAvailabilityData] = useState<CheckInAvailabilityResponse | null>(null);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
+  const [deptSearch, setDeptSearch] = useState("");
   const [walkInPhone, setWalkInPhone] = useState("");
   const [showWalkInOtp, setShowWalkInOtp] = useState(false);
   const [walkInEnteredOtp, setWalkInEnteredOtp] = useState("");
@@ -285,6 +312,53 @@ export default function CheckInPage() {
     setWalkInStep("consultation");
   };
 
+  const loadAvailability = useCallback(async () => {
+    if (!hname) return;
+    setAvailabilityLoading(true);
+    setAvailabilityError("");
+    try {
+      const data = await fetchCheckInAvailability(hname);
+      setAvailabilityData(data);
+      setWalkInDept((prevDept) => {
+        if (prevDept && data.departments.some((d) => d.name === prevDept)) {
+          return prevDept;
+        }
+        const firstAvailable = data.departments.find((d) => d.isAvailable);
+        return firstAvailable?.name ?? data.departments[0]?.name ?? "";
+      });
+    } catch (err) {
+      setAvailabilityError(
+        err instanceof Error ? err.message : "Failed to load department availability.",
+      );
+    } finally {
+      setAvailabilityLoading(false);
+    }
+  }, [hname]);
+
+  useEffect(() => {
+    if (!showWalkInModal || walkInStep !== "consultation") return;
+    const id = window.setTimeout(() => {
+      void loadAvailability();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [showWalkInModal, walkInStep, loadAvailability]);
+
+  const filteredDepartments = useMemo(() => {
+    const list = availabilityData?.departments ?? [];
+    const q = deptSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        d.code.toLowerCase().includes(q),
+    );
+  }, [availabilityData, deptSearch]);
+
+  const selectedDeptSummary: DepartmentAvailabilitySummary | null = useMemo(() => {
+    const list = availabilityData?.departments ?? [];
+    return list.find((d) => d.name === walkInDept) ?? null;
+  }, [availabilityData, walkInDept]);
+
   const handleWalkInCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setWalkInError("");
@@ -298,6 +372,21 @@ export default function CheckInPage() {
     }
     setWalkInSubmitting(true);
     try {
+      // Revalidate doctor availability before confirming check-in
+      const latestAvailability = await fetchCheckInAvailability(hname);
+      setAvailabilityData(latestAvailability);
+      const latestDept = latestAvailability.departments.find((d) => d.name === walkInDept);
+      const latestDoc = latestDept?.doctors.find((d) => d.name === walkInDoctor);
+      if (!latestDoc || latestDoc.availabilityStatus !== "Available") {
+        setWalkInError(
+          latestDoc
+            ? `${latestDoc.name} is currently ${latestDoc.availabilityStatus.toLowerCase()} (${latestDoc.availabilityReason}). Please select another doctor.`
+            : "Selected doctor is no longer available. Please select another doctor.",
+        );
+        setWalkInSubmitting(false);
+        return;
+      }
+
       let patientId = walkInRegForm.patientId;
       const internalId = walkInRegForm.internalId;
 
@@ -368,6 +457,25 @@ export default function CheckInPage() {
     return `${day}-${month}-${year}`;
   }, [date]);
 
+  const loadDashboard = useCallback(
+    async (silent = false) => {
+      if (!hname) return;
+      if (!silent) setDashboardLoading(true);
+      try {
+        const dash = await fetchReceptionDashboard(hname, { date });
+        setDashboardData(dash);
+        setLastUpdatedAt(new Date().toISOString());
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : "Failed to load reception dashboard.");
+        }
+      } finally {
+        if (!silent) setDashboardLoading(false);
+      }
+    },
+    [hname, date],
+  );
+
   const loadPatients = useCallback(
     async (silent = false) => {
       if (!hname) return;
@@ -382,13 +490,33 @@ export default function CheckInPage() {
     [date, hname],
   );
 
-  useEffect(() => {
-    void loadPatients().catch((err) => setError(err instanceof Error ? err.message : "Failed to load patients."));
-  }, [loadPatients]);
+  const refreshAll = useCallback(
+    async (silent = false) => {
+      await Promise.all([loadPatients(silent), loadDashboard(silent)]);
+    },
+    [loadPatients, loadDashboard],
+  );
 
-  useLiveRefresh(hname, CHECKIN_TOPICS, () => loadPatients(true), {
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void refreshAll(false);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [refreshAll]);
+
+  useLiveRefresh(hname, CHECKIN_TOPICS, () => refreshAll(true), {
     paused: showWalkInModal || Boolean(duplicateWarningAppointment),
   });
+
+  // Configurable auto-refresh for today's live view (disabled for historical dates)
+  useEffect(() => {
+    if (autoRefreshSeconds <= 0 || date !== todayDate) return;
+    if (showWalkInModal || Boolean(duplicateWarningAppointment)) return;
+    const intervalId = window.setInterval(() => {
+      void refreshAll(true);
+    }, autoRefreshSeconds * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [autoRefreshSeconds, date, todayDate, showWalkInModal, duplicateWarningAppointment, refreshAll]);
 
   useEffect(() => {
     async function loadOptions() {
@@ -560,7 +688,7 @@ export default function CheckInPage() {
       }
 
       setAttendantCheckInRow(null);
-      await loadPatients();
+      await refreshAll(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -568,231 +696,395 @@ export default function CheckInPage() {
     }
   };
 
+  const canViewDailyReport =
+    isAdmin ||
+    canAccess("/billing/consultation-billing") ||
+    canAccess("/bed-management/reports") ||
+    canAccess("/settings");
+  const canManageDoctorStatus =
+    isAdmin || canAccess("/checkin") || canAccess("/settings");
+
+  const openWalkInWithPreselect = useCallback((dept?: string, doctor?: string) => {
+    setWalkInError("");
+    setWalkInPhone("");
+    setShowWalkInOtp(false);
+    setWalkInDept(dept || "");
+    setWalkInDoctor(doctor || "");
+    setWalkInStep("phone");
+    setShowWalkInModal(true);
+  }, []);
+
+  const handleNavigateTab = useCallback(
+    (
+      tab: ReceptionTabKey,
+      filters?: { department?: string; doctor?: string; queueFilter?: string },
+    ) => {
+      if (filters?.department !== undefined) setSelectedDepartment(filters.department);
+      if (filters?.doctor !== undefined) setSelectedDoctor(filters.doctor);
+      if (filters?.queueFilter !== undefined) setQueueQuickFilter(filters.queueFilter);
+      if (tab === "report") {
+        setReportInitialDept(filters?.department ?? "");
+        setReportInitialDoctor(filters?.doctor ?? "");
+      }
+      setActiveTab(tab);
+    },
+    [],
+  );
+
+  const navigateRoute = useCallback(
+    (subPath: string) => {
+      const target =
+        hname && hname !== "HSMS"
+          ? `/${encodeURIComponent(hname)}${subPath}`
+          : subPath;
+      router.push(target);
+    },
+    [hname, router],
+  );
+
+  const handleInitiateScheduledCheckIn = useCallback(
+    (qRow: ReceptionQueueRow) => {
+      const matched = rows.find(
+        (r) => Number(r.appointment_id) === Number(qRow.appointmentId),
+      );
+      const targetRow: VitalsRow = matched ?? {
+        appointment_id: qRow.appointmentId,
+        appointment_patient_name: qRow.patientName,
+        patient_name: qRow.patientName,
+        patient_phone: qRow.patientPhone,
+        department: qRow.department,
+        doctor: qRow.doctor,
+        appointment_date: qRow.appointmentDate,
+        appointment_time: qRow.appointmentTime,
+      };
+      setAttendantCheckInRow(targetRow);
+      setHasAttendant("");
+      setAttendantName("");
+      setAttendantPhone("");
+      setAttendantGender("");
+      setAttendantRelation("");
+      setWantsQrCode("");
+    },
+    [rows],
+  );
+
+  const handlePrintQueueRow = useCallback((qRow: ReceptionQueueRow) => {
+    setCheckInResult({
+      patientId: qRow.patientId || "",
+      appointmentNumber: qRow.referenceNumber || "",
+      queueId: qRow.queueId || "",
+      patientName: qRow.patientName,
+      wantsQrCode: true,
+    });
+    window.setTimeout(() => window.print(), 100);
+  }, []);
+
+  const handleUpdateDoctorStatus = useCallback(
+    async (payload: {
+      doctorName: string;
+      doctorCode?: string;
+      status: ManualDoctorOverrideStatus;
+      reason?: string;
+    }) => {
+      await updateDoctorOperationalStatusApi(hname, {
+        ...payload,
+        effectiveDate: date,
+      });
+      await refreshAll(true);
+    },
+    [hname, date, refreshAll],
+  );
+
+  const departmentOptions = useMemo(() => {
+    const fromDash = dashboardData?.departments.map((d) => d.name) ?? [];
+    return fromDash.length > 0 ? fromDash : departments;
+  }, [dashboardData, departments]);
+
+  const doctorOptions = useMemo(() => {
+    const fromDash =
+      dashboardData?.doctors
+        .filter((d) => !selectedDepartment || d.department === selectedDepartment)
+        .map((d) => d.name) ?? [];
+    if (fromDash.length > 0) return fromDash;
+    return doctorsList
+      .filter((d) => !selectedDepartment || d.department === selectedDepartment)
+      .map((d) => d.name);
+  }, [dashboardData, doctorsList, selectedDepartment]);
+
+  const tabs: { key: ReceptionTabKey; label: string; show: boolean }[] = [
+    { key: "overview", label: "Overview", show: true },
+    { key: "departments", label: "Department Availability", show: true },
+    { key: "doctors", label: "Doctor Live Status", show: true },
+    { key: "queue", label: "Patient Check-in & Queue", show: true },
+    { key: "report", label: "Daily Closing & Collection Report", show: canViewDailyReport },
+  ];
+
   return (
-    <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
-      <div className="flex flex-col gap-4 border-b border-gray-100 px-6 py-5 dark:border-gray-800 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h3 className="text-base font-medium text-gray-800 dark:text-white/90">Check-in Portal</h3>
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">View scheduled patients and mark their check-in status.</p>
-        </div>
-        <div className="flex items-center gap-4">
-          <div className="hidden flex-col items-end sm:flex bg-gray-50 px-4 py-1.5 rounded-lg border border-gray-200 shadow-theme-xs">
-            <span className="text-sm font-semibold text-gray-800">{dateLabel}</span>
+    <section className="w-full min-w-0 rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
+      {/* Common Reception Dashboard Header */}
+      <div className="flex flex-col gap-4 border-b border-gray-100 px-5 py-4 dark:border-gray-800 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex flex-wrap items-center gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white/90">
+              Reception & Check-in Management
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Real-time outpatient operations, doctor availability, queue flow & daily closing
+            </p>
+          </div>
+          <div className="hidden items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 sm:flex dark:border-gray-700 dark:bg-gray-800/60">
+            <span className="text-xs font-semibold text-gray-800 dark:text-gray-200">{dateLabel}</span>
+            <span className="text-gray-300 dark:text-gray-600">|</span>
             <LiveHospitalClock timezone={timezone} />
           </div>
-          <button
-            onClick={() => {
-              setWalkInError("");
-              setWalkInPhone("");
-              setShowWalkInOtp(false);
-              setWalkInDept("");
-              setWalkInDoctor("");
-              setWalkInStep("phone");
-              setShowWalkInModal(true);
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            aria-label="Select date"
+            value={date}
+            onChange={(e) => setDate(e.target.value || todayDate)}
+            className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+          />
+          <select
+            aria-label="Filter by department"
+            value={selectedDepartment}
+            onChange={(e) => {
+              setSelectedDepartment(e.target.value);
+              setSelectedDoctor("");
             }}
-            className="h-11 rounded-lg bg-brand-500 px-6 text-sm font-medium text-white transition hover:bg-brand-600 focus:outline-hidden focus:ring-3 focus:ring-brand-500/25"
+            className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
           >
-            Add Walk-in
+            <option value="">All Departments</option>
+            {departmentOptions.map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Auto-refresh interval"
+            value={date !== todayDate ? 0 : autoRefreshSeconds}
+            disabled={date !== todayDate}
+            onChange={(e) => setAutoRefreshSeconds(Number(e.target.value))}
+            title={date !== todayDate ? "Auto-refresh disabled for historical dates" : "Auto-refresh interval"}
+            className="h-9 rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+          >
+            <option value={15}>Auto: 15s</option>
+            <option value={30}>Auto: 30s</option>
+            <option value={60}>Auto: 60s</option>
+            <option value={0}>Auto: Off</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => void refreshAll(false)}
+            disabled={dashboardLoading || loading}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          >
+            <svg className={`h-3.5 w-3.5 ${dashboardLoading ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            Refresh
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateRoute("/book-appointment")}
+            className="h-9 rounded-lg border border-brand-300 bg-brand-50 px-3.5 text-xs font-semibold text-brand-700 transition hover:bg-brand-100 dark:border-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+          >
+            Book Appointment
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openWalkInWithPreselect(selectedDepartment || undefined, selectedDoctor || undefined)}
+            className="h-9 rounded-lg bg-brand-500 px-4 text-xs font-semibold text-white transition hover:bg-brand-600 focus:outline-hidden focus:ring-3 focus:ring-brand-500/25"
+          >
+            + Add Walk-in
           </button>
         </div>
       </div>
-      <div className="p-4 sm:p-6">
-        <div className="space-y-6">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              {/* Removed Walked-in and Back buttons from here */}
-            </div>
-            <div className="flex flex-1 items-center gap-3 justify-end">
-              <input
-                type="text"
-                placeholder="Search patient..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-11 w-full max-w-xs rounded-lg border border-gray-300 px-4 text-sm focus:border-brand-500 focus:ring-brand-500"
-              />
-              <select
-                value={selectedDepartment}
-                onChange={(e) => { setSelectedDepartment(e.target.value); setSelectedDoctor(""); }}
-                className="h-11 w-full max-w-[200px] rounded-lg border border-gray-300 bg-white px-4 text-sm"
-              >
-                <option value="">All Departments</option>
-                {departments.map(d => <option key={d} value={d}>{d}</option>)}
-              </select>
-              <select
-                value={selectedDoctor}
-                onChange={(e) => setSelectedDoctor(e.target.value)}
-                className="h-11 w-full max-w-[200px] rounded-lg border border-gray-300 bg-white px-4 text-sm"
-              >
-                <option value="">All Doctors</option>
-                {doctorsList
-                  .filter(d => !selectedDepartment || d.department === selectedDepartment)
-                  .map(d => <option key={d.name} value={d.name}>{d.name}</option>)}
-              </select>
-            </div>
-          </div>
 
-          {error ? <div className="rounded-lg border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">{error}</div> : null}
-
-          {checkInResult ? (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-lg border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-700">
-              <div className="space-y-1">
-                <span className="font-semibold block">Check-in successful for {checkInResult.patientName || checkInResult.patientId}</span>
-                {checkInResult.queueId && (
-                  <span className="block text-lg font-bold text-success-800">Queue No: <span className="font-mono">{checkInResult.queueId}</span></span>
-                )}
-                {checkInResult.patientId && (
-                  <span className="block text-xs text-success-600">Patient ID: <span className="font-mono">{checkInResult.patientId}</span></span>
-                )}
-              </div>
-              <div className="flex items-center gap-3">
-                <button type="button" onClick={() => setCheckInResult(null)} className="shrink-0 text-success-600 hover:text-success-800">✕</button>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="overflow-x-auto rounded-xl border border-gray-200">
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-4 py-3 text-left">Patient</th>
-                  <th className="px-4 py-3 text-left">Patient ID</th>
-                  <th className="px-4 py-3 text-left">Ref. No.</th>
-                  <th className="px-4 py-3 text-left">Queue ID</th>
-                  <th className="px-4 py-3 text-left">Doctor</th>
-                  <th className="px-4 py-3 text-left">Type</th>
-                  <th className="px-4 py-3 text-left">Date</th>
-                  <th className="px-4 py-3 text-left">Time</th>
-                  <th className="px-4 py-3 text-left">Slot</th>
-                  <th className="px-4 py-3 text-left">Attendant</th>
-                  <th className="px-4 py-3 text-left">Status (Completed)</th>
-                  <th className="px-4 py-3 text-center">Print</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {loading ? (
-                  <tr><td className="px-4 py-6 text-gray-500 text-center" colSpan={12}>Loading...</td></tr>
-                ) : filteredRows.length === 0 ? (
-                  <tr><td className="px-4 py-6 text-gray-500 text-center" colSpan={12}>No scheduled patients found.</td></tr>
-                ) : filteredRows.map((row) => {
-                  const name = text(row, ["registration_patient_name", "appointment_patient_name", "patient_name"]);
-                  const isCheckedIn = !!row.appointment_check_in_time;
-                  const rowId = row.appointment_id as string | number;
-                  const isRowCheckingIn = checkingIn === rowId;
-                  const rawPid = text(row, ["registration_patient_id", "appointment_patient_id", "patient_id"]);
-                  let displayPatientId = rawPid && (isNaN(Number(rawPid)) || !!row.registration_patient_id || rawPid.startsWith("PID-")) ? rawPid : "";
-
-                  if (!displayPatientId) {
-                    const phoneDigits = text(row, ["patient_phone", "mobile"]).replace(/\D/g, "");
-                    const pName = name.trim().toLowerCase();
-                    if (phoneDigits && phoneDigits.length >= 10 && knownPatientIdsMap.has(`phone:${phoneDigits.slice(-10)}`)) {
-                      displayPatientId = knownPatientIdsMap.get(`phone:${phoneDigits.slice(-10)}`) || "";
-                    } else if (pName && knownPatientIdsMap.has(`name:${pName}`)) {
-                      displayPatientId = knownPatientIdsMap.get(`name:${pName}`) || "";
-                    }
-                  }
-                  const pType = text(row, ["patient_type"]) || "scheduled";
-                  const apptDate = text(row, ["appointment_date"]);
-                  const dateCompact = apptDate ? apptDate.slice(0, 10).replace(/-/g, "") : "";
-                  const appointmentIdDisplay = pType === "walk-in"
-                    ? (text(row, ["appointment_id_display"]) || (row.appointment_number ? (dateCompact ? `WK-${dateCompact}-${String(row.appointment_number).padStart(4, "0")}` : `WK-${String(row.appointment_number).padStart(4, "0")}`) : "-"))
-                    : (text(row, ["appointment_id_display"]) || (row.appointment_number ? (dateCompact ? `APT-${dateCompact}-${String(row.appointment_number).padStart(4, "0")}` : `APT-${String(row.appointment_number).padStart(4, "0")}`) : "-"));
-                  const queueIdDisplay = text(row, ["queue_id"]) || "-";
-                  const visits = Number(row.number_of_visits || 0);
-
-                  return (
-                    <tr key={String(row.appointment_id ?? row.registration_id ?? name)}>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-gray-800">{name}</span>
-                          <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full border ${visits > 1 ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
-                            {visits > 1 ? "Old" : "New"}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        {displayPatientId ? (
-                          <span className="font-mono text-xs text-brand-700 bg-brand-50 rounded px-2 py-0.5">{displayPatientId}</span>
-                        ) : (
-                          <span className="text-xs text-gray-400">-</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-mono text-xs text-gray-600">{appointmentIdDisplay}</span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <>
-                          {isCheckedIn
-                            ? <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 rounded px-2 py-0.5">{queueIdDisplay}</span>
-                            : <span className="text-xs text-gray-400">—</span>}
-                        </>
-                      </td>
-                      <td className="px-4 py-3 text-gray-600 font-medium">{text(row, ["doctor"])}</td>
-                      <td className="px-4 py-3 text-gray-600 capitalize">
-                        {text(row, ["patient_type"]) || "scheduled"}
-                      </td>
-                      <td className="px-4 py-3 text-gray-600">{text(row, ["appointment_date"])}</td>
-                      <td className="px-4 py-3 text-gray-600">
-                        {text(row, ["appointment_time"])
-                          ? formatTimeRange(text(row, ["appointment_time"]), text(row, ["appointment_end_time"]) || null)
-                          : "-"}
-                      </td>
-                      <td className="px-4 py-3 text-gray-600">{text(row, ["time_slot_minutes"]) ? `${text(row, ["time_slot_minutes"])} min` : "-"}</td>
-                      <td className="px-4 py-3 text-gray-600 font-medium">{isCheckedIn ? (row.has_attendant ? "Yes" : "No") : "-"}</td>
-                      <td className="px-4 py-3">
-                        {isCheckedIn ? (
-                          getStageBadge(getCompletedStep(row))
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAttendantCheckInRow(row);
-                              setHasAttendant("");
-                              setAttendantName("");
-                              setAttendantPhone("");
-                              setAttendantGender("");
-                              setAttendantRelation("");
-                              setWantsQrCode("");
-                            }}
-                            disabled={isRowCheckingIn}
-                            className="rounded-full border border-brand-300 bg-brand-50 px-4 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 transition disabled:opacity-50"
-                          >
-                            {isRowCheckingIn ? "Checking..." : "Check-in"}
-                          </button>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        {isCheckedIn && (
-                          <button
-                            type="button"
-                            title="Print Ticket"
-                            onClick={() => {
-                              const pId = text(row, ["registration_patient_id", "appointment_patient_id", "patient_id"]);
-                              const apptNum = text(row, ["appointment_number"]);
-                              const qId = text(row, ["queue_id"]);
-                              setCheckInResult({
-                                patientId: pId || "",
-                                appointmentNumber: apptNum || "",
-                                queueId: qId || "",
-                                patientName: name,
-                                wantsQrCode: true,
-                              });
-                              setTimeout(() => window.print(), 100);
-                            }}
-                            className="p-1.5 inline-flex text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition"
-                          >
-                            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                            </svg>
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+      {/* 5 Internal Navigation Tabs + Live Status Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/70 px-5 py-2.5 dark:border-gray-800 dark:bg-gray-900/40">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {tabs
+            .filter((t) => t.show)
+            .map((tab) => {
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                    isActive
+                      ? "bg-white text-brand-600 shadow-xs ring-1 ring-gray-200 dark:bg-gray-800 dark:text-brand-400 dark:ring-gray-700"
+                      : "text-gray-600 hover:bg-white/70 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800/60 dark:hover:text-white"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
         </div>
+
+        <div className="flex items-center gap-3 text-[11px] text-gray-500 dark:text-gray-400">
+          {date === todayDate && autoRefreshSeconds > 0 ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              Live ({autoRefreshSeconds}s)
+            </span>
+          ) : (
+            <span>Historical View ({date})</span>
+          )}
+          {lastUpdatedAt && (
+            <span>Updated: {formatDateTime(lastUpdatedAt, timezone)}</span>
+          )}
+        </div>
+      </div>
+
+      {/* Tab Body */}
+      <div className="p-4 sm:p-5">
+        {error ? (
+          <div className="mb-4 rounded-lg border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">
+            {error}
+          </div>
+        ) : null}
+
+        {checkInResult ? (
+          <div className="mb-4 flex flex-col justify-between gap-4 rounded-lg border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-700 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <span className="block font-semibold">
+                Check-in successful for {checkInResult.patientName || checkInResult.patientId}
+              </span>
+              {checkInResult.queueId && (
+                <span className="block text-lg font-bold text-success-800">
+                  Queue No: <span className="font-mono">{checkInResult.queueId}</span>
+                </span>
+              )}
+              {checkInResult.patientId && (
+                <span className="block text-xs text-success-600">
+                  Patient ID: <span className="font-mono">{checkInResult.patientId}</span>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCheckInResult(null)}
+              className="shrink-0 text-success-600 hover:text-success-800"
+            >
+              ✕
+            </button>
+          </div>
+        ) : null}
+
+        {activeTab === "overview" && (
+          dashboardData ? (
+            <OverviewTab
+              data={dashboardData}
+              hname={hname}
+              canAccess={canAccess}
+              isAdmin={isAdmin}
+              onNavigateTab={handleNavigateTab}
+              onOpenWalkIn={openWalkInWithPreselect}
+              onOpenBookAppointment={() => navigateRoute("/book-appointment")}
+              onOpenPatientSearch={() => {
+                setActiveTab("queue");
+                setQueueQuickFilter("All");
+              }}
+              onNavigateRoute={navigateRoute}
+            />
+          ) : (
+            <div className="h-48 animate-pulse rounded-xl border border-gray-200 bg-gray-100/70 dark:border-gray-800 dark:bg-gray-800/50" />
+          )
+        )}
+
+        {activeTab === "departments" && (
+          <DepartmentAvailabilityTab
+            departments={dashboardData?.departments ?? []}
+            queue={dashboardData?.queue ?? []}
+            selectedDepartment={selectedDepartment}
+            onSelectDepartment={setSelectedDepartment}
+            onAssignPatient={(dept, doc) => openWalkInWithPreselect(dept, doc)}
+            onViewDoctorQueue={(dept, doc) =>
+              handleNavigateTab("queue", {
+                department: dept,
+                doctor: doc,
+                queueFilter: "Waiting",
+              })
+            }
+          />
+        )}
+
+        {activeTab === "doctors" && (
+          <DoctorLiveStatusTab
+            doctors={
+              selectedDepartment
+                ? (dashboardData?.doctors ?? []).filter(
+                    (d) => d.department === selectedDepartment,
+                  )
+                : (dashboardData?.doctors ?? [])
+            }
+            departments={departmentOptions}
+            auditLogs={dashboardData?.statusAuditLogs ?? []}
+            canManageStatus={canManageDoctorStatus}
+            canViewReport={canViewDailyReport}
+            onViewQueue={(dept, doc) =>
+              handleNavigateTab("queue", {
+                department: dept,
+                doctor: doc,
+                queueFilter: "All",
+              })
+            }
+            onViewSchedule={() => navigateRoute("/doctor-schedule")}
+            onAssignWalkIn={(dept, doc) => openWalkInWithPreselect(dept, doc)}
+            onViewDailyReport={(dept, doc) =>
+              handleNavigateTab("report", { department: dept, doctor: doc })
+            }
+            onUpdateStatus={handleUpdateDoctorStatus}
+          />
+        )}
+
+        {activeTab === "queue" && (
+          <PatientQueueTab
+            queue={dashboardData?.queue ?? []}
+            departments={departmentOptions}
+            doctors={doctorOptions}
+            selectedDepartment={selectedDepartment}
+            selectedDoctor={selectedDoctor}
+            quickStatusFilter={queueQuickFilter}
+            onQuickStatusFilterChange={setQueueQuickFilter}
+            onDepartmentChange={(val) => {
+              setSelectedDepartment(val);
+              setSelectedDoctor("");
+            }}
+            onDoctorChange={setSelectedDoctor}
+            formatCurrency={formatCurrency}
+            checkingInId={checkingIn}
+            onInitiateScheduledCheckIn={handleInitiateScheduledCheckIn}
+            onPrintSlip={handlePrintQueueRow}
+            onOpenScheduleActions={() => navigateRoute("/doctor-schedule")}
+            onOpenBilling={() => navigateRoute("/billing/consultation-billing")}
+            canAccessBilling={isAdmin || canAccess("/billing/consultation-billing")}
+            canAccessSchedule={isAdmin || canAccess("/doctor-schedule")}
+          />
+        )}
+
+        {activeTab === "report" && canViewDailyReport && (
+          <DailyClosingReportTab
+            key={`${reportInitialDept}-${reportInitialDoctor}`}
+            hname={hname}
+            todayDate={date || todayDate}
+            timezone={timezone}
+            departments={departmentOptions}
+            doctors={doctorOptions}
+            initialDepartment={reportInitialDept}
+            initialDoctor={reportInitialDoctor}
+            formatCurrency={formatCurrency}
+          />
+        )}
       </div>
       {/* Attendant Check-in Modal */}
       {attendantCheckInRow && (
@@ -876,15 +1168,18 @@ export default function CheckInPage() {
       )}
       {/* Walk-in Modal */}
       {showWalkInModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm overflow-y-auto">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-900 border border-gray-100 dark:border-gray-800">
-            <div className="mb-6 flex items-center justify-between border-b border-gray-100 pb-4 dark:border-gray-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-sm">
+          <div
+            className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900 transition-all ${walkInStep === "consultation" ? "max-w-5xl" : "max-w-2xl"
+              }`}
+          >
+            <div className="shrink-0 flex items-center justify-between border-b border-gray-100 px-6 py-4 dark:border-gray-800">
               <div>
                 <h3 className="text-lg font-semibold text-gray-800 dark:text-white/90">Add Walk-in Check-in</h3>
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-gray-500 dark:text-gray-400">
                   {walkInStep === "phone" && "Step 1: Check patient existence by mobile number"}
                   {walkInStep === "register" && "Step 2: Register new patient details"}
-                  {walkInStep === "consultation" && "Step 3: Select department and doctor to check-in"}
+                  {walkInStep === "consultation" && "Step 3: Select department and available doctor to check-in"}
                 </p>
               </div>
               <button
@@ -894,350 +1189,535 @@ export default function CheckInPage() {
                   setWalkInStep("phone");
                   setWalkInPhone("");
                   setWalkInError("");
+                  setDeptSearch("");
                 }}
-                className="text-gray-500 hover:text-gray-700"
+                aria-label="Close modal"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
               >
                 ✕
               </button>
             </div>
 
             {walkInError ? (
-              <div className="mb-4 rounded-lg border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">
+              <div className="mx-6 mt-4 shrink-0 rounded-lg border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700 dark:border-error-800 dark:bg-error-950/40 dark:text-error-300">
                 {walkInError}
               </div>
             ) : null}
 
-            {/* Step 1: Phone number lookup */}
-            {walkInStep === "phone" && (
-              <form onSubmit={handlePhoneSubmit} className="space-y-4">
-                <div className="space-y-4">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Mobile Number</label>
-                    <div className="flex gap-2 items-center">
-                      <div className="flex-1">
-                        <PhoneInputField
-                          value={walkInPhone}
-                          onChange={(val) => {
-                            setWalkInPhone(val);
-                            setShowWalkInOtp(false);
-                            setWalkInEnteredOtp("");
-                          }}
-                          required
-                          placeholder="Enter mobile number"
-                        />
+            {walkInStep !== "consultation" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+
+                {/* Step 1: Phone number lookup */}
+                {walkInStep === "phone" && (
+                  <form onSubmit={handlePhoneSubmit} className="space-y-4">
+                    <div className="space-y-4">
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Mobile Number</label>
+                        <div className="flex gap-2 items-center">
+                          <div className="flex-1">
+                            <PhoneInputField
+                              value={walkInPhone}
+                              onChange={(val) => {
+                                setWalkInPhone(val);
+                                setShowWalkInOtp(false);
+                                setWalkInEnteredOtp("");
+                              }}
+                              required
+                              placeholder="Enter mobile number"
+                            />
+                          </div>
+                          {isValidTenDigitPhone(walkInPhone) && !showWalkInOtp && (
+                            <button
+                              type="button"
+                              onClick={() => setShowWalkInOtp(true)}
+                              className="h-11 rounded-lg border border-brand-300 bg-brand-50 px-4 text-xs font-semibold text-brand-700 hover:bg-brand-100 transition whitespace-nowrap"
+                            >
+                              Send OTP
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      {isValidTenDigitPhone(walkInPhone) && !showWalkInOtp && (
-                        <button
-                          type="button"
-                          onClick={() => setShowWalkInOtp(true)}
-                          className="h-11 rounded-lg border border-brand-300 bg-brand-50 px-4 text-xs font-semibold text-brand-700 hover:bg-brand-100 transition whitespace-nowrap"
-                        >
-                          Send OTP
-                        </button>
+                      {showWalkInOtp && (
+                        <div className="animate-fadeIn">
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Enter OTP</label>
+                          <input
+                            type="text"
+                            maxLength={6}
+                            value={walkInEnteredOtp}
+                            onChange={(e) => setWalkInEnteredOtp(e.target.value.replace(/\D/g, ""))}
+                            placeholder="Enter 6-digit OTP code"
+                            className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm focus:border-brand-500 focus:ring-brand-500 bg-brand-50/10 placeholder-brand-300 font-mono tracking-widest"
+                          />
+                          <p className="mt-1 text-xs text-brand-500">OTP sent successfully! (Placeholder)</p>
+                        </div>
                       )}
                     </div>
-                  </div>
-                  {showWalkInOtp && (
-                    <div className="animate-fadeIn">
-                      <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Enter OTP</label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={walkInEnteredOtp}
-                        onChange={(e) => setWalkInEnteredOtp(e.target.value.replace(/\D/g, ""))}
-                        placeholder="Enter 6-digit OTP code"
-                        className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm focus:border-brand-500 focus:ring-brand-500 bg-brand-50/10 placeholder-brand-300 font-mono tracking-widest"
-                      />
-                      <p className="mt-1 text-xs text-brand-500">OTP sent successfully! (Placeholder)</p>
+                    <div className="flex gap-3 pt-4 justify-end border-t border-gray-100 dark:border-gray-800">
+                      <button
+                        type="button"
+                        onClick={() => setShowWalkInModal(false)}
+                        className="rounded-lg border border-gray-300 px-6 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={walkInSubmitting || !showWalkInOtp || walkInEnteredOtp.length !== 6}
+                        className="rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 transition disabled:opacity-50"
+                      >
+                        {walkInSubmitting ? "Checking..." : "Continue"}
+                      </button>
                     </div>
-                  )}
-                </div>
-                <div className="flex gap-3 pt-4 justify-end border-t border-gray-100 dark:border-gray-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowWalkInModal(false)}
-                    className="rounded-lg border border-gray-300 px-6 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={walkInSubmitting || !showWalkInOtp || walkInEnteredOtp.length !== 6}
-                    className="rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 transition disabled:opacity-50"
-                  >
-                    {walkInSubmitting ? "Checking..." : "Continue"}
-                  </button>
-                </div>
-              </form>
-            )}
+                  </form>
+                )}
 
-            {/* Step 2: Register Patient */}
-            {walkInStep === "register" && (
-              <form onSubmit={handleRegisterNext} className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 max-h-[50vh] overflow-y-auto pr-1">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Patient Name <span className="text-red-500">*</span></label>
-                    <input
-                      type="text"
-                      required
-                      value={walkInRegForm.patientName}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, patientName: e.target.value }))}
-                      placeholder="Full name"
-                      className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Mobile</label>
-                    <input
-                      type="text"
-                      readOnly
-                      value={walkInRegForm.mobile}
-                      className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm text-gray-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Date of Birth</label>
-                    {(() => {
-                      const dobError = validateDateOfBirth(walkInRegForm.dob);
-                      const hasError = !!dobError;
-                      return (
-                        <>
-                          <input
-                            type="date"
-                            max="9999-12-31"
-                            value={walkInRegForm.dob}
-                            onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, dob: e.target.value }))}
-                            className={`h-11 w-full rounded-lg border px-4 text-sm ${hasError ? "border-red-500 focus:border-red-500 focus:ring-1 focus:ring-red-500" : "border-gray-300 focus:border-brand-300 focus:ring-1 focus:ring-brand-500"}`}
-                          />
-                          {hasError && <p className="mt-1.5 text-xs text-red-500">{dobError}</p>}
-                        </>
-                      );
-                    })()}
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Gender</label>
-                    <select
-                      value={walkInRegForm.gender}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, gender: e.target.value }))}
-                      className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
-                    >
-                      <option value="">Select Gender</option>
-                      {["Male", "Female", "Other"].map((g) => (
-                        <option key={g} value={g}>{g}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Address</label>
-                    <textarea
-                      value={walkInRegForm.address}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, address: e.target.value }))}
-                      rows={2}
-                      placeholder="Full address"
-                      className="w-full rounded-lg border border-gray-300 p-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Country</label>
-                    <select
-                      value={walkInRegForm.country}
-                      onChange={(e) => handleWalkInCountryChange(e.target.value)}
-                      className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
-                    >
-                      <option value="">Select Country</option>
-                      {countries.map((c) => (
-                        <option key={c.isoCode} value={c.name}>{c.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">State</label>
-                    <select
-                      disabled={!walkInRegForm.country}
-                      value={walkInRegForm.state}
-                      onChange={(e) => handleWalkInStateChange(e.target.value)}
-                      className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm disabled:bg-gray-50 disabled:text-gray-400"
-                    >
-                      <option value="">Select State</option>
-                      {states.map((s) => (
-                        <option key={s.isoCode} value={s.name}>{s.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">City</label>
-                    <select
-                      disabled={!walkInRegForm.state}
-                      value={walkInRegForm.city}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, city: e.target.value }))}
-                      className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm disabled:bg-gray-50 disabled:text-gray-400"
-                    >
-                      <option value="">Select City</option>
-                      {cities.map((c) => (
-                        <option key={c.name} value={c.name}>{c.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">ZIP Code</label>
-                    <input
-                      type="text"
-                      value={walkInRegForm.zipCode}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, zipCode: e.target.value }))}
-                      placeholder="ZIP / Postal code"
-                      className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Email</label>
-                    <input
-                      type="email"
-                      value={walkInRegForm.email}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, email: e.target.value }))}
-                      placeholder="email@example.com"
-                      className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Profession</label>
-                    <input
-                      type="text"
-                      value={walkInRegForm.profession}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, profession: e.target.value }))}
-                      placeholder="Occupation"
-                      className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone (Office)</label>
-                    <PhoneInputField
-                      value={walkInRegForm.phoneOffice}
-                      onChange={(val) => setWalkInRegForm((prev) => ({ ...prev, phoneOffice: val }))}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone (Resi)</label>
-                    <PhoneInputField
-                      value={walkInRegForm.phoneResi}
-                      onChange={(val) => setWalkInRegForm((prev) => ({ ...prev, phoneResi: val }))}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">HN Number</label>
-                    <input
-                      type="text"
-                      value={walkInRegForm.hnNumber}
-                      onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, hnNumber: e.target.value }))}
-                      placeholder="HN Number"
-                      className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
-                    />
-                  </div>
-                </div>
-                <div className="flex gap-3 pt-4 justify-end border-t border-gray-100 dark:border-gray-800">
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 transition"
-                  >
-                    Continue
-                  </button>
-                </div>
-              </form>
-            )}
+                {/* Step 2: Register Patient */}
+                {walkInStep === "register" && (
+                  <form onSubmit={handleRegisterNext} className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 max-h-[50vh] overflow-y-auto pr-1">
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Patient Name <span className="text-red-500">*</span></label>
+                        <input
+                          type="text"
+                          required
+                          value={walkInRegForm.patientName}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, patientName: e.target.value }))}
+                          placeholder="Full name"
+                          className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Mobile</label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={walkInRegForm.mobile}
+                          className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm text-gray-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Date of Birth</label>
+                        {(() => {
+                          const dobError = validateDateOfBirth(walkInRegForm.dob);
+                          const hasError = !!dobError;
+                          return (
+                            <>
+                              <input
+                                type="date"
+                                max="9999-12-31"
+                                value={walkInRegForm.dob}
+                                onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, dob: e.target.value }))}
+                                className={`h-11 w-full rounded-lg border px-4 text-sm ${hasError ? "border-red-500 focus:border-red-500 focus:ring-1 focus:ring-red-500" : "border-gray-300 focus:border-brand-300 focus:ring-1 focus:ring-brand-500"}`}
+                              />
+                              {hasError && <p className="mt-1.5 text-xs text-red-500">{dobError}</p>}
+                            </>
+                          );
+                        })()}
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Gender</label>
+                        <select
+                          value={walkInRegForm.gender}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, gender: e.target.value }))}
+                          className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
+                        >
+                          <option value="">Select Gender</option>
+                          {["Male", "Female", "Other"].map((g) => (
+                            <option key={g} value={g}>{g}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Address</label>
+                        <textarea
+                          value={walkInRegForm.address}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, address: e.target.value }))}
+                          rows={2}
+                          placeholder="Full address"
+                          className="w-full rounded-lg border border-gray-300 p-3 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Country</label>
+                        <select
+                          value={walkInRegForm.country}
+                          onChange={(e) => handleWalkInCountryChange(e.target.value)}
+                          className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
+                        >
+                          <option value="">Select Country</option>
+                          {countries.map((c) => (
+                            <option key={c.isoCode} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">State</label>
+                        <select
+                          disabled={!walkInRegForm.country}
+                          value={walkInRegForm.state}
+                          onChange={(e) => handleWalkInStateChange(e.target.value)}
+                          className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm disabled:bg-gray-50 disabled:text-gray-400"
+                        >
+                          <option value="">Select State</option>
+                          {states.map((s) => (
+                            <option key={s.isoCode} value={s.name}>{s.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">City</label>
+                        <select
+                          disabled={!walkInRegForm.state}
+                          value={walkInRegForm.city}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, city: e.target.value }))}
+                          className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm disabled:bg-gray-50 disabled:text-gray-400"
+                        >
+                          <option value="">Select City</option>
+                          {cities.map((c) => (
+                            <option key={c.name} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">ZIP Code</label>
+                        <input
+                          type="text"
+                          value={walkInRegForm.zipCode}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, zipCode: e.target.value }))}
+                          placeholder="ZIP / Postal code"
+                          className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Email</label>
+                        <input
+                          type="email"
+                          value={walkInRegForm.email}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, email: e.target.value }))}
+                          placeholder="email@example.com"
+                          className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Profession</label>
+                        <input
+                          type="text"
+                          value={walkInRegForm.profession}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, profession: e.target.value }))}
+                          placeholder="Occupation"
+                          className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone (Office)</label>
+                        <PhoneInputField
+                          value={walkInRegForm.phoneOffice}
+                          onChange={(val) => setWalkInRegForm((prev) => ({ ...prev, phoneOffice: val }))}
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone (Resi)</label>
+                        <PhoneInputField
+                          value={walkInRegForm.phoneResi}
+                          onChange={(val) => setWalkInRegForm((prev) => ({ ...prev, phoneResi: val }))}
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">HN Number</label>
+                        <input
+                          type="text"
+                          value={walkInRegForm.hnNumber}
+                          onChange={(e) => setWalkInRegForm((prev) => ({ ...prev, hnNumber: e.target.value }))}
+                          placeholder="HN Number"
+                          className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex gap-3 pt-4 justify-end border-t border-gray-100 dark:border-gray-800">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 transition"
+                      >
+                        Continue
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            ) : null}
 
-            {/* Step 3: Consultation Check-in Details */}
+            {/* Step 3: Department-wise Doctor Availability Dashboard */}
             {walkInStep === "consultation" && (
-              <form onSubmit={handleWalkInCheckIn} className="space-y-4">
-                <div className="space-y-4">
-                  <div className="p-3 bg-brand-50/50 rounded-lg text-xs space-y-1 text-gray-600">
-                    <div>Patient Name: <span className="font-semibold text-gray-800">{walkInRegForm.patientName}</span></div>
-                    <div>Mobile: <span className="font-mono font-semibold text-gray-800">{walkInRegForm.mobile}</span></div>
-                    {walkInRegForm.patientId && <div>Patient ID: <span className="font-mono font-semibold text-gray-800">{walkInRegForm.patientId}</span></div>}
+              <form onSubmit={handleWalkInCheckIn} className="flex min-h-0 flex-1 flex-col">
+                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
+                  {/* Patient Summary Banner */}
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-2.5 text-xs text-gray-600 dark:border-brand-900/40 dark:bg-brand-950/20 dark:text-gray-300">
+                    <div>
+                      Patient: <span className="font-semibold text-gray-900 dark:text-white">{walkInRegForm.patientName}</span>
+                    </div>
+                    <div>
+                      Mobile: <span className="font-mono font-semibold text-gray-900 dark:text-white">{walkInRegForm.mobile}</span>
+                    </div>
+                    {walkInRegForm.patientId && (
+                      <div>
+                        Patient ID: <span className="font-mono font-semibold text-gray-900 dark:text-white">{walkInRegForm.patientId}</span>
+                      </div>
+                    )}
+                    {availabilityData?.today && (
+                      <div className="ml-auto text-[11px] text-gray-500 dark:text-gray-400">
+                        Schedule Date: <span className="font-medium text-gray-700 dark:text-gray-200">{availabilityData.today}</span>
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Department <span className="text-red-500">*</span></label>
-                    <select
-                      required
-                      value={walkInDept}
-                      onChange={(e) => { setWalkInDept(e.target.value); setWalkInDoctor(""); }}
-                      className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
-                    >
-                      <option value="">Select Department</option>
-                      {departments.map(d => <option key={d} value={d}>{d}</option>)}
-                    </select>
+
+                  {/* Department Grid Section */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-semibold text-gray-800 dark:text-white">
+                          1. Select Department <span className="text-red-500">*</span>
+                        </h4>
+                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                          {availabilityData?.departments.length ?? 0} departments
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={deptSearch}
+                          onChange={(e) => setDeptSearch(e.target.value)}
+                          placeholder="Search departments..."
+                          className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-800 placeholder:text-gray-400 focus:border-brand-400 focus:outline-hidden dark:border-gray-700 dark:bg-gray-800 dark:text-white sm:w-56"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void loadAvailability()}
+                          disabled={availabilityLoading}
+                          title="Refresh availability"
+                          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                        >
+                          <svg className={`h-3.5 w-3.5 ${availabilityLoading ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                          </svg>
+                          Refresh
+                        </button>
+                      </div>
+                    </div>
+
+                    {availabilityError ? (
+                      <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+                        {availabilityError}
+                      </div>
+                    ) : availabilityLoading && !availabilityData ? (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {Array.from({ length: 6 }).map((_, idx) => (
+                          <div key={idx} className="h-24 animate-pulse rounded-xl border border-gray-200 bg-gray-100/70 dark:border-gray-800 dark:bg-gray-800/60" />
+                        ))}
+                      </div>
+                    ) : filteredDepartments.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 py-6 text-center text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-800/30 dark:text-gray-400">
+                        No departments match your search.
+                      </div>
+                    ) : (
+                      <div className="grid max-h-56 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                        {filteredDepartments.map((dept) => {
+                          const isSelected = walkInDept === dept.name;
+                          return (
+                            <button
+                              key={dept.name}
+                              type="button"
+                              onClick={() => {
+                                if (walkInDept !== dept.name) {
+                                  setWalkInDept(dept.name);
+                                  setWalkInDoctor("");
+                                }
+                              }}
+                              className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${isSelected
+                                ? "border-brand-500 bg-brand-50/70 ring-2 ring-brand-500/20 dark:border-brand-400 dark:bg-brand-500/15"
+                                : dept.isAvailable
+                                  ? "border-gray-200 bg-white hover:border-brand-300 hover:bg-gray-50/70 dark:border-gray-800 dark:bg-gray-800/50 dark:hover:border-gray-700"
+                                  : "border-gray-200/80 bg-gray-50/80 opacity-80 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900/60"
+                                }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${isSelected
+                                      ? "bg-brand-500 text-white"
+                                      : dept.isAvailable
+                                        ? "bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400"
+                                        : "bg-gray-200/70 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                                      }`}
+                                  >
+                                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                                    </svg>
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                                      {dept.name}
+                                    </div>
+                                    {dept.code && (
+                                      <div className="truncate text-[11px] text-gray-400 dark:text-gray-500">
+                                        {dept.code}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${dept.isAvailable
+                                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                    : "bg-gray-200/80 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
+                                    }`}
+                                >
+                                  {dept.isAvailable ? "Available" : "Unavailable"}
+                                </span>
+                              </div>
+
+                              <div className="mt-2.5 grid grid-cols-3 gap-1 border-t border-gray-100 pt-2 text-[11px] dark:border-gray-800">
+                                <div>
+                                  <span className="block text-gray-400 dark:text-gray-500">Doctors</span>
+                                  <span className="font-semibold text-gray-800 dark:text-gray-200">{dept.totalDoctors}</span>
+                                </div>
+                                <div>
+                                  <span className="block text-gray-400 dark:text-gray-500">Available</span>
+                                  <span className={`font-semibold ${dept.availableDoctors > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-gray-500"}`}>
+                                    {dept.availableDoctors}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="block text-gray-400 dark:text-gray-500">Waiting</span>
+                                  <span className="font-semibold text-amber-600 dark:text-amber-400">{dept.patientsWaiting}</span>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Select Doctor <span className="text-red-500">*</span></label>
-                    {walkInDept ? (
-                      <div className="overflow-x-auto rounded-xl border border-gray-200">
-                        <table className="min-w-full divide-y divide-gray-200 text-sm">
-                          <thead className="bg-gray-50">
+
+                  {/* Doctor Availability Table */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-semibold text-gray-800 dark:text-white">
+                        2. Select Doctor {walkInDept ? `— ${walkInDept}` : ""} <span className="text-red-500">*</span>
+                      </h4>
+                      {selectedDeptSummary && (
+                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                          {selectedDeptSummary.availableDoctors} of {selectedDeptSummary.totalDoctors} available
+                        </span>
+                      )}
+                    </div>
+
+                    {selectedDeptSummary ? (
+                      <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800">
+                        <table className="min-w-full divide-y divide-gray-200 text-xs sm:text-sm dark:divide-gray-800">
+                          <thead className="bg-gray-50 dark:bg-gray-800/80">
                             <tr>
-                              <th className="px-4 py-3 text-left">Doctor Name</th>
-                              <th className="px-4 py-3 text-center">Total Appointments</th>
-                              <th className="px-4 py-3 text-center">Checked-in</th>
-                              <th className="px-4 py-3 text-center">Walked-out</th>
-                              <th className="px-4 py-3 text-center">Remaining</th>
+                              <th className="px-3.5 py-2.5 text-left font-medium text-gray-600 dark:text-gray-300">Doctor Name</th>
+                              <th className="px-3 py-2.5 text-center font-medium text-gray-600 dark:text-gray-300">Total Appts</th>
+                              <th className="px-3 py-2.5 text-center font-medium text-gray-600 dark:text-gray-300">Checked-in</th>
+                              <th className="px-3 py-2.5 text-center font-medium text-gray-600 dark:text-gray-300">Walked-out</th>
+                              <th className="px-3 py-2.5 text-center font-medium text-gray-600 dark:text-gray-300">Remaining Appts</th>
+                              <th className="px-3 py-2.5 text-center font-medium text-gray-600 dark:text-gray-300">Patients Waiting</th>
+                              <th className="px-3.5 py-2.5 text-right font-medium text-gray-600 dark:text-gray-300">Availability Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-gray-100 bg-white">
-                            {doctorsList
-                              .filter(d => d.department === walkInDept && d.isAvailableToday)
-                              .map(d => {
-                                const docRows = rows.filter(r => text(r, ["doctor"]) === d.name);
-                                const totalAppts = docRows.length;
-                                const checkedIn = docRows.filter(r => !!r.appointment_check_in_time).length;
-                                const walkedOut = docRows.filter(r => {
-                                  const status = text(r, ["appointment_status", "status", "vitals_status"]).toLowerCase();
-                                  return status === "walked out" || status === "walkedout" || status === "completed";
-                                }).length;
-                                const remaining = checkedIn - walkedOut;
-
-                                return (
-                                  <tr
-                                    key={d.name}
-                                    onClick={() => setWalkInDoctor(d.name)}
-                                    className={`cursor-pointer hover:bg-brand-50 transition ${walkInDoctor === d.name ? 'bg-brand-50 border-l-2 border-l-brand-500' : ''}`}
-                                  >
-                                    <td className="px-4 py-3 font-medium text-gray-800">
-                                      <div className="flex items-center gap-2">
-                                        <input
-                                          type="radio"
-                                          name="walkInDoctor"
-                                          checked={walkInDoctor === d.name}
-                                          onChange={() => setWalkInDoctor(d.name)}
-                                          className="h-4 w-4 text-brand-600 focus:ring-brand-500 border-gray-300"
-                                        />
-                                        {d.name}
+                          <tbody className="divide-y divide-gray-100 bg-white dark:divide-gray-800 dark:bg-gray-900">
+                            {selectedDeptSummary.doctors.map((doc) => {
+                              const isSelectable = doc.availabilityStatus === "Available";
+                              const isDocSelected = walkInDoctor === doc.name;
+                              return (
+                                <tr
+                                  key={doc.name}
+                                  onClick={() => {
+                                    if (isSelectable) setWalkInDoctor(doc.name);
+                                  }}
+                                  className={`transition ${isSelectable
+                                    ? isDocSelected
+                                      ? "cursor-pointer bg-brand-50/80 dark:bg-brand-500/15"
+                                      : "cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/60"
+                                    : "cursor-not-allowed bg-gray-50/50 opacity-65 dark:bg-gray-900/40"
+                                    }`}
+                                >
+                                  <td className="px-3.5 py-2.5 font-medium text-gray-900 dark:text-white">
+                                    <div className="flex items-center gap-2.5">
+                                      <input
+                                        type="radio"
+                                        name="walkInDoctor"
+                                        disabled={!isSelectable}
+                                        checked={isDocSelected}
+                                        onChange={() => {
+                                          if (isSelectable) setWalkInDoctor(doc.name);
+                                        }}
+                                        className="h-4 w-4 border-gray-300 text-brand-600 focus:ring-brand-500 disabled:opacity-40"
+                                      />
+                                      <div className="min-w-0">
+                                        <div className="truncate font-semibold">{doc.name}</div>
+                                        {(doc.specialization || doc.scheduleWindow) && (
+                                          <div className="truncate text-[11px] text-gray-500 dark:text-gray-400">
+                                            {[doc.specialization, doc.scheduleWindow].filter(Boolean).join(" · ")}
+                                          </div>
+                                        )}
                                       </div>
-                                    </td>
-                                    <td className="px-4 py-3 text-center text-gray-600">{totalAppts}</td>
-                                    <td className="px-4 py-3 text-center text-gray-600">{checkedIn}</td>
-                                    <td className="px-4 py-3 text-center text-gray-600">{walkedOut}</td>
-                                    <td className="px-4 py-3 text-center text-gray-600 font-semibold">{remaining}</td>
-                                  </tr>
-                                );
-                              })}
-                            {doctorsList.filter(d => d.department === walkInDept && d.isAvailableToday).length === 0 && (
+                                    </div>
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center text-gray-700 dark:text-gray-300">{doc.totalAppointments}</td>
+                                  <td className="px-3 py-2.5 text-center text-gray-700 dark:text-gray-300">{doc.checkedIn}</td>
+                                  <td className="px-3 py-2.5 text-center text-gray-700 dark:text-gray-300">{doc.walkedOut}</td>
+                                  <td className="px-3 py-2.5 text-center font-semibold text-gray-800 dark:text-gray-200">
+                                    {doc.remainingAppointments !== null ? doc.remainingAppointments : "Open"}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center font-semibold text-amber-600 dark:text-amber-400">
+                                    {doc.patientsWaiting}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right">
+                                    <span
+                                      title={doc.availabilityReason}
+                                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${doc.availabilityStatus === "Available"
+                                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                        : doc.availabilityStatus === "Full"
+                                          ? "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                                          : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
+                                        }`}
+                                    >
+                                      {doc.availabilityStatus}
+                                    </span>
+                                    {doc.availabilityStatus !== "Available" && (
+                                      <div className="mt-0.5 text-[10px] text-gray-400 dark:text-gray-500">
+                                        {doc.availabilityReason}
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            {selectedDeptSummary.doctors.length === 0 && (
                               <tr>
-                                <td colSpan={5} className="px-4 py-6 text-center text-gray-500">No doctors available for this department today.</td>
+                                <td colSpan={7} className="px-4 py-6 text-center text-gray-500 dark:text-gray-400">
+                                  No doctors configured for this department.
+                                </td>
                               </tr>
                             )}
                           </tbody>
                         </table>
                       </div>
                     ) : (
-                      <div className="text-sm text-gray-500 py-2 border border-dashed border-gray-200 rounded-lg text-center bg-gray-50">
-                        Please select a department first to view available doctors.
+                      <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 py-4 text-center text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-800/30 dark:text-gray-400">
+                        Select a department card above to view doctor availability.
                       </div>
                     )}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                  {/* Consultation Type & Fee */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Consultation Type</label>
                       <select
                         value={walkInConsultationType}
                         onChange={(e) => setWalkInConsultationType(e.target.value)}
-                        className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm"
+                        className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                       >
                         <option value="General Consultation">General Consultation</option>
                         <option value="Follow-up">Follow-up</option>
@@ -1248,7 +1728,7 @@ export default function CheckInPage() {
                     </div>
                     <div>
                       <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Applicable Consultation Fee</label>
-                      <div className="flex h-11 items-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm font-bold text-gray-900">
+                      <div className="flex h-11 items-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm font-bold text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-white">
                         {!walkInDoctor
                           ? "Select a doctor"
                           : walkInResolvedFee !== null
@@ -1257,32 +1737,34 @@ export default function CheckInPage() {
                       </div>
                     </div>
                   </div>
-                  <div className="pt-4 border-t border-gray-100">
-                    <h4 className="text-sm font-semibold text-gray-800 mb-3">Attendant Information</h4>
-                    <div className="mb-4 text-sm text-gray-600">
+
+                  {/* Attendant Information */}
+                  <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
+                    <h4 className="mb-2.5 text-sm font-semibold text-gray-800 dark:text-white">Attendant Information</h4>
+                    <div className="mb-3 text-sm text-gray-600 dark:text-gray-300">
                       Is an attendant accompanying the patient?
-                      <div className="flex items-center gap-4 mt-2">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input type="radio" name="walkInHasAttendant" value="yes" checked={walkInHasAttendant === "yes"} onChange={(e) => setWalkInHasAttendant(e.target.value as "yes" | "no" | "")} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> Yes
+                      <div className="mt-2 flex items-center gap-4">
+                        <label className="flex cursor-pointer items-center gap-2">
+                          <input type="radio" name="walkInHasAttendant" value="yes" checked={walkInHasAttendant === "yes"} onChange={(e) => setWalkInHasAttendant(e.target.value as "yes" | "no" | "")} className="h-4 w-4 text-brand-600 focus:ring-brand-500" /> Yes
                         </label>
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input type="radio" name="walkInHasAttendant" value="no" checked={walkInHasAttendant === "no"} onChange={(e) => setWalkInHasAttendant(e.target.value as "yes" | "no" | "")} className="text-brand-600 focus:ring-brand-500 h-4 w-4" /> No
+                        <label className="flex cursor-pointer items-center gap-2">
+                          <input type="radio" name="walkInHasAttendant" value="no" checked={walkInHasAttendant === "no"} onChange={(e) => setWalkInHasAttendant(e.target.value as "yes" | "no" | "")} className="h-4 w-4 text-brand-600 focus:ring-brand-500" /> No
                         </label>
                       </div>
                     </div>
                     {walkInHasAttendant === "yes" && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
-                          <label className="mb-1.5 block text-sm font-medium text-gray-700">Attendant Name <span className="text-red-500">*</span></label>
-                          <input type="text" value={walkInAttendantName} onChange={(e) => setWalkInAttendantName(e.target.value)} required className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm" />
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Attendant Name <span className="text-red-500">*</span></label>
+                          <input type="text" value={walkInAttendantName} onChange={(e) => setWalkInAttendantName(e.target.value)} required className="h-11 w-full rounded-lg border border-gray-300 px-4 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white" />
                         </div>
                         <div>
-                          <label className="mb-1.5 block text-sm font-medium text-gray-700">Phone Number <span className="text-red-500">*</span></label>
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone Number <span className="text-red-500">*</span></label>
                           <PhoneInputField value={walkInAttendantPhone} onChange={setWalkInAttendantPhone} required />
                         </div>
                         <div>
-                          <label className="mb-1.5 block text-sm font-medium text-gray-700">Gender <span className="text-red-500">*</span></label>
-                          <select value={walkInAttendantGender} onChange={(e) => setWalkInAttendantGender(e.target.value)} required className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm">
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Gender <span className="text-red-500">*</span></label>
+                          <select value={walkInAttendantGender} onChange={(e) => setWalkInAttendantGender(e.target.value)} required className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white">
                             <option value="">Select</option>
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
@@ -1290,8 +1772,8 @@ export default function CheckInPage() {
                           </select>
                         </div>
                         <div>
-                          <label className="mb-1.5 block text-sm font-medium text-gray-700">Relation <span className="text-red-500">*</span></label>
-                          <select value={walkInAttendantRelation} onChange={(e) => setWalkInAttendantRelation(e.target.value)} required className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm">
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Relation <span className="text-red-500">*</span></label>
+                          <select value={walkInAttendantRelation} onChange={(e) => setWalkInAttendantRelation(e.target.value)} required className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white">
                             <option value="">Select</option>
                             {(relationshipOptions.length > 0 ? relationshipOptions : ["Father", "Mother", "Spouse", "Child", "Sibling", "Guardian", "Friend", "Other"]).map((r) => (
                               <option key={r} value={r}>{r}</option>
@@ -1302,14 +1784,40 @@ export default function CheckInPage() {
                     )}
                   </div>
                 </div>
-                <div className="flex gap-3 pt-4 justify-end border-t border-gray-100 dark:border-gray-800">
-                  <button
-                    type="submit"
-                    disabled={walkInSubmitting}
-                    className="rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 transition disabled:opacity-50"
-                  >
-                    {walkInSubmitting ? "Saving..." : "Check-in"}
-                  </button>
+
+                {/* Sticky Action Footer */}
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 bg-gray-50/90 px-6 py-3.5 dark:border-gray-800 dark:bg-gray-900">
+                  <div className="text-xs text-gray-600 dark:text-gray-300">
+                    {walkInDept && walkInDoctor ? (
+                      <span>
+                        Selected: <strong className="text-gray-900 dark:text-white">{walkInDept}</strong> · <strong className="text-brand-600 dark:text-brand-400">{walkInDoctor}</strong>
+                      </span>
+                    ) : (
+                      <span>Select a department and an available doctor to proceed</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowWalkInModal(false);
+                        setWalkInStep("phone");
+                        setWalkInPhone("");
+                        setWalkInError("");
+                        setDeptSearch("");
+                      }}
+                      className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={walkInSubmitting || !walkInDept || !walkInDoctor}
+                      className="rounded-lg bg-brand-500 px-6 py-2 text-sm font-medium text-white transition hover:bg-brand-600 disabled:opacity-50"
+                    >
+                      {walkInSubmitting ? "Checking in..." : "Check-in"}
+                    </button>
+                  </div>
                 </div>
               </form>
             )}

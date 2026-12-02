@@ -1,4 +1,21 @@
 import { apiRequest, tenantApiUrl } from "@/lib/api/client";
+import type { CheckInAvailabilityResponse } from "@/lib/services/checkin.service";
+
+export type {
+  CheckInAvailabilityResponse,
+  DepartmentAvailabilitySummary,
+  DoctorAvailabilityItem,
+  DoctorAvailabilityStatus,
+} from "@/lib/services/checkin.service";
+
+export async function fetchCheckInAvailability(
+  hname: string,
+): Promise<CheckInAvailabilityResponse> {
+  return apiRequest<CheckInAvailabilityResponse>(
+    tenantApiUrl(hname, "/check-in/availability"),
+    { cache: "no-store" },
+  );
+}
 
 export async function fetchVitals<T = Record<string, unknown>>(
   hname: string,

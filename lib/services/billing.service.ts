@@ -19,6 +19,7 @@ import { resolveConsultationFeeWithClient } from "@/lib/services/consultation-fe
 const INVOICE_TABLE = "billing_invoice";
 const DISPENSING_TABLE = "pharmacy_dispensing";
 const CONSULTATION_TABLE = "doctor_consultation_entry";
+const PAYMENT_TXN_TABLE = "billing_payment_transactions";
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -821,6 +822,22 @@ export async function createInvoice(hname: string, body: CreateInvoiceInput) {
     );
 
     const newInvoice = result.rows[0];
+    if (cleanStatus === "Paid" && cleanPayable > 0) {
+      await client.query(
+        `INSERT INTO ${quoteIdentifier(PAYMENT_TXN_TABLE)} (
+           invoice_id, invoice_number, transaction_type, amount, payment_method, transaction_ref, transacted_at
+         )
+         VALUES ($1, $2, 'Payment', $3, $4, $5, NOW())`,
+        [
+          newInvoice.id,
+          invoiceNumber,
+          cleanPayable,
+          paymentMethod?.trim() || "Cash",
+          transactionId?.trim() || null,
+        ],
+      );
+    }
+
     await syncRelatedBillingStatus(
       client,
       billingType,
@@ -914,8 +931,9 @@ export async function updateInvoicePayment(
       billing_type: string;
       token_number: string;
       payment_status: string;
+      payable_amount: string | number;
     }>(
-      `SELECT id, invoice_number, billing_type, token_number, payment_status
+      `SELECT id, invoice_number, billing_type, token_number, payment_status, payable_amount
        FROM ${quoteIdentifier(INVOICE_TABLE)}
        WHERE id = $1
        FOR UPDATE`,
@@ -951,6 +969,25 @@ export async function updateInvoicePayment(
     );
 
     const updatedInvoice = result.rows[0];
+    if (paymentStatus === "Paid") {
+      const paidAmt = round2(Number(existing.payable_amount ?? 0));
+      if (paidAmt > 0) {
+        await client.query(
+          `INSERT INTO ${quoteIdentifier(PAYMENT_TXN_TABLE)} (
+             invoice_id, invoice_number, transaction_type, amount, payment_method, transaction_ref, transacted_at
+           )
+           VALUES ($1, $2, 'Payment', $3, $4, $5, NOW())`,
+          [
+            existing.id,
+            existing.invoice_number,
+            paidAmt,
+            paymentMethod?.trim() || "Cash",
+            transactionId?.trim() || null,
+          ],
+        );
+      }
+    }
+
     await syncRelatedBillingStatus(
       client,
       updatedInvoice.billing_type,

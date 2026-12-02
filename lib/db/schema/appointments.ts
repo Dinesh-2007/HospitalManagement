@@ -5,6 +5,8 @@ const APPOINTMENTS = quoteIdentifier("appointments");
 const TRANSFER_TABLE = quoteIdentifier("appointment_transfer_history");
 const NOTIFICATION_TABLE = quoteIdentifier("patient_notifications");
 const AUDIT_TABLE = quoteIdentifier("appointment_audit_logs");
+const DOCTOR_STATUS_OVERRIDES = quoteIdentifier("doctor_status_overrides");
+const DOCTOR_STATUS_AUDIT = quoteIdentifier("doctor_status_audit_logs");
 
 export async function ensureAppointmentsSchema(
   pool: Pool | PoolClient,
@@ -80,6 +82,8 @@ export async function ensureAppointmentsSchema(
     ["consultation_type", "TEXT NOT NULL DEFAULT 'General Consultation'"],
     ["consultation_fee", "NUMERIC(12, 2)"],
     ["fee_master_id", "BIGINT"],
+    ["consultation_started_at", "TIMESTAMPTZ"],
+    ["consultation_ended_at", "TIMESTAMPTZ"],
   ];
 
   const alterClauses = columns
@@ -191,5 +195,36 @@ export async function ensureAppointmentsSchema(
     pool.query(
       `CREATE INDEX IF NOT EXISTS idx_patient_notifications_pid ON ${NOTIFICATION_TABLE} (patient_id, created_at DESC)`,
     ),
+    pool.query(`
+      CREATE TABLE IF NOT EXISTS ${DOCTOR_STATUS_OVERRIDES} (
+        id BIGSERIAL PRIMARY KEY,
+        doctor_name TEXT NOT NULL,
+        doctor_code TEXT,
+        status TEXT NOT NULL,
+        reason TEXT,
+        effective_date DATE NOT NULL,
+        updated_by_username TEXT,
+        updated_by_name TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (doctor_name, effective_date)
+      )
+    `),
+    pool.query(`
+      CREATE TABLE IF NOT EXISTS ${DOCTOR_STATUS_AUDIT} (
+        id BIGSERIAL PRIMARY KEY,
+        doctor_name TEXT NOT NULL,
+        old_status TEXT,
+        new_status TEXT NOT NULL,
+        reason TEXT,
+        effective_date DATE NOT NULL,
+        changed_by_username TEXT,
+        changed_by_name TEXT,
+        changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `),
   ]);
+
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_doctor_status_audit_date ON ${DOCTOR_STATUS_AUDIT} (effective_date, changed_at DESC)`,
+  );
 }

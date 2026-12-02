@@ -4,6 +4,7 @@ import { quoteIdentifier } from "@/lib/master-form-table";
 const INVOICE = quoteIdentifier("billing_invoice");
 const DISPENSING = quoteIdentifier("pharmacy_dispensing");
 const CONSULTATION = quoteIdentifier("doctor_consultation_entry");
+const PAYMENT_TXN = quoteIdentifier("billing_payment_transactions");
 
 export async function ensureBillingSchema(pool: Pool | PoolClient): Promise<void> {
   await pool.query(`
@@ -67,6 +68,30 @@ export async function ensureBillingSchema(pool: Pool | PoolClient): Promise<void
     ),
     pool.query(
       `CREATE INDEX IF NOT EXISTS idx_billing_invoice_patient_id ON ${INVOICE} (patient_id)`,
+    ),
+    pool.query(`
+      CREATE TABLE IF NOT EXISTS ${PAYMENT_TXN} (
+        id BIGSERIAL PRIMARY KEY,
+        invoice_id BIGINT NOT NULL,
+        invoice_number TEXT NOT NULL,
+        transaction_type TEXT NOT NULL DEFAULT 'Payment',
+        amount NUMERIC(12, 2) NOT NULL,
+        payment_method TEXT,
+        transaction_ref TEXT,
+        notes TEXT,
+        recorded_by TEXT,
+        transacted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `),
+  ]);
+
+  await Promise.all([
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_billing_payment_txn_at ON ${PAYMENT_TXN} (transacted_at DESC)`,
+    ),
+    pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_billing_payment_txn_inv ON ${PAYMENT_TXN} (invoice_id)`,
     ),
   ]);
 }
