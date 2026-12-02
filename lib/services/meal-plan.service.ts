@@ -224,29 +224,28 @@ export async function listActiveInpatientsWithClient(
       ? `LEFT JOIN patient_registration pr ON pr.patient_id = ba.patient_id`
       : "";
     const patientCols = hasPatients
-      ? `COALESCE(NULLIF(TRIM(pr.mobile_country_code || pr.mobile), ''), NULLIF(TRIM(pr.mobile), ''), '') AS reg_phone,
+      ? `COALESCE(NULLIF(TRIM(COALESCE(pr.mobile_country_code, '') || COALESCE(pr.mobile, '')), ''), NULLIF(TRIM(pr.mobile), ''), '') AS reg_phone,
          COALESCE(NULLIF(TRIM(pr.patient_name), ''), TRIM(COALESCE(pr.first_name, '') || ' ' || COALESCE(pr.last_name, ''))) AS reg_name`
       : `''::text AS reg_phone, ''::text AS reg_name`;
 
     const consultJoin = hasConsult
       ? `LEFT JOIN LATERAL (
-          SELECT dce.doctor, dce.duty_doctor_name, dce.consultant_doctor, dce.allergies_detail, dce.token_number
+          SELECT to_jsonb(dce) AS dce_json
           FROM doctor_consultation_entry dce
-          ${hasAppts ? `LEFT JOIN appointments a ON a.id::text = dce.token_number::text` : ""}
+          ${hasAppts ? `LEFT JOIN appointments a ON a.id::text = (to_jsonb(dce)->>'token_number')` : ""}
           WHERE (
-            dce.token_number::text = ba.patient_id
+            (to_jsonb(dce)->>'token_number') = ba.patient_id
             ${hasAppts ? `OR a.patient_id = ba.patient_id` : ""}
-            OR LOWER(TRIM(COALESCE(dce.patient_details, ''))) = LOWER(TRIM(COALESCE(ba.patient_name, '')))
+            OR LOWER(TRIM(COALESCE(to_jsonb(dce)->>'patient_details', ''))) = LOWER(TRIM(COALESCE(ba.patient_name, '')))
           )
-          ORDER BY (CASE WHEN dce.patient_type = 'IP' THEN 0 ELSE 1 END), dce.id DESC
+          ORDER BY (CASE WHEN LOWER(COALESCE(to_jsonb(dce)->>'patient_type', '')) = 'ip' THEN 0 ELSE 1 END), dce.id DESC
           LIMIT 1
         ) dce ON true`
       : "";
 
     const consultCols = hasConsult
-      ? `COALESCE(NULLIF(TRIM(dce.doctor), ''), NULLIF(TRIM(dce.consultant_doctor), ''), NULLIF(TRIM(dce.duty_doctor_name), ''), '') AS consult_doctor,
-         dce.allergies_detail AS consult_allergies`
-      : `''::text AS consult_doctor, NULL::text AS consult_allergies`;
+      ? `dce.dce_json`
+      : `NULL::jsonb AS dce_json`;
 
     const apptJoin = hasAppts
       ? `LEFT JOIN LATERAL (
@@ -275,8 +274,7 @@ export async function listActiveInpatientsWithClient(
       allocated_at: string | null;
       reg_phone: string;
       reg_name: string;
-      consult_doctor: string;
-      consult_allergies: string | null;
+      dce_json: Record<string, unknown> | null;
       appt_doctor: string;
       appt_phone: string;
     }>(`
@@ -309,6 +307,14 @@ export async function listActiveInpatientsWithClient(
       if (!pid || seenPatientIds.has(pid.toLowerCase())) continue;
       seenPatientIds.add(pid.toLowerCase());
 
+      const dceJson = row.dce_json ?? {};
+      const consultDoctor = String(
+        dceJson.doctor ??
+          dceJson.consultant_doctor ??
+          dceJson.duty_doctor_name ??
+          "",
+      ).trim();
+
       const wardName = String(row.ward_name ?? "").trim();
       const roomName = String(row.room_name ?? "").trim();
       const bedName = String(row.bed_name ?? "").trim();
@@ -335,10 +341,9 @@ export async function listActiveInpatientsWithClient(
         roomName,
         bedName,
         wardRoomBed,
-        doctorName:
-          String(row.consult_doctor || row.appt_doctor || "").trim(),
+        doctorName: consultDoctor || String(row.appt_doctor || "").trim(),
         allocatedAt: row.allocated_at ? String(row.allocated_at) : null,
-        knownAllergies: parseJsonStringArray(row.consult_allergies),
+        knownAllergies: parseJsonStringArray(dceJson.allergies_detail),
         source: "bed_allocation",
       });
     }
@@ -348,65 +353,86 @@ export async function listActiveInpatientsWithClient(
   if (hasConsult) {
     const ipConsultRes = await db.query<{
       consultation_id: number;
-      token_number: string | null;
-      patient_details: string | null;
-      doctor: string | null;
-      duty_doctor_name: string | null;
-      consultant_doctor: string | null;
-      allergies_detail: string | null;
-      rno: string | null;
+      dce_json: Record<string, unknown>;
       created_at: string | null;
-      resolved_patient_id: string | null;
-      resolved_name: string | null;
-      resolved_phone: string | null;
+      ap_patient_id: string | null;
+      ap_patient_name: string | null;
+      ap_patient_phone: string | null;
+      ap_doctor: string | null;
+      pr_patient_id: string | null;
+      pr_patient_name: string | null;
+      pr_phone: string | null;
     }>(`
       SELECT
         dce.id AS consultation_id,
-        dce.token_number,
-        dce.patient_details,
-        dce.doctor,
-        dce.duty_doctor_name,
-        dce.consultant_doctor,
-        dce.allergies_detail,
-        dce.rno,
+        to_jsonb(dce) AS dce_json,
         dce.created_at,
         ${
           hasAppts
-            ? `COALESCE(NULLIF(TRIM(ap.patient_id), ''), ${hasPatients ? `NULLIF(TRIM(pr.patient_id), ''),` : ""} NULLIF(TRIM(dce.token_number), '')) AS resolved_patient_id,
-               COALESCE(${hasPatients ? `NULLIF(TRIM(pr.patient_name), ''),` : ""} NULLIF(TRIM(ap.patient_name), ''), NULLIF(TRIM(dce.patient_details), '')) AS resolved_name,
-               COALESCE(${hasPatients ? `NULLIF(TRIM(pr.mobile_country_code || pr.mobile), ''), NULLIF(TRIM(pr.mobile), ''),` : ""} NULLIF(TRIM(ap.patient_phone), ''), '') AS resolved_phone`
-            : `dce.token_number AS resolved_patient_id,
-               dce.patient_details AS resolved_name,
-               ''::text AS resolved_phone`
+            ? `ap.patient_id AS ap_patient_id,
+               ap.patient_name AS ap_patient_name,
+               ap.patient_phone AS ap_patient_phone,
+               ap.doctor AS ap_doctor`
+            : `NULL::text AS ap_patient_id,
+               NULL::text AS ap_patient_name,
+               NULL::text AS ap_patient_phone,
+               NULL::text AS ap_doctor`
+        },
+        ${
+          hasPatients && hasAppts
+            ? `pr.patient_id AS pr_patient_id,
+               COALESCE(NULLIF(TRIM(pr.patient_name), ''), TRIM(COALESCE(pr.first_name, '') || ' ' || COALESCE(pr.last_name, ''))) AS pr_patient_name,
+               COALESCE(NULLIF(TRIM(COALESCE(pr.mobile_country_code, '') || COALESCE(pr.mobile, '')), ''), NULLIF(TRIM(pr.mobile), ''), '') AS pr_phone`
+            : `NULL::text AS pr_patient_id,
+               NULL::text AS pr_patient_name,
+               NULL::text AS pr_phone`
         }
       FROM doctor_consultation_entry dce
       ${
         hasAppts
-          ? `LEFT JOIN appointments ap ON (ap.id::text = dce.token_number::text OR ap.appointment_id_display = dce.token_number)`
+          ? `LEFT JOIN appointments ap ON (ap.id::text = (to_jsonb(dce)->>'token_number') OR ap.appointment_id_display = (to_jsonb(dce)->>'token_number'))`
           : ""
       }
       ${
         hasPatients && hasAppts
-          ? `LEFT JOIN patient_registration pr ON (pr.patient_id = ap.patient_id OR LOWER(TRIM(COALESCE(pr.patient_name, ''))) = LOWER(TRIM(COALESCE(dce.patient_details, ''))))`
+          ? `LEFT JOIN patient_registration pr ON (pr.patient_id = ap.patient_id OR LOWER(TRIM(COALESCE(pr.patient_name, ''))) = LOWER(TRIM(COALESCE(to_jsonb(dce)->>'patient_details', ''))))`
           : ""
       }
-      WHERE LOWER(COALESCE(dce.patient_type, '')) = 'ip'
-        AND LOWER(COALESCE(dce.status, '')) <> 'completed'
+      WHERE LOWER(COALESCE(to_jsonb(dce)->>'patient_type', '')) = 'ip'
+        AND LOWER(COALESCE(to_jsonb(dce)->>'status', '')) <> 'completed'
       ORDER BY dce.id DESC
       LIMIT 100
     `);
 
     for (const row of ipConsultRes.rows) {
-      const pid = String(row.resolved_patient_id ?? "").trim();
+      const dceJson = row.dce_json ?? {};
+      const tokenNumber = String(dceJson.token_number ?? "").trim();
+      const patientDetails = String(dceJson.patient_details ?? "").trim();
+      const pid =
+        String(row.ap_patient_id ?? "").trim() ||
+        String(row.pr_patient_id ?? "").trim() ||
+        tokenNumber;
       if (!pid || seenPatientIds.has(pid.toLowerCase())) continue;
       seenPatientIds.add(pid.toLowerCase());
 
-      const rno = String(row.rno ?? "").trim();
+      const rno = String(dceJson.rno ?? "").trim();
+      const doctorName = String(
+        dceJson.doctor ??
+          dceJson.consultant_doctor ??
+          dceJson.duty_doctor_name ??
+          row.ap_doctor ??
+          "",
+      ).trim();
+
       results.push({
         patientId: pid,
         patientName:
-          String(row.resolved_name || row.patient_details || "").trim() || pid,
-        patientPhone: String(row.resolved_phone ?? "").trim(),
+          String(
+            row.pr_patient_name || row.ap_patient_name || patientDetails || "",
+          ).trim() || pid,
+        patientPhone: String(
+          row.pr_phone || row.ap_patient_phone || "",
+        ).trim(),
         admissionNumber: buildAdmissionNumber(
           null,
           row.created_at,
@@ -421,11 +447,9 @@ export async function listActiveInpatientsWithClient(
         roomName: "",
         bedName: rno,
         wardRoomBed: rno || "IP Admitted (Bed Pending)",
-        doctorName: String(
-          row.doctor || row.consultant_doctor || row.duty_doctor_name || "",
-        ).trim(),
+        doctorName,
         allocatedAt: row.created_at ? String(row.created_at) : null,
-        knownAllergies: parseJsonStringArray(row.allergies_detail),
+        knownAllergies: parseJsonStringArray(dceJson.allergies_detail),
         source: "ip_consultation",
       });
     }
