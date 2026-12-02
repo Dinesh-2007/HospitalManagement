@@ -23,10 +23,14 @@ export async function GET(
     if ("response" in auth) return auth.response;
 
     const { searchParams } = new URL(request.url);
+    const includePendingVitals =
+      searchParams.get("includePendingVitals") === "true" ||
+      searchParams.get("includePendingVitals") === "1";
     const rows = await getVitalsData(
       hname,
       searchParams.get("date"),
       searchParams.get("doctor") ?? "",
+      { includePendingVitals },
     );
     return NextResponse.json({ rows });
   } catch (error) {

@@ -61,6 +61,15 @@ This document summarizes the cleanup, security hardening, bug fixes, and archite
   - `app/[Hname]/masters/pharmacy-inventory-masters/item-master/page.tsx`:
     - Added explicit `strength` field (`Strength`, e.g. `500mg / 10ml`) to Item Master so strength is stored directly in `item_master_medicine` and fetched into prescriptions.
     - Removed `pattern: "[a-zA-Z\\s]*"` from `itemName` and `medicineCombination` so dosage numbers/units (e.g. `Paracetamol 500mg Tablet`) are not stripped when saving Item Master records.
+- **Doctor Consultation Fee Management – Dynamic Pricing Module**:
+  - Created `consultation_fee_master` schema (`lib/db/schema/consultation-fee.ts`) with FK to `consultant_doctor_master(id)`, `CHECK (consultation_fee > 0)`, `CHECK (inactive_from IS NULL OR inactive_from > active_from)`, and bumped `CURRENT_TENANT_SCHEMA_VERSION` to `2`.
+  - Implemented `lib/services/consultation-fee.service.ts` with transactional overlap/consecutive-range validation, open-ended schedule superseding (`supersedeOpenEnded`), hospital-timezone automatic status derivation (`Active`, `Scheduled`, `Expired`, `Inactive`), and date-based resolution (`active_from <= consultation_date < inactive_from`).
+  - Integrated automatic fee resolution across appointment booking (`/book-appointment/calendar` & `appointments.service.ts`), walk-in/scheduled check-in (`checkin.service.ts` & `/checkin`), doctor consultation (`/doctor-consultation`), patient appointments (`/patient-appointments`), and consultation billing (`billing.service.ts` & `consultation-billing-dashboard.tsx`, preserving immutable invoice snapshots and preventing duplicate consultation invoices).
+  - Built `/[Hname]/masters/consultant-doctor-management/consultation-fee-management` UI (`components/consultation-fee-management-page.tsx`) with effective-date fee simulator, 12-column pricing table, filters, sorting, pagination, view modal, and deactivation confirmation.
+- **Doctor Consultation Upcoming Queue Fix (Vitals Completed Visibility)**:
+  - Fixed `app/[Hname]/doctor-consultation/page.tsx` `upcomingRows` filter (`hasConsultationRecord`) so returning patients with prior consultation entries (`Completed` / `Draft` / `Conslt`) are no longer falsely excluded from `Upcoming` by patient name/ID when `token_number` belongs to an earlier appointment.
+  - Updated `lib/services/vitals.service.ts` (`getVitalsData` / `saveVitals`) to use a safe `LEFT JOIN LATERAL ... LIMIT 1` matching appointment IDs (`a.id::text` / `a.appointment_id_display`) rather than falling back to `a.patient_id`, and added `includePendingVitals=true` support so unconsulted `'Vitals'` / `'Checked In'` patients across recent dates remain visible in the consultation queue.
+  - Version-scoped `tenantSchemaPromises` keys in `lib/db/schema/index.ts` so HMR reloads during `npm run dev` always apply schema version bumps, and rendered `errorMessage` visibly outside the Consultation Form tab.
 
 ---
 

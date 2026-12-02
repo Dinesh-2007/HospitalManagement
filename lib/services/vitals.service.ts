@@ -56,6 +56,7 @@ export async function getVitalsData(
   hname: string,
   date: string | null,
   doctor: string,
+  options?: { includePendingVitals?: boolean },
 ) {
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
@@ -83,12 +84,24 @@ export async function getVitalsData(
   }
 
   const hasConsultationTable = await tableExists(pool, CONSULTATION_TABLE);
+  const includePendingVitals = Boolean(options?.includePendingVitals);
 
-  const dateFilter = date ? "a.appointment_date = $1 AND" : "";
+  const dateFilter = date
+    ? includePendingVitals
+      ? `(
+          a.appointment_date = $1::date
+          OR (
+            a.status IN ('Vitals', 'Checked In')
+            AND a.appointment_date >= ($1::date - INTERVAL '7 days')
+            AND a.appointment_date <= ($1::date + INTERVAL '7 days')
+          )
+        ) AND`
+      : "a.appointment_date = $1 AND"
+    : "";
   const doctorParamIdx = date ? "$2" : "$1";
   const orderClause = date
-    ? "ORDER BY a.appointment_time NULLS LAST, a.created_at DESC"
-    : "ORDER BY a.appointment_date DESC, a.appointment_time NULLS LAST, a.created_at DESC";
+      ? "ORDER BY a.appointment_date DESC, a.appointment_time NULLS LAST, a.created_at DESC"
+      : "ORDER BY a.appointment_date DESC, a.appointment_time NULLS LAST, a.created_at DESC";
   const queryParams = date ? [date, doctor] : [doctor];
 
   const consultationSelect = hasConsultationTable
@@ -104,14 +117,22 @@ export async function getVitalsData(
         (a.status IN ('Conslt', 'Pharmacy', 'Completed')) AS is_vitals_locked`;
 
   const consultationJoin = hasConsultationTable
-    ? `LEFT JOIN ${quoteIdentifier(CONSULTATION_TABLE)} dce
-        ON (
-          dce.token_number IS NOT NULL AND dce.token_number <> '' AND (
-            dce.token_number::text = a.id::text
-            OR dce.token_number = a.appointment_id_display
-            OR (a.patient_id IS NOT NULL AND a.patient_id <> '' AND dce.token_number = a.patient_id)
-          )
-        )`
+    ? `LEFT JOIN LATERAL (
+    SELECT dce.status, dce.sended
+        FROM ${ quoteIdentifier(CONSULTATION_TABLE) } dce
+        WHERE dce.token_number IS NOT NULL
+          AND dce.token_number <> ''
+  AND(
+    dce.token_number:: text = a.id:: text
+            OR(
+      a.appointment_id_display IS NOT NULL
+              AND a.appointment_id_display <> ''
+              AND dce.token_number = a.appointment_id_display
+    )
+  )
+        ORDER BY dce.id DESC
+        LIMIT 1
+      ) dce ON true`
     : "";
 
   const sql = `
@@ -288,8 +309,22 @@ export async function saveVitals(hname: string, body: VitalsInput) {
       }>(
         `SELECT a.status AS appt_status, dce.status AS cons_status, dce.sended AS cons_sended
            FROM ${quoteIdentifier(APPOINTMENTS_TABLE)} a
-           LEFT JOIN ${quoteIdentifier(CONSULTATION_TABLE)} dce
-             ON (dce.token_number::text = a.id::text OR dce.token_number = a.appointment_id_display OR (a.patient_id IS NOT NULL AND a.patient_id <> '' AND dce.token_number = a.patient_id))
+           LEFT JOIN LATERAL (
+             SELECT dce.status, dce.sended
+             FROM ${quoteIdentifier(CONSULTATION_TABLE)} dce
+             WHERE dce.token_number IS NOT NULL
+               AND dce.token_number <> ''
+               AND (
+                 dce.token_number::text = a.id::text
+                 OR (
+                   a.appointment_id_display IS NOT NULL
+                   AND a.appointment_id_display <> ''
+                   AND dce.token_number = a.appointment_id_display
+                 )
+               )
+             ORDER BY dce.id DESC
+             LIMIT 1
+           ) dce ON true
            WHERE ${appointmentId ? "a.id = $1" : "a.patient_id = $1"}
            LIMIT 1`,
         [appointmentId || patientId],

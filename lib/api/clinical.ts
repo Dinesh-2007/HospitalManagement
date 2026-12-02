@@ -2,11 +2,12 @@ import { apiRequest, tenantApiUrl } from "@/lib/api/client";
 
 export async function fetchVitals<T = Record<string, unknown>>(
   hname: string,
-  query: { date?: string; doctor?: string } = {},
+  query: { date?: string; doctor?: string; includePendingVitals?: boolean } = {},
 ) {
   const params = new URLSearchParams();
   if (query.date) params.set("date", query.date);
   if (query.doctor) params.set("doctor", query.doctor);
+  if (query.includePendingVitals) params.set("includePendingVitals", "true");
   const qs = params.toString();
   const data = await apiRequest<{ rows: T[] }>(
     tenantApiUrl(hname, `/vitals${qs ? `?${qs}` : ""}`),
