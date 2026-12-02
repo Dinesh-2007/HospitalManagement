@@ -574,3 +574,41 @@ export const consultationFeePatchSchema = z
     status: z.enum(["Active", "Inactive"]),
   })
   .loose();
+
+export const mealScheduleSlotSchema = z.object({
+  id: z.string().trim().min(1),
+  time: z.string().trim(),
+  mealSlot: z.string().trim(),
+  menuItems: z.string().trim().default(""),
+  notes: z.string().trim().optional(),
+  enabled: z.boolean().default(true),
+});
+
+export const mealPlanSaveSchema = z
+  .object({
+    id: positiveInt.optional(),
+    patientId: nonEmptyString("Patient ID"),
+    dietType: nonEmptyString("Diet Type"),
+    startDate: nonEmptyString("Meal Plan Start Date"),
+    endDate: z.string().trim().nullable().optional(),
+    foodAllergies: z.array(z.string().trim()).optional(),
+    specialInstructions: optionalNullableString,
+    prescribedBy: nonEmptyString("Prescribed By"),
+    dailySchedule: z.array(mealScheduleSlotSchema).optional(),
+    status: z.enum(["Active", "Completed", "Cancelled"]).optional(),
+  })
+  .loose();
+
+export const mealPlanTemplateSaveSchema = z
+  .object({
+    action: z.literal("save_template"),
+    slots: z.array(mealScheduleSlotSchema).min(1, "At least one schedule slot is required."),
+  })
+  .loose();
+
+export const mealPlanStatusPatchSchema = z
+  .object({
+    id: positiveInt,
+    status: z.enum(["Active", "Completed", "Cancelled"]),
+  })
+  .loose();

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageLayout } from "../../../../components/page-layout";
+import { InpatientMealCarePlan } from "../../../../components/inpatient-meal-care-plan";
 import { getCurrentUser } from "../../../../app/actions/user";
 import { useHospitalTimezone } from "../../../../components/context/HospitalTimezoneContext";
 import { fetchInfrastructure, postInfrastructureAction } from "@/lib/api";
@@ -67,6 +68,7 @@ export default function CarePlanDashboardPage() {
     const hname = params?.Hname as string;
 
     const { todayDate: tzTodayDate, formatDateTime } = useHospitalTimezone();
+    const [activeSection, setActiveSection] = useState<"meal_plan" | "vitals_board">("meal_plan");
     const [targetDate, setTargetDate] = useState<string>("");
     const [currentUser, setCurrentUser] = useState<string>("");
 
@@ -303,8 +305,38 @@ export default function CarePlanDashboardPage() {
     const flatPlans = getFlatCarePlans();
 
     return (
-        <PageLayout title="Inpatient Care Plan Execution Board">
+        <PageLayout title="Care Plan">
             <div className="space-y-6">
+                {/* Care Plan Section Switcher */}
+                <div className="inline-flex rounded-xl border border-gray-200 bg-white p-1 dark:border-gray-800 dark:bg-gray-900">
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection("meal_plan")}
+                        className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                            activeSection === "meal_plan"
+                                ? "bg-brand-500 text-white shadow-xs"
+                                : "text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+                        }`}
+                    >
+                        Inpatient Meal Plan
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection("vitals_board")}
+                        className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                            activeSection === "vitals_board"
+                                ? "bg-brand-500 text-white shadow-xs"
+                                : "text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+                        }`}
+                    >
+                        Daily Nursing Care &amp; Vitals Board
+                    </button>
+                </div>
+
+                {activeSection === "meal_plan" ? (
+                    <InpatientMealCarePlan />
+                ) : (
+                    <>
                 {/* Header toolbar */}
                 <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/[0.03]">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -693,6 +725,8 @@ export default function CarePlanDashboardPage() {
                             </form>
                         </div>
                     </div>
+                )}
+                    </>
                 )}
             </div>
         </PageLayout>

@@ -10,11 +10,12 @@ import { ensurePharmacySchema } from "@/lib/db/schema/pharmacy";
 import { ensureBillingSchema } from "@/lib/db/schema/billing";
 import { ensureInfrastructureSchema } from "@/lib/db/schema/infrastructure";
 import { ensureConsultationFeeSchema } from "@/lib/db/schema/consultation-fee";
+import { ensureMealPlanSchema } from "@/lib/db/schema/meal-plan";
 
 export { ensureDynamicMasterTable, type DynamicFormField } from "@/lib/db/schema/masters";
 
 export const CURRENT_MAIN_SCHEMA_VERSION = 1;
-export const CURRENT_TENANT_SCHEMA_VERSION = 2;
+export const CURRENT_TENANT_SCHEMA_VERSION = 3;
 
 declare global {
   var __hsmsMainSchemaPromise: Promise<void> | undefined;
@@ -69,92 +70,93 @@ export async function ensureMainSchema(
   pool: Pool,
   options?: { force?: boolean },
 ): Promise<void> {
-    const mainKey = `main:v${CURRENT_MAIN_SCHEMA_VERSION}`;
+  const mainKey = `main:v${CURRENT_MAIN_SCHEMA_VERSION}`;
+  if (!options?.force) {
+    const existing = tenantSchemaPromises.get(mainKey);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const run = (async () => {
     if (!options?.force) {
-      const existing = tenantSchemaPromises.get(mainKey);
-      if (existing) {
-        return existing;
+      const currentVersion = await readSchemaVersion(pool);
+      if (currentVersion >= CURRENT_MAIN_SCHEMA_VERSION) {
+        return;
+      }
+    }
+    const client = await pool.connect();
+    try {
+      await runMainSchema(client);
+      await writeSchemaVersion(client, CURRENT_MAIN_SCHEMA_VERSION);
+    } finally {
+      client.release();
+    }
+  })().catch((err) => {
+    tenantSchemaPromises.delete(mainKey);
+    throw err;
+  });
+
+  tenantSchemaPromises.set(mainKey, run);
+  globalThis.__hsmsMainSchemaPromise = run;
+  return run;
+}
+
+export async function ensureTenantSchema(
+  pool: Pool,
+  hospitalName: string,
+  options?: { force?: boolean },
+): Promise<void> {
+  const key = `${getSafeDbName(hospitalName)}:v${CURRENT_TENANT_SCHEMA_VERSION}`;
+  if (!options?.force) {
+    const existing = tenantSchemaPromises.get(key);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const promise = (async () => {
+    if (!options?.force) {
+      const currentVersion = await readSchemaVersion(pool);
+      if (currentVersion >= CURRENT_TENANT_SCHEMA_VERSION) {
+        return;
       }
     }
 
-    const run = (async () => {
-      if (!options?.force) {
-        const currentVersion = await readSchemaVersion(pool);
-        if (currentVersion >= CURRENT_MAIN_SCHEMA_VERSION) {
-          return;
-        }
-      }
-      const client = await pool.connect();
-      try {
-        await runMainSchema(client);
-        await writeSchemaVersion(client, CURRENT_MAIN_SCHEMA_VERSION);
-      } finally {
-        client.release();
-      }
-    })().catch((err) => {
-      tenantSchemaPromises.delete(mainKey);
-      throw err;
-    });
-
-    tenantSchemaPromises.set(mainKey, run);
-    globalThis.__hsmsMainSchemaPromise = run;
-    return run;
-  }
-
-  export async function ensureTenantSchema(
-    pool: Pool,
-    hospitalName: string,
-    options?: { force?: boolean },
-  ): Promise<void> {
-    const key = `${getSafeDbName(hospitalName)}:v${CURRENT_TENANT_SCHEMA_VERSION}`;
-    if (!options?.force) {
-      const existing = tenantSchemaPromises.get(key);
-      if (existing) {
-        return existing;
-      }
+    const client = await pool.connect();
+    try {
+      await ensureUsersSchema(client);
+      await ensureRbacSchema(client);
+      await ensurePatientsSchema(client);
+      await ensureAppointmentsSchema(client);
+      await ensureClinicalSchema(client);
+      await ensurePharmacySchema(client);
+      await ensureBillingSchema(client);
+      await ensureInfrastructureSchema(client);
+      await ensureConsultationFeeSchema(client);
+      await ensureMealPlanSchema(client);
+      await writeSchemaVersion(client, CURRENT_TENANT_SCHEMA_VERSION);
+    } finally {
+      client.release();
     }
+  })().catch((err) => {
+    tenantSchemaPromises.delete(key);
+    throw err;
+  });
 
-    const promise = (async () => {
-      if (!options?.force) {
-        const currentVersion = await readSchemaVersion(pool);
-        if (currentVersion >= CURRENT_TENANT_SCHEMA_VERSION) {
-          return;
-        }
-      }
+  tenantSchemaPromises.set(key, promise);
+  return promise;
+}
 
-      const client = await pool.connect();
-      try {
-        await ensureUsersSchema(client);
-        await ensureRbacSchema(client);
-        await ensurePatientsSchema(client);
-        await ensureAppointmentsSchema(client);
-        await ensureClinicalSchema(client);
-        await ensurePharmacySchema(client);
-        await ensureBillingSchema(client);
-        await ensureInfrastructureSchema(client);
-        await ensureConsultationFeeSchema(client);
-        await writeSchemaVersion(client, CURRENT_TENANT_SCHEMA_VERSION);
-      } finally {
-        client.release();
-      }
-    })().catch((err) => {
-      tenantSchemaPromises.delete(key);
-      throw err;
-    });
-
-    tenantSchemaPromises.set(key, promise);
-    return promise;
-  }
-
-  export async function getTenantSchemaStatus(pool: Pool): Promise<{
-    initialized: boolean;
-    currentVersion: number;
-    targetVersion: number;
-  }> {
-    const currentVersion = await readSchemaVersion(pool);
-    return {
-      initialized: currentVersion >= CURRENT_TENANT_SCHEMA_VERSION,
-      currentVersion,
-      targetVersion: CURRENT_TENANT_SCHEMA_VERSION,
-    };
-  }
+export async function getTenantSchemaStatus(pool: Pool): Promise<{
+  initialized: boolean;
+  currentVersion: number;
+  targetVersion: number;
+}> {
+  const currentVersion = await readSchemaVersion(pool);
+  return {
+    initialized: currentVersion >= CURRENT_TENANT_SCHEMA_VERSION,
+    currentVersion,
+    targetVersion: CURRENT_TENANT_SCHEMA_VERSION,
+  };
+}

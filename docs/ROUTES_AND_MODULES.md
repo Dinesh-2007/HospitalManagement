@@ -55,7 +55,7 @@ Shared TailAdmin theme components, KPI summary strip, timezone-safe date filteri
 - `layout.tsx` — shared layout for bed management section
 - `/bed-management/infrastructure` (`infrastructure/page.tsx`, `types.ts`, `_components/hierarchy-tab.tsx`, `infrastructure/delete-building/`) — Multi-step building/floor/department/ward/room/bed wizard & hierarchy editor
 - `/bed-management/allocation` (`allocation/page.tsx`) — Step-by-step bed allocation, inpatient queue assignment & bed transfers
-- `/bed-management/care-plan` (`care-plan/page.tsx`) — Execute inpatient care plan schedules & capture vitals
+- `/bed-management/care-plan` (`care-plan/page.tsx`, `components/inpatient-meal-care-plan.tsx`) — Added under **Bed & Facility Management** sidebar menu; verifies In-Patient eligibility via Mobile Number or Patient ID, manages Inpatient Meal Plans (Diet Types, Dates, Dynamic Food Allergies, Doctor prescription, hospital-configurable Daily Food Schedule), and includes the Daily Nursing Care & Vitals Board tab.
 - `/bed-management/discharge` (`discharge/page.tsx`) — Bed discharge workflow & automated bed-billing invoice generation
 - `/bed-management/reports` (`reports/page.tsx`) — Bed occupancy, transfer audit & revenue reports
 

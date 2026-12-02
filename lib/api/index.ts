@@ -16,4 +16,5 @@ export * from "./rbac";
 export * from "./super-admin";
 export * from "./geo";
 export * from "./consultation-fees";
+export * from "./care-plan";
 export * from "./global-search";

@@ -146,6 +146,7 @@ export const navigation: NavigationSection[] = [
     items: [
       { title: "Infrastructure Setup", href: "/bed-management/infrastructure" },
       { title: "Bed Allocation", href: "/bed-management/allocation" },
+      { title: "Care Plan", href: "/bed-management/care-plan" },
       { title: "Clinical Discharge", href: "/bed-management/discharge" },
       { title: "Housekeeping", href: "/housekeeping" },
     ],
