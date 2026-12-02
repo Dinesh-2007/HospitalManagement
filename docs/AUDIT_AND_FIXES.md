@@ -74,6 +74,8 @@ This document summarizes the cleanup, security hardening, bug fixes, and archite
   - Added **Care Plan** (`/bed-management/care-plan`) to `Bed & Facility Management` in `lib/navigation.ts`.
   - Created `inpatient_meal_plan` & `hospital_meal_schedule_template` schema (`lib/db/schema/meal-plan.ts`, Tenant Schema v3), `lib/services/meal-plan.service.ts`, `/api/[Hname]/care-plan` route, Zod schemas, and `lib/api/care-plan.ts` helpers.
   - Built `components/inpatient-meal-care-plan.tsx` inside `app/[Hname]/bed-management/care-plan/page.tsx` with Step 1 In-Patient verification by Mobile Number or Patient ID, auto-populated Patient ID/Name/Admission Number/Ward-Room-Bed/Doctor fields, 11 Diet Types (including NPO & Custom Diet), Date Pickers, Dynamic Food Allergies selector (`allergy_master` + custom tags), Special Instructions, Prescribing Doctor selector, hospital-configurable Daily Food Schedule, and Saved Meal Plans management table alongside the Daily Nursing Care & Vitals Board tab.
+- **Walk-in Check-in Available Doctors' Departments Filtering**:
+  - Updated `getDepartmentDoctorAvailability` (`lib/services/checkin.service.ts`) and Step 3 of `app/[Hname]/checkin/page.tsx` (`availableDepartments` / `filteredDepartments` / `loadOptions`) so only departments with at least one currently available doctor are shown; departments with zero available doctors are omitted.
 
 ---
 

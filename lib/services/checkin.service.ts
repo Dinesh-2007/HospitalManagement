@@ -407,15 +407,15 @@ export async function performCheckIn(hname: string, body: CheckInInput) {
 
   const resolvedScheduledFee =
     apptRecord.consultation_fee !== null &&
-    apptRecord.consultation_fee !== undefined &&
-    Number(apptRecord.consultation_fee) > 0
+      apptRecord.consultation_fee !== undefined &&
+      Number(apptRecord.consultation_fee) > 0
       ? null
       : await resolveConsultationFeeWithClient(pool, {
-          doctorId: apptRecord.doctor_id,
-          doctorName: doctor,
-          consultationType: scheduledConsType,
-          consultationDate: scheduledDate,
-        });
+        doctorId: apptRecord.doctor_id,
+        doctorName: doctor,
+        consultationType: scheduledConsType,
+        consultationDate: scheduledDate,
+      });
 
   await pool.query(
     `UPDATE ${quoteIdentifier(TABLE_NAME)}
@@ -642,18 +642,18 @@ export async function getDepartmentDoctorAvailability(
   const [deptRes, doctorRes, scheduleRes, apptRes, overrideRes] = await Promise.all([
     hasDeptTable
       ? pool.query<Record<string, unknown>>(
-          `SELECT * FROM ${quoteIdentifier("department_master")} ORDER BY id ASC`,
-        )
+        `SELECT * FROM ${quoteIdentifier("department_master")} ORDER BY id ASC`,
+      )
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
     hasDoctorTable
       ? pool.query<Record<string, unknown>>(
-          `SELECT * FROM ${quoteIdentifier("consultant_doctor_master")} ORDER BY id ASC`,
-        )
+        `SELECT * FROM ${quoteIdentifier("consultant_doctor_master")} ORDER BY id ASC`,
+      )
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
     hasScheduleTable
       ? pool.query<Record<string, unknown>>(
-          `SELECT * FROM ${quoteIdentifier("consultant_doctor_schedule")} ORDER BY id ASC`,
-        )
+        `SELECT * FROM ${quoteIdentifier("consultant_doctor_schedule")} ORDER BY id ASC`,
+      )
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
     pool.query<Record<string, unknown>>(
       `SELECT doctor, department, status, check_in_time
@@ -739,11 +739,11 @@ export async function getDepartmentDoctorAvailability(
   for (const row of deptRes.rows) {
     const name = String(
       row.department_type ??
-        row.departmentType ??
-        row.department_name ??
-        row.name ??
-        row.code ??
-        "",
+      row.departmentType ??
+      row.department_name ??
+      row.name ??
+      row.code ??
+      "",
     ).trim();
     if (!name) continue;
     const key = name.toLowerCase();
@@ -760,10 +760,10 @@ export async function getDepartmentDoctorAvailability(
   for (const row of doctorRes.rows) {
     const name = String(
       row.doctor_consultant_name ??
-        row.doctorConsultantName ??
-        row.consultant_doctor_name ??
-        row.name ??
-        "",
+      row.doctorConsultantName ??
+      row.consultant_doctor_name ??
+      row.name ??
+      "",
     ).trim();
     if (!name) continue;
 
@@ -905,27 +905,27 @@ export async function getDepartmentDoctorAvailability(
     });
   }
 
-  const departments: DepartmentAvailabilitySummary[] = Array.from(deptMap.values()).map(
-    (dept) => {
-      const totalDoctors = dept.doctors.length;
-      const availableDoctors = dept.doctors.filter(
-        (d) => d.availabilityStatus === "Available",
-      ).length;
-      const patientsWaiting = dept.doctors.reduce(
-        (sum, d) => sum + d.patientsWaiting,
-        0,
-      );
-      return {
-        name: dept.name,
-        code: dept.code,
-        totalDoctors,
-        availableDoctors,
-        patientsWaiting,
-        isAvailable: availableDoctors > 0,
-        doctors: dept.doctors,
-      };
-    },
-  );
+      const departments: DepartmentAvailabilitySummary[] = Array.from(deptMap.values())
+        .map((dept) => {
+          const totalDoctors = dept.doctors.length;
+          const availableDoctors = dept.doctors.filter(
+            (d) => d.availabilityStatus === "Available",
+          ).length;
+          const patientsWaiting = dept.doctors.reduce(
+            (sum, d) => sum + d.patientsWaiting,
+            0,
+          );
+          return {
+            name: dept.name,
+            code: dept.code,
+            totalDoctors,
+            availableDoctors,
+            patientsWaiting,
+            isAvailable: availableDoctors > 0,
+            doctors: dept.doctors,
+          };
+    })
+    .filter((dept) => dept.isAvailable && dept.availableDoctors > 0);
 
   return {
     today,
