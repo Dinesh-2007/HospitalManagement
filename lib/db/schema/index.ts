@@ -15,7 +15,7 @@ import { ensureMealPlanSchema } from "@/lib/db/schema/meal-plan";
 export { ensureDynamicMasterTable, type DynamicFormField } from "@/lib/db/schema/masters";
 
 export const CURRENT_MAIN_SCHEMA_VERSION = 1;
-export const CURRENT_TENANT_SCHEMA_VERSION = 4;
+export const CURRENT_TENANT_SCHEMA_VERSION = 5;
 
 declare global {
   var __hsmsMainSchemaPromise: Promise<void> | undefined;

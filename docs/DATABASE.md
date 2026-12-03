@@ -34,7 +34,7 @@ Both the Main DB and each Tenant DB store a single version stamp row `(id = 1, v
 | Function | Purpose |
 | --- | --- |
 | `ensureMainSchema(pool, options?)` | Initializes Main DB (`hospitals`, `super_admins`, `tenant_settings`, `tenant_feature_gates`, `page_groups`, `audit_logs`) once per version. Cached on `globalThis.__hsmsMainSchemaPromise`. |
-| `ensureTenantSchema(pool, hospitalName, options?)` | Initializes all static tenant schemas (`users`, `rbac`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`, `consultation_fee_master`, `inpatient_meal_plan`, `hospital_meal_schedule_template`) in parallel dependency groups once per `CURRENT_TENANT_SCHEMA_VERSION` (`4`). Cached by versioned key on `globalThis.__hsmsTenantSchemaPromises`. |
+| `ensureTenantSchema(pool, hospitalName, options?)` | Initializes all static tenant schemas (`users`, `rbac`, `patients`, `appointments`, `clinical`, `pharmacy`, `billing`, `infrastructure`, `consultation_fee_master`, `inpatient_meal_plan`, `hospital_meal_schedule_template`) in parallel dependency groups once per `CURRENT_TENANT_SCHEMA_VERSION` (`5`). Cached by versioned key on `globalThis.__hsmsTenantSchemaPromises`. |
 | `getTenantSchemaStatus(pool)` | Returns `{ initialized, currentVersion, targetVersion }` from `_hsms_schema_meta`. |
 | `ensureDynamicMasterTable(pool, tenantKey, tableName, fields)` | Creates/evolves dynamic master & entry tables from field schemas using batched `ALTER TABLE` and scoped `invalidateSchemaHelperCache(pool, tableName)` only when DDL changes occur; cached on `globalThis.__hsmsMasterTableCache`. |
 

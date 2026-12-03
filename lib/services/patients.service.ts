@@ -1,5 +1,6 @@
 import { getTenantDB } from "@/lib/db";
 import { ensureTenantSchema } from "@/lib/db/schema";
+import { ensureSharedFamilyMobileAllowed } from "@/lib/db/schema/patients";
 import { isColumnGenerated, tableExists } from "@/lib/db/helpers";
 import { quoteIdentifier } from "@/lib/master-form-table";
 import { splitPhoneNumber } from "@/lib/phone";
@@ -202,12 +203,32 @@ export async function signUpPatient(
   ];
 
   const placeholders = params.map((_, idx) => `$${idx + 1}`).join(",");
-  const inserted = await pool.query(
-    `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
-     VALUES (${placeholders})
-     RETURNING *`,
-    params,
-  );
+  let inserted;
+  try {
+    inserted = await pool.query(
+      `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+       VALUES (${placeholders})
+       RETURNING *`,
+      params,
+    );
+  } catch (err) {
+    const pgErr = err as { code?: string; constraint?: string };
+    if (
+      isFamilyMember &&
+      pgErr?.code === "23505" &&
+      String(pgErr?.constraint ?? "").includes("mobile")
+    ) {
+      await ensureSharedFamilyMobileAllowed(pool);
+      inserted = await pool.query(
+        `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+         VALUES (${placeholders})
+         RETURNING *`,
+        params,
+      );
+    } else {
+      throw err;
+    }
+  }
 
   return {
     exists: true,
@@ -271,7 +292,7 @@ export async function addFamilyMember(
            AND linked_patient_id IS NOT NULL AND TRIM(linked_patient_id) <> '')
      )
      AND LOWER(TRIM(COALESCE(patient_name, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))))) = LOWER($2)
-     AND dob = $3::date
+     AND LEFT(COALESCE(dob::text, ''), 10) = $3
      LIMIT 1`,
     [parentPhoneDigits, memberName, dob, normalizeText(input.parentName)],
   );
@@ -320,16 +341,68 @@ export async function addFamilyMember(
   ];
 
   const placeholders = params.map((_, idx) => `$${idx + 1}`).join(",");
-  const inserted = await pool.query(
-    `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
-     VALUES (${placeholders})
-     RETURNING *`,
-    params,
-  );
+  let finalPid = generatedPid;
+  let inserted;
+  try {
+    inserted = await pool.query(
+      `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+       VALUES (${placeholders})
+       RETURNING *`,
+      params,
+    );
+  } catch (err) {
+    const pgErr = err as { code?: string; constraint?: string; detail?: string; column?: string };
+    const constraintText = String(pgErr?.constraint ?? "").toLowerCase();
+    const detailText = String(pgErr?.detail ?? "").toLowerCase();
+    if (
+      pgErr?.code === "23505" &&
+      (constraintText.includes("mobile") || detailText.includes("(mobile)"))
+    ) {
+      await ensureSharedFamilyMobileAllowed(pool);
+      try {
+        inserted = await pool.query(
+          `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+           VALUES (${placeholders})
+           RETURNING *`,
+          params,
+        );
+      } catch (retryErr) {
+        const retryPg = retryErr as { code?: string; constraint?: string; detail?: string };
+        if (retryPg?.code === "23505") {
+          throw new ConflictError(
+            `Unable to save family member due to unique constraint (${retryPg.constraint ?? "duplicate value"}).`,
+          );
+        }
+        throw retryErr;
+      }
+    } else if (
+      pgErr?.code === "23505" &&
+      (constraintText.includes("patient_id") || detailText.includes("(patient_id)"))
+    ) {
+      finalPid = await generatePatientId(pool);
+      const retryParams = [finalPid, ...params.slice(1)];
+      inserted = await pool.query(
+        `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+         VALUES (${placeholders})
+         RETURNING *`,
+        retryParams,
+      );
+    } else if (pgErr?.code === "23505") {
+      throw new ConflictError(
+        `Family member record conflicts with an existing record (${pgErr.constraint ?? "duplicate value"}).`,
+      );
+    } else if (pgErr?.code === "23502" && pgErr.column) {
+      throw new ValidationError(
+        `Missing required patient field: ${pgErr.column}.`,
+      );
+    } else {
+      throw err;
+    }
+  }
 
   return {
     row: inserted.rows[0],
-    patientId: generatedPid,
+    patientId: finalPid,
   };
 }
 

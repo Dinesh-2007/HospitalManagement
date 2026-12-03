@@ -3,6 +3,71 @@ import { quoteIdentifier } from "@/lib/master-form-table";
 
 const TABLE = quoteIdentifier("patient_registration");
 
+export async function ensureSharedFamilyMobileAllowed(
+  pool: Pool | PoolClient,
+): Promise<void> {
+  // 1. Drop any unique constraint covering `mobile` on patient_registration
+  const constraints = await pool.query<{ conname: string }>(
+    `SELECT c.conname
+     FROM pg_constraint c
+     JOIN pg_class t ON t.oid = c.conrelid
+     JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = 'public'
+       AND t.relname = 'patient_registration'
+       AND c.contype = 'u'
+       AND EXISTS (
+         SELECT 1
+         FROM pg_attribute a
+         WHERE a.attrelid = t.oid
+           AND a.attnum = ANY(c.conkey)
+           AND a.attname = 'mobile'
+       )`,
+  );
+  for (const row of constraints.rows) {
+    await pool.query(
+      `ALTER TABLE ${TABLE} DROP CONSTRAINT IF EXISTS ${quoteIdentifier(row.conname)} CASCADE`,
+    );
+  }
+
+  // 2. Drop any standalone non-partial unique index covering `mobile`
+  const indexes = await pool.query<{ indexname: string }>(
+    `SELECT i.relname AS indexname
+     FROM pg_index ix
+     JOIN pg_class t ON t.oid = ix.indrelid
+     JOIN pg_class i ON i.oid = ix.indexrelid
+     JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = 'public'
+       AND t.relname = 'patient_registration'
+       AND ix.indisunique = true
+       AND ix.indisprimary = false
+       AND ix.indpred IS NULL
+       AND EXISTS (
+         SELECT 1
+         FROM pg_attribute a
+         WHERE a.attrelid = t.oid
+           AND a.attnum = ANY(ix.indkey)
+           AND a.attname = 'mobile'
+       )`,
+  );
+  for (const row of indexes.rows) {
+    await pool.query(
+      `DROP INDEX IF EXISTS ${quoteIdentifier(row.indexname)} CASCADE`,
+    );
+  }
+
+  // 3. Enforce unique mobile only for primary standalone accounts (not linked family members)
+  try {
+    await pool.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS patient_registration_primary_mobile_uidx
+       ON ${TABLE} (mobile)
+       WHERE mobile IS NOT NULL AND TRIM(mobile) <> ''
+         AND (linked_patient_id IS NULL OR TRIM(linked_patient_id) = '')`,
+    );
+  } catch {
+    // Ignore if duplicate primary legacy mobile rows exist
+  }
+}
+
 export async function ensurePatientsSchema(pool: Pool | PoolClient): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ${TABLE} (
@@ -51,7 +116,9 @@ export async function ensurePatientsSchema(pool: Pool | PoolClient): Promise<voi
       ADD COLUMN IF NOT EXISTS mobile_country_code TEXT,
       ADD COLUMN IF NOT EXISTS first_name TEXT,
       ADD COLUMN IF NOT EXISTS last_name TEXT,
-      ADD COLUMN IF NOT EXISTS patient_type TEXT
+      ADD COLUMN IF NOT EXISTS patient_type TEXT,
+      ADD COLUMN IF NOT EXISTS linked_patient_id TEXT,
+      ADD COLUMN IF NOT EXISTS relationship_ship_linked_patient TEXT
   `);
 
   await pool.query(
@@ -68,19 +135,7 @@ export async function ensurePatientsSchema(pool: Pool | PoolClient): Promise<voi
 
   // Allow linked family members to share the primary patient's mobile number
   // while keeping primary standalone patient accounts unique per mobile number.
-  try {
-    await pool.query(
-      `ALTER TABLE ${TABLE} DROP CONSTRAINT IF EXISTS patient_registration_mobile_key`,
-    );
-    await pool.query(
-      `CREATE UNIQUE INDEX IF NOT EXISTS patient_registration_primary_mobile_uidx
-       ON ${TABLE} (mobile)
-       WHERE mobile IS NOT NULL AND TRIM(mobile) <> ''
-         AND (linked_patient_id IS NULL OR TRIM(linked_patient_id) = '')`,
-    );
-  } catch {
-    // Ignore if duplicate primary legacy mobile rows exist
-  }
+  await ensureSharedFamilyMobileAllowed(pool);
 
   await Promise.all([
     pool.query(
