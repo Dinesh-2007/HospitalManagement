@@ -17,7 +17,7 @@ function emitInfrastructureEvent(hname: string, action: string): void {
     return;
   }
   if (action === "discharge") {
-    publishTenantEvent(hname, ["infrastructure", "housekeeping", "billing"]);
+    publishTenantEvent(hname, ["infrastructure", "housekeeping", "billing", "consultations"]);
     return;
   }
   if (action === "execute_care_plan") {

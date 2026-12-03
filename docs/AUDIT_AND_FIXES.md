@@ -80,6 +80,12 @@ This document summarizes the cleanup, security hardening, bug fixes, and archite
   - Replaced any table-level `patient_registration.mobile` unique constraints/indexes dynamically via `ensureSharedFamilyMobileAllowed` (`lib/db/schema/patients.ts`, Tenant Schema v5) with primary-only partial unique index `patient_registration_primary_mobile_uidx` so family members (`linked_patient_id` non-empty) can share the primary patient's mobile number, with automatic `23505` self-healing retry in `addFamilyMember` and `signUpPatient`.
   - Added `addFamilyMember` (`POST /api/[Hname]/patient-auth` `action: "add_family_member"` via `addFamilyMemberApi`) and enhanced `listFamilyMembers`, `signInPatient`, `signUpPatient`, and `performCheckIn` (`lib/services/checkin.service.ts`) so family members retain distinct `PID-XXXX` IDs while sharing the household phone number.
   - Updated Walk-in Check-in Step 3 (`app/[Hname]/checkin/page.tsx`) to display all existing family members (including those added via Patient Dashboard) for one-click name selection and provide an inline **"+ Add Family Member"** form collecting Relation, Name, and DOB with the phone number locked to the primary patient's number.
+- **Discharge Queue Auto-Clear Fix**:
+  - Updated `action === "discharge"` (`lib/services/infrastructure/operations.service.ts`) so discharging an inpatient marks matching open `doctor_consultation_entry` IP records `status = 'Completed'` (preserving `rno`) instead of clearing `rno` to `NULL`, preventing discharged patients from returning to **Unallocated Inpatients Queue**.
+  - Updated `unallocated_inpatients` (`lib/services/infrastructure/queries.service.ts`) to exclude `'Completed'` / `'Discharged'` consultations and any consultation already followed by a `Discharge` event in `bed_transfer_history`, and added `"consultations"` to `discharge` realtime events (`lib/services/infrastructure.service.ts`).
+- **Bed Allocation Popup & Queue vs. Direct Mobile Booking Flow**:
+  - Updated `app/[Hname]/bed-management/allocation/page.tsx` so selecting an available bed opens a focused **Bed Allocation Modal** above the bed grid (keeping the bed grid below visible and unobstructed).
+  - Preserved `selectedPatient` across Building/Floor/Department/Ward navigation when allocating from **Bed Allocation Queue** so queue patients go straight to confirmation showing their full queue details (Patient Name, ID, Token, Doctor, Diagnosis) without prompting for a mobile number; kept mobile-number lookup exclusively for **Direct Bed Management** bookings.
 
 ---
 

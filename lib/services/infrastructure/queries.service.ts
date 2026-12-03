@@ -165,7 +165,19 @@ export async function handleInfrastructureGet(
        LEFT JOIN appointments appt ON appt.id::text = dce.token_number::text
        WHERE (dce.patient_type = 'IP' OR appt.patient_type = 'IP')
          AND (dce.rno IS NULL OR dce.rno = '')
-         AND (dce.status IS NULL OR dce.status <> 'Completed')
+         AND (dce.status IS NULL OR dce.status NOT IN ('Completed', 'Discharged'))
+         AND NOT EXISTS (
+           SELECT 1
+           FROM ${quoteIdentifier(TABLE_NAMES.BED_TRANSFER_HISTORY)} th
+           WHERE th.event_type = 'Discharge'
+             AND th.transferred_at >= COALESCE(dce.created_at, NOW() - INTERVAL '30 days')
+             AND (
+               (COALESCE(NULLIF(to_jsonb(dce)->>'patient_id', ''), appt.patient_id) IS NOT NULL
+                AND th.patient_id = COALESCE(NULLIF(to_jsonb(dce)->>'patient_id', ''), appt.patient_id))
+               OR (COALESCE(NULLIF(to_jsonb(dce)->>'patient_name', ''), NULLIF(to_jsonb(dce)->>'patient_details', ''), appt.patient_name) IS NOT NULL
+                AND LOWER(TRIM(th.patient_name)) = LOWER(TRIM(COALESCE(NULLIF(to_jsonb(dce)->>'patient_name', ''), NULLIF(to_jsonb(dce)->>'patient_details', ''), appt.patient_name))))
+             )
+         )
        ORDER BY dce.id DESC LIMIT 100`,
     );
     return { rows: unallocated.rows };

@@ -271,21 +271,25 @@ export default function BedAllocationPage() {
     const mobile = patient.patient_phone || patient.mobile || "";
 
     setQueueAllocationPatient({
+      ...patient,
       id: patient.id,
       patient_id: pid,
       patient_name: pName,
       token_number: patient.token_number,
-      mobile: mobile,
+      mobile,
     });
 
     setSelectedPatient({
       patient_id: pid,
       patient_name: pName,
-      mobile: mobile,
+      mobile,
     });
 
     setSelectedBed(null);
     setPatientSearchQuery("");
+    setPatientSearchResults([]);
+    setError(null);
+    setMessage(null);
     setActiveTab("direct");
     setCurrentStep("block");
     setSelectedBuilding(null);
@@ -306,7 +310,7 @@ export default function BedAllocationPage() {
   const [showTransferConfirm, setShowTransferConfirm] = useState(false);
 
   useLiveRefresh(hname, ALLOCATION_TOPICS, refreshLiveData, {
-    paused: Boolean(occupiedBedModal || isAllocating || transferMode === "selecting"),
+    paused: Boolean(selectedBed || occupiedBedModal || isAllocating || transferMode === "selecting"),
   });
 
   /* ── Load session user ── */
@@ -397,7 +401,7 @@ export default function BedAllocationPage() {
     setSelectedDepartment("");
     setSelectedWard("");
     setSelectedBed(null);
-    setSelectedPatient(null);
+    if (!queueAllocationPatient) setSelectedPatient(null);
     setMessage(null);
     setError(null);
 
@@ -436,7 +440,7 @@ export default function BedAllocationPage() {
     setSelectedDepartment("");
     setSelectedWard("");
     setSelectedBed(null);
-    setSelectedPatient(null);
+    if (!queueAllocationPatient) setSelectedPatient(null);
     setMessage(null);
     setError(null);
 
@@ -466,7 +470,7 @@ export default function BedAllocationPage() {
     setSelectedDepartment(dept);
     setSelectedWard("");
     setSelectedBed(null);
-    setSelectedPatient(null);
+    if (!queueAllocationPatient) setSelectedPatient(null);
     setMessage(null);
     setError(null);
 
@@ -482,7 +486,7 @@ export default function BedAllocationPage() {
   function handleSelectWard(w: string) {
     setSelectedWard(w);
     setSelectedBed(null);
-    setSelectedPatient(null);
+    if (!queueAllocationPatient) setSelectedPatient(null);
     setMessage(null);
     setError(null);
     setCurrentStep("beds");
@@ -503,6 +507,17 @@ export default function BedAllocationPage() {
       setShowTransferConfirm(true);
       return;
     }
+    if (queueAllocationPatient) {
+      setSelectedPatient({
+        patient_id: queueAllocationPatient.patient_id || queueAllocationPatient.appt_patient_id || "",
+        patient_name: queueAllocationPatient.patient_name || queueAllocationPatient.appt_patient_name || "",
+        mobile: queueAllocationPatient.mobile || queueAllocationPatient.patient_phone || "",
+      });
+    } else {
+      setSelectedPatient(null);
+      setPatientSearchQuery("");
+      setPatientSearchResults([]);
+    }
     setSelectedBed(bed);
     setMessage(null);
     setError(null);
@@ -512,7 +527,7 @@ export default function BedAllocationPage() {
 
   function handleBreadcrumbClick(step: StepId) {
     setSelectedBed(null);
-    setSelectedPatient(null);
+    if (!queueAllocationPatient) setSelectedPatient(null);
     setPatientSearchQuery("");
     setMessage(null);
     setError(null);
@@ -644,7 +659,7 @@ export default function BedAllocationPage() {
 
   /* ── Patient search ── */
   useEffect(() => {
-    if (!patientSearchQuery.trim() || selectedPatient) {
+    if (queueAllocationPatient || !patientSearchQuery.trim() || selectedPatient) {
       const clearTimer = window.setTimeout(() => setPatientSearchResults([]), 0);
       return () => window.clearTimeout(clearTimer);
     }
@@ -656,7 +671,7 @@ export default function BedAllocationPage() {
         .finally(() => setIsSearchingPatient(false));
     }, 300);
     return () => clearTimeout(timer);
-  }, [patientSearchQuery, selectedPatient, hname]);
+  }, [queueAllocationPatient, patientSearchQuery, selectedPatient, hname]);
 
   /* ── Shared: await-able hierarchy refresh ── */
   async function refreshHierarchy() {
@@ -693,6 +708,7 @@ export default function BedAllocationPage() {
     setTransferMode("selecting");
     setTransferTargetBed(null);
     setShowTransferConfirm(false);
+    setQueueAllocationPatient(null);
     setSelectedBed(null);
     setSelectedPatient(null);
     setPatientSearchQuery("");
@@ -749,20 +765,41 @@ export default function BedAllocationPage() {
 
   /* ── Allocate bed ── */
   async function handleAllocate() {
-    if (!selectedBed || !selectedPatient) {
-      setError("Please select a bed and choose a verified patient.");
+    const isQueueAlloc = Boolean(queueAllocationPatient);
+    const effectivePatient: PatientRecord | null = isQueueAlloc && queueAllocationPatient
+      ? {
+          patient_id:
+            queueAllocationPatient.patient_id ||
+            queueAllocationPatient.appt_patient_id ||
+            "",
+          patient_name:
+            queueAllocationPatient.patient_name ||
+            queueAllocationPatient.appt_patient_name ||
+            "",
+          mobile:
+            queueAllocationPatient.mobile ||
+            queueAllocationPatient.patient_phone ||
+            "",
+        }
+      : selectedPatient;
+
+    if (!selectedBed || !effectivePatient?.patient_id || !effectivePatient?.patient_name) {
+      setError(
+        isQueueAlloc
+          ? "Queue patient ID or name is missing. Please select a valid patient."
+          : "Please search and select a registered patient using mobile number.",
+      );
       return;
     }
     setIsAllocating(true);
     setError(null);
     setMessage(null);
     try {
-      const isQueueAlloc = !!queueAllocationPatient;
       const data = await postInfrastructureAction<{ patientName?: string }>(hname, "allocate", {
         bedId: Number(selectedBed.id),
-        patientId: selectedPatient.patient_id,
-        patientName: selectedPatient.patient_name,
-        ...(isQueueAlloc
+        patientId: effectivePatient.patient_id,
+        patientName: effectivePatient.patient_name,
+        ...(isQueueAlloc && queueAllocationPatient
           ? {
             tokenNumber: queueAllocationPatient.token_number,
             consultationId: queueAllocationPatient.id,
@@ -770,8 +807,8 @@ export default function BedAllocationPage() {
           : {}),
       });
       setMessage(
-        `Bed allocated to ${data.patientName || selectedPatient.patient_name
-        } (${selectedPatient.patient_id}).`
+        `Bed ${bedLabel(selectedBed)} allocated to ${data.patientName || effectivePatient.patient_name
+        } (${effectivePatient.patient_id}).`
       );
       // Reset queue patient if we allocated from queue
       if (isQueueAlloc) {
@@ -783,6 +820,7 @@ export default function BedAllocationPage() {
       setSelectedBed(null);
       setSelectedPatient(null);
       setPatientSearchQuery("");
+      setPatientSearchResults([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Allocation failed.");
     } finally {
@@ -1183,150 +1221,6 @@ export default function BedAllocationPage() {
             {/* ═══ BEDS Grid ═══ */}
             {currentStep === "beds" && (
               <div>
-                {/* Patient Assignment Panel (Allocating Bed) */}
-                {selectedBed && (
-                  <section className="mb-6 bed-step-in rounded-2xl border border-brand-200 dark:border-brand-800 bg-gradient-to-br from-brand-50/50 to-white dark:from-brand-950/20 dark:to-gray-900/80 p-6 space-y-4 shadow-lg shadow-brand-500/5">
-                    {/* Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-brand-100 dark:border-brand-900/50 pb-4">
-                      <div>
-                        <h4 className="text-base font-semibold text-gray-800 dark:text-white/90 flex items-center gap-2">
-                          <span className="h-3 w-3 rounded-full bg-green-500 animate-pulse" />
-                          Allocating:{" "}
-                          <span className="font-mono text-brand-600 dark:text-brand-400">
-                            {bedLabel(selectedBed)}
-                          </span>
-                        </h4>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                          {selectedBed.room_name
-                            ? `Room: ${String(selectedBed.room_name)} • `
-                            : ""}
-                          Ward: {String(selectedBed.ward_name)} • Rate: ₹
-                          {String(selectedBed.charge || selectedBed.rate || 0)}/day
-                        </p>
-                      </div>
-                      {currentUser && (
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 self-start sm:self-auto font-medium">
-                          Staff: {currentUser}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Patient Lookup */}
-                    {!selectedPatient ? (
-                      <div className="relative space-y-2">
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-400">
-                          Search Registered Patient (by PID, Name, or Mobile) *
-                        </label>
-                        <input
-                          type="text"
-                          value={patientSearchQuery}
-                          onChange={(e) => setPatientSearchQuery(e.target.value)}
-                          placeholder="Type Patient ID (e.g. PID-0001), Name, or Mobile..."
-                          className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
-                        />
-
-                        {isSearchingPatient && (
-                          <p className="text-xs text-gray-500">
-                            Searching patient database...
-                          </p>
-                        )}
-
-                        {patientSearchResults.length > 0 && (
-                          <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white p-1 shadow-lg dark:border-gray-700 dark:bg-gray-900">
-                            {patientSearchResults.map((p) => (
-                              <button
-                                key={p.patient_id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedPatient(p);
-                                  setPatientSearchQuery("");
-                                  setPatientSearchResults([]);
-                                }}
-                                className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-500/10 transition flex items-center justify-between"
-                              >
-                                <div>
-                                  <span className="font-semibold text-gray-800 dark:text-white">
-                                    {p.patient_name}
-                                  </span>
-                                  <span className="ml-2 text-xs text-brand-600 dark:text-brand-400 font-mono">
-                                    ({p.patient_id})
-                                  </span>
-                                </div>
-                                {p.mobile && (
-                                  <span className="text-xs text-gray-500">
-                                    📱 {p.mobile}
-                                  </span>
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {patientSearchQuery.trim() &&
-                          !isSearchingPatient &&
-                          patientSearchResults.length === 0 && (
-                            <p className="text-xs text-red-500">
-                              No registered patient found matching &quot;
-                              {patientSearchQuery}&quot;. Please register the patient
-                              first.
-                            </p>
-                          )}
-                      </div>
-                    ) : (
-                      /* Selected Patient Card */
-                      <div className="rounded-lg border border-green-200 bg-green-50/60 p-4 dark:border-green-800 dark:bg-green-950/20 flex items-center justify-between">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center rounded-md bg-green-100 dark:bg-green-900/60 px-2 py-0.5 text-xs font-semibold text-green-800 dark:text-green-200 font-mono">
-                              {selectedPatient.patient_id}
-                            </span>
-                            <span className="font-bold text-gray-900 dark:text-white">
-                              {selectedPatient.patient_name}
-                            </span>
-                          </div>
-                          {selectedPatient.mobile && (
-                            <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
-                              Phone: {selectedPatient.mobile}
-                            </p>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPatient(null)}
-                          className="text-xs text-red-600 hover:text-red-800 font-medium underline"
-                        >
-                          Change
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Action Buttons */}
-                    <div className="flex items-center gap-3 pt-2">
-                      <button
-                        type="button"
-                        onClick={handleAllocate}
-                        disabled={isAllocating || !selectedPatient}
-                        className="inline-flex items-center justify-center rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600 focus:outline-hidden focus:ring-3 focus:ring-brand-500/25 disabled:opacity-50"
-                      >
-                        {isAllocating
-                          ? "Allocating Bed..."
-                          : "Confirm Bed Allocation"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedBed(null);
-                          setSelectedPatient(null);
-                          setPatientSearchQuery("");
-                        }}
-                        className="inline-flex items-center justify-center rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </section>
-                )}
-
                 {/* Transfer mode inline banner */}
                 {transferMode === "selecting" && transferSourceBed && (
                   <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-700 p-4 flex items-center gap-3 bed-step-in">
@@ -1602,12 +1496,256 @@ export default function BedAllocationPage() {
             ✅ {message}
           </p>
         )}
-        {error && (
+        {error && !selectedBed && (
           <p className="text-sm font-medium text-red-600 dark:text-red-400 p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800">
             ⚠️ {error}
           </p>
         )}
       </div>
+
+      {/* ══════════════════════════════════════════════
+          Bed Allocation Modal (Focused Popup)
+         ══════════════════════════════════════════════ */}
+      {selectedBed && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-[1px]"
+          style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-brand-200 bg-white p-6 shadow-2xl dark:border-brand-800 dark:bg-gray-900 space-y-5 bed-step-in">
+            {/* Popup Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4 dark:border-gray-800">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-white">
+                  <span className="h-3 w-3 rounded-full bg-green-500 animate-pulse" />
+                  Allocating Bed:{" "}
+                  <span className="font-mono text-brand-600 dark:text-brand-400">
+                    {bedLabel(selectedBed)}
+                  </span>
+                </h3>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {selectedBed.building_name
+                    ? `${String(selectedBed.building_name)} • `
+                    : ""}
+                  {selectedBed.floor_name
+                    ? `${String(selectedBed.floor_name)} • `
+                    : ""}
+                  {selectedBed.room_name
+                    ? `Room: ${String(selectedBed.room_name)} • `
+                    : ""}
+                  Ward: {String(selectedBed.ward_name || selectedWard || "-")} • Rate: ₹
+                  {String(selectedBed.charge || selectedBed.rate || 0)}/day
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {currentUser && (
+                  <span className="rounded-full bg-blue-100 px-2.5 py-1 text-[11px] font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                    Staff: {currentUser}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBed(null);
+                    if (!queueAllocationPatient) setSelectedPatient(null);
+                    setPatientSearchQuery("");
+                    setPatientSearchResults([]);
+                    setError(null);
+                  }}
+                  disabled={isAllocating}
+                  className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition disabled:opacity-50"
+                  aria-label="Close"
+                >
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+                ⚠️ {error}
+              </div>
+            )}
+
+            {/* Queue Patient Flow: Show full details directly, no mobile prompt */}
+            {queueAllocationPatient ? (
+              <div className="space-y-3 rounded-xl border border-brand-200 bg-brand-50/60 p-4 dark:border-brand-800/60 dark:bg-brand-950/20">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-brand-700 dark:text-brand-300">
+                    Queue Inpatient Details
+                  </span>
+                  <span className="rounded-full bg-brand-100 px-2.5 py-0.5 font-mono text-xs font-semibold text-brand-700 dark:bg-brand-900/50 dark:text-brand-300">
+                    Token: {queueAllocationPatient.token_number || "-"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                      Patient Name
+                    </span>
+                    <span className="font-semibold text-gray-900 dark:text-white">
+                      {queueAllocationPatient.patient_name || queueAllocationPatient.appt_patient_name || "-"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                      Patient ID
+                    </span>
+                    <span className="font-mono font-semibold text-brand-600 dark:text-brand-400">
+                      {queueAllocationPatient.patient_id || queueAllocationPatient.appt_patient_id || "-"}
+                    </span>
+                  </div>
+                  {(queueAllocationPatient.doctor_name || queueAllocationPatient.doctor) && (
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                        Consulting Doctor
+                      </span>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">
+                        {queueAllocationPatient.doctor_name || queueAllocationPatient.doctor}
+                      </span>
+                    </div>
+                  )}
+                  {queueAllocationPatient.diagnosis_name && (
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                        Diagnosis
+                      </span>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">
+                        {queueAllocationPatient.diagnosis_name}
+                      </span>
+                    </div>
+                  )}
+                  {(queueAllocationPatient.mobile || queueAllocationPatient.patient_phone) && (
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                        Contact on Record
+                      </span>
+                      <span className="font-mono text-xs text-gray-700 dark:text-gray-300">
+                        {queueAllocationPatient.mobile || queueAllocationPatient.patient_phone}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : !selectedPatient ? (
+              /* Direct Bed Booking Flow: Ask for Mobile Number to look up registered patient */
+              <div className="relative space-y-2">
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Patient Mobile Number <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="tel"
+                  autoFocus
+                  value={patientSearchQuery}
+                  onChange={(e) => setPatientSearchQuery(e.target.value)}
+                  placeholder="Enter registered mobile number (or PID / Name)..."
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-800 dark:text-white/90"
+                />
+
+                {isSearchingPatient && (
+                  <p className="text-xs text-gray-500">
+                    Searching registered patients...
+                  </p>
+                )}
+
+                {patientSearchResults.length > 0 && (
+                  <div className="max-h-52 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white p-1 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+                    {patientSearchResults.map((p) => (
+                      <button
+                        key={p.patient_id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPatient(p);
+                          setPatientSearchQuery("");
+                          setPatientSearchResults([]);
+                          setError(null);
+                        }}
+                        className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition hover:bg-brand-50 dark:hover:bg-brand-500/10"
+                      >
+                        <div>
+                          <span className="font-semibold text-gray-800 dark:text-white">
+                            {p.patient_name}
+                          </span>
+                          <span className="ml-2 font-mono text-xs text-brand-600 dark:text-brand-400">
+                            ({p.patient_id})
+                          </span>
+                        </div>
+                        {p.mobile && (
+                          <span className="font-mono text-xs text-gray-500 dark:text-gray-300">
+                            📱 {p.mobile}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {patientSearchQuery.trim() &&
+                  !isSearchingPatient &&
+                  patientSearchResults.length === 0 && (
+                    <p className="text-xs text-red-500">
+                      No registered patient found matching &quot;{patientSearchQuery}&quot;. Please verify the mobile number or register the patient first.
+                    </p>
+                  )}
+              </div>
+            ) : (
+              /* Direct Booking: Verified Selected Patient Details */
+              <div className="flex items-center justify-between rounded-xl border border-green-200 bg-green-50/70 p-4 dark:border-green-800 dark:bg-green-950/20">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center rounded-md bg-green-100 px-2 py-0.5 font-mono text-xs font-semibold text-green-800 dark:bg-green-900/60 dark:text-green-200">
+                      {selectedPatient.patient_id}
+                    </span>
+                    <span className="font-bold text-gray-900 dark:text-white">
+                      {selectedPatient.patient_name}
+                    </span>
+                  </div>
+                  {selectedPatient.mobile && (
+                    <p className="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300">
+                      Mobile: {selectedPatient.mobile}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPatient(null)}
+                  className="text-xs font-medium text-red-600 underline hover:text-red-800"
+                >
+                  Change
+                </button>
+              </div>
+            )}
+
+            {/* Modal Footer Buttons */}
+            <div className="flex items-center justify-end gap-3 border-t border-gray-100 pt-4 dark:border-gray-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBed(null);
+                  if (!queueAllocationPatient) setSelectedPatient(null);
+                  setPatientSearchQuery("");
+                  setPatientSearchResults([]);
+                  setError(null);
+                }}
+                disabled={isAllocating}
+                className="inline-flex items-center justify-center rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleAllocate}
+                disabled={isAllocating || (!queueAllocationPatient && !selectedPatient)}
+                className="inline-flex items-center justify-center rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600 focus:outline-hidden focus:ring-3 focus:ring-brand-500/25 disabled:opacity-50"
+              >
+                {isAllocating ? "Allocating Bed..." : "Confirm Bed Allocation"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════
           Occupied Bed – Action Modal (Cancel / Transfer)

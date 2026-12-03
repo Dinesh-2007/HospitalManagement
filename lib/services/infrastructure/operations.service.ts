@@ -567,19 +567,30 @@ export async function handleOperationsAction(
       );
 
       if (await tableExists(client, "doctor_consultation_entry")) {
+        const bedRef = String(
+          bed.description || bed.bed_number || `Bed ${bed.id}`,
+        );
         await client.query(
           `UPDATE doctor_consultation_entry
-           SET rno = NULL
+           SET status = 'Completed',
+               rno = COALESCE(NULLIF(rno, ''), $2)
            WHERE id IN (
              SELECT dce.id
              FROM doctor_consultation_entry dce
              LEFT JOIN appointments appt ON appt.id::text = dce.token_number::text
-             WHERE (appt.patient_id = $1 OR dce.token_number::text = $1::text)
-               AND dce.rno = $2
-             ORDER BY dce.id DESC
-             LIMIT 1
+             WHERE (
+               to_jsonb(dce)->>'patient_id' = $1
+               OR appt.patient_id = $1
+               OR dce.token_number::text = $1::text
+             )
+               AND (
+                 dce.rno = $2
+                 OR dce.patient_type = 'IP'
+                 OR appt.patient_type = 'IP'
+               )
+               AND (dce.status IS NULL OR dce.status NOT IN ('Completed', 'Discharged'))
            )`,
-          [patientId, bed.description || bed.bed_number || `Bed ${bed.id}`],
+          [patientId, bedRef],
         );
       }
 
