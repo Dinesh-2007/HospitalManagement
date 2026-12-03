@@ -323,56 +323,47 @@ export default function CheckInPage() {
       );
       setAvailabilityData({ ...data, departments: availableOnly });
       setWalkInDept((prevDept) => {
-          if (prevDept && availableOnly.some((d) => d.name === prevDept)) {
-            return prevDept;
-          }
-          const firstAvailable = data.departments.find((d) => d.isAvailable);
-          return firstAvailable?.name ?? data.departments[0]?.name ?? "";
-          return availableOnly[0]?.name ?? "";
-        });
-    } catch (err) {
-      setAvailabilityError(
-        err instanceof Error ? err.message : "Failed to load department availability.",
-      );
-    } finally {
-      setAvailabilityLoading(false);
-    }
+      if (prevDept && availableOnly.some((d) => d.name === prevDept)) {
+        return prevDept;
+      }
+      return availableOnly[0]?.name ?? "";
+    });
+} catch (err) {
+  setAvailabilityError(
+    err instanceof Error ? err.message : "Failed to load department availability.",
+  );
+} finally {
+  setAvailabilityLoading(false);
+}
   }, [hname]);
 
-  useEffect(() => {
-    if (!showWalkInModal || walkInStep !== "consultation") return;
-    const id = window.setTimeout(() => {
-      void loadAvailability();
-    }, 0);
-    return () => window.clearTimeout(id);
-  }, [showWalkInModal, walkInStep, loadAvailability]);
+useEffect(() => {
+  if (!showWalkInModal || walkInStep !== "consultation") return;
+  const id = window.setTimeout(() => {
+    void loadAvailability();
+  }, 0);
+  return () => window.clearTimeout(id);
+}, [showWalkInModal, walkInStep, loadAvailability]);
 
-  const availableDepartments = useMemo(() => {
-    return (availabilityData?.departments ?? []).filter(
-      (d) => d.isAvailable && d.availableDoctors > 0,
-    );
-  }, [availabilityData]);
+const availableDepartments = useMemo(() => {
+  return (availabilityData?.departments ?? []).filter(
+    (d) => d.isAvailable && d.availableDoctors > 0,
+  );
+}, [availabilityData]);
 
-  const filteredDepartments = useMemo(() => {
-    const list = availabilityData?.departments ?? [];
-    const q = deptSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
+const filteredDepartments = useMemo(() => {
+  const q = deptSearch.trim().toLowerCase();
     if (!q) return availableDepartments;
-    return availableDepartments.filter(
-      (d) =>
-        d.name.toLowerCase().includes(q) ||
-        d.code.toLowerCase().includes(q),
-    );
-  }, [availabilityData, deptSearch]);
-}, [availableDepartments, deptSearch]);
+  return availableDepartments.filter(
+    (d) =>
+      d.name.toLowerCase().includes(q) ||
+      d.code.toLowerCase().includes(q),
+  );
+  }, [availableDepartments, deptSearch]);
 
 const selectedDeptSummary: DepartmentAvailabilitySummary | null = useMemo(() => {
-  const list = availabilityData?.departments ?? [];
-  return list.find((d) => d.name === walkInDept) ?? null;
-}, [availabilityData, walkInDept]);
-return availableDepartments.find((d) => d.name === walkInDept) ?? null;
-  }, [availableDepartments, walkInDept]);
+  return availableDepartments.find((d) => d.name === walkInDept) ?? null;
+}, [availableDepartments, walkInDept]);
 
 const handleWalkInCheckIn = async (e: React.FormEvent) => {
   e.preventDefault();
@@ -549,7 +540,6 @@ useEffect(() => {
       const relRows = tables.relationship ?? [];
 
       const deps = depRows.map((r) => String(r.department_type || r.departmentType || r.department_name || r.name || r.code || "")).filter(Boolean);
-      setDepartments(Array.from(new Set(deps)));
 
       const rels = relRows.map((r) => String(r.name || r.relationship_name || r.code || "").trim()).filter(Boolean);
       setRelationshipOptions(rels);
@@ -943,8 +933,8 @@ return (
                 type="button"
                 onClick={() => setActiveTab(tab.key)}
                 className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${isActive
-                    ? "bg-white text-brand-600 shadow-xs ring-1 ring-gray-200 dark:bg-gray-800 dark:text-brand-400 dark:ring-gray-700"
-                    : "text-gray-600 hover:bg-white/70 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800/60 dark:hover:text-white"
+                  ? "bg-white text-brand-600 shadow-xs ring-1 ring-gray-200 dark:bg-gray-800 dark:text-brand-400 dark:ring-gray-700"
+                  : "text-gray-600 hover:bg-white/70 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800/60 dark:hover:text-white"
                   }`}
               >
                 {tab.label}
@@ -1501,7 +1491,6 @@ return (
                         1. Select Department <span className="text-red-500">*</span>
                       </h4>
                       <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                        {availabilityData?.departments.length ?? 0} departments
                         {availableDepartments.length} {availableDepartments.length === 1 ? "department" : "departments"}
                       </span>
                     </div>
@@ -1544,7 +1533,6 @@ return (
                     </div>
                   ) : filteredDepartments.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 py-6 text-center text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-800/30 dark:text-gray-400">
-                      No departments match your search.
                       No available departments match your search.
                     </div>
                   ) : (
