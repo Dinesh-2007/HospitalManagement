@@ -26,14 +26,37 @@ export async function patientSignUp<T = Record<string, unknown>>(
   );
 }
 
+export async function addFamilyMemberApi<T = Record<string, unknown>>(
+  hname: string,
+  body: {
+    parentPhone: string;
+    parentName?: string;
+    parentPatientId?: string;
+    memberName: string;
+    relation: string;
+    dob: string;
+    gender?: string;
+  },
+) {
+  return apiRequest<{ row: T; patientId: string }>(
+    tenantApiUrl(hname, "/patient-auth"),
+    {
+      method: "POST",
+      body: JSON.stringify({ action: "add_family_member", ...body }),
+    },
+  );
+}
+
 export async function fetchFamilyMembers<T = Record<string, unknown>>(
   hname: string,
   parentPhone?: string,
   parentName?: string,
+  parentPatientId?: string,
 ) {
   const params = new URLSearchParams();
   if (parentPhone) params.set("parentPhone", parentPhone);
   if (parentName) params.set("parentName", parentName);
+  if (parentPatientId) params.set("parentPatientId", parentPatientId);
   return apiRequest<{ rows: T[] }>(
     tenantApiUrl(hname, `/patient-auth?${params.toString()}`),
     { cache: "no-store" },

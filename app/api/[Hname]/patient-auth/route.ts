@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api/response";
 import {
+  addFamilyMember,
   assertPatientCanAccessRecord,
   deletePatientById,
   listFamilyMembers,
@@ -58,6 +59,29 @@ export async function POST(
         { error: "Too many attempts. Please try again later." },
         { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
       );
+    }
+
+    if (body.action === "add_family_member") {
+      const auth = await requireStaffOrPatientAuth(hname);
+      if ("response" in auth) return auth.response;
+      const parentPhone = String(body.parentPhone ?? body.phone ?? "");
+      if (auth.session.kind === "patient") {
+        await assertPatientCanAccessRecord(hname, auth.session, {
+          phone: parentPhone,
+        });
+      }
+      const result = await addFamilyMember(hname, {
+        parentPhone,
+        parentName: body.parentName ? String(body.parentName) : undefined,
+        parentPatientId: body.parentPatientId
+          ? String(body.parentPatientId)
+          : undefined,
+        memberName: String(body.memberName ?? body.name ?? ""),
+        relation: String(body.relation ?? ""),
+        dob: String(body.dob ?? ""),
+        gender: body.gender ? String(body.gender) : undefined,
+      });
+      return NextResponse.json(result, { status: 201 });
     }
 
     if (body.action === "signin") {
@@ -124,6 +148,9 @@ export async function GET(
       auth.session.kind === "patient"
         ? null
         : url.searchParams.get("parentName"),
+      auth.session.kind === "patient"
+        ? auth.session.patientId
+        : url.searchParams.get("parentPatientId"),
     );
     return NextResponse.json({ rows });
   } catch (error) {

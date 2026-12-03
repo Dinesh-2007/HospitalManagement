@@ -21,7 +21,7 @@ export async function ensurePatientsSchema(pool: Pool | PoolClient): Promise<voi
       email TEXT,
       phone_office TEXT,
       phone_resi TEXT,
-      mobile TEXT UNIQUE,
+      mobile TEXT,
       mobile_country_code TEXT,
       hn_number TEXT,
       number_of_visits NUMERIC,
@@ -64,6 +64,22 @@ export async function ensurePatientsSchema(pool: Pool | PoolClient): Promise<voi
     );
   } catch {
     // Constraint already exists or duplicate legacy rows prevent adding it
+  }
+
+  // Allow linked family members to share the primary patient's mobile number
+  // while keeping primary standalone patient accounts unique per mobile number.
+  try {
+    await pool.query(
+      `ALTER TABLE ${TABLE} DROP CONSTRAINT IF EXISTS patient_registration_mobile_key`,
+    );
+    await pool.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS patient_registration_primary_mobile_uidx
+       ON ${TABLE} (mobile)
+       WHERE mobile IS NOT NULL AND TRIM(mobile) <> ''
+         AND (linked_patient_id IS NULL OR TRIM(linked_patient_id) = '')`,
+    );
+  } catch {
+    // Ignore if duplicate primary legacy mobile rows exist
   }
 
   await Promise.all([

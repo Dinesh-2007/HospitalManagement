@@ -39,7 +39,7 @@ export const manageUsersDeleteSchema = z
 
 export const patientAuthPostSchema = z
   .object({
-    action: z.enum(["signin", "signup"]).optional(),
+    action: z.enum(["signin", "signup", "add_family_member"]).optional(),
     phone: optionalString,
     name: optionalString,
     patient: z.record(z.string(), z.unknown()).optional(),

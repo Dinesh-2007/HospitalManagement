@@ -76,6 +76,10 @@ This document summarizes the cleanup, security hardening, bug fixes, and archite
   - Built `components/inpatient-meal-care-plan.tsx` inside `app/[Hname]/bed-management/care-plan/page.tsx` with Step 1 In-Patient verification by Mobile Number or Patient ID, auto-populated Patient ID/Name/Admission Number/Ward-Room-Bed/Doctor fields, 11 Diet Types (including NPO & Custom Diet), Date Pickers, Dynamic Food Allergies selector (`allergy_master` + custom tags), Special Instructions, Prescribing Doctor selector, hospital-configurable Daily Food Schedule, and Saved Meal Plans management table alongside the Daily Nursing Care & Vitals Board tab.
 - **Walk-in Check-in Available Doctors' Departments Filtering**:
   - Updated `getDepartmentDoctorAvailability` (`lib/services/checkin.service.ts`) and Step 3 of `app/[Hname]/checkin/page.tsx` (`availableDepartments` / `filteredDepartments` / `loadOptions`) so only departments with at least one currently available doctor are shown; departments with zero available doctors are omitted.
+- **Walk-in Family Member Registration & Dashboard Family Selection**:
+  - Replaced `patient_registration.mobile` table-level unique constraint with primary-only partial unique index `patient_registration_primary_mobile_uidx` (`lib/db/schema/patients.ts`, Tenant Schema v4) so family members (`linked_patient_id` non-empty) can share the primary patient's mobile number.
+  - Added `addFamilyMember` (`POST /api/[Hname]/patient-auth` `action: "add_family_member"` via `addFamilyMemberApi`) and enhanced `listFamilyMembers`, `signInPatient`, `signUpPatient`, and `performCheckIn` (`lib/services/checkin.service.ts`) so family members retain distinct `PID-XXXX` IDs while sharing the household phone number.
+  - Updated Walk-in Check-in Step 3 (`app/[Hname]/checkin/page.tsx`) to display all existing family members (including those added via Patient Dashboard) for one-click name selection and provide an inline **"+ Add Family Member"** form collecting Relation, Name, and DOB with the phone number locked to the primary patient's number.
 
 ---
 

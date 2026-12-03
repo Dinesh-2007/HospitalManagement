@@ -22,6 +22,18 @@ function normalizeText(value: unknown): string {
   return String(value ?? "").trim();
 }
 
+async function generatePatientId(
+  pool: Awaited<ReturnType<typeof getTenantDB>>,
+): Promise<string> {
+  const result = await pool.query<{ max_num: string | null }>(
+    `SELECT MAX(CAST(SUBSTRING(patient_id FROM 'PID-(\\d+)') AS BIGINT)) AS max_num
+     FROM ${quoteIdentifier(TABLE_NAME)}
+     WHERE patient_id ~ '^PID-\\d+$'`,
+  );
+  const next = (Number(result.rows[0]?.max_num) || 0) + 1;
+  return `PID-${String(next).padStart(4, "0")}`;
+}
+
 export async function signInPatient(
   hname: string,
   input: { phone?: string; name?: string },
@@ -42,14 +54,21 @@ export async function signInPatient(
     ? await pool.query(
         `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
          WHERE (mobile = $1 AND (mobile_country_code = $2 OR mobile_country_code IS NULL OR mobile_country_code = '' OR $2 = ''))
-            OR (mobile_country_code || mobile) = $3
+            OR (COALESCE(mobile_country_code, '') || COALESCE(mobile, '')) = $3
             OR mobile = $3
+            OR (
+              length(regexp_replace($3, '\\D', '', 'g')) >= 10
+              AND length(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g')) >= 10
+              AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = RIGHT(regexp_replace($3, '\\D', '', 'g'), 10)
+            )
+         ORDER BY (CASE WHEN linked_patient_id IS NULL OR TRIM(linked_patient_id) = '' THEN 0 ELSE 1 END), id ASC
          LIMIT 1`,
         [phone, countryCode, input.phone],
       )
     : await pool.query(
         `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
-         WHERE LOWER(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))) = LOWER($1)
+         WHERE LOWER(TRIM(COALESCE(patient_name, TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,''))))) = LOWER($1)
+         ORDER BY (CASE WHEN linked_patient_id IS NULL OR TRIM(linked_patient_id) = '' THEN 0 ELSE 1 END), id ASC
          LIMIT 1`,
         [name],
       );
@@ -77,23 +96,36 @@ export async function signUpPatient(
     throw new ValidationError("Phone number is required.");
   }
 
-  const existing = await pool.query(
-    `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
-     WHERE (mobile = $1 AND (mobile_country_code = $2 OR mobile_country_code IS NULL OR mobile_country_code = '' OR $2 = ''))
-        OR (mobile_country_code || mobile) = $3
-        OR mobile = $3
-     LIMIT 1`,
-    [phone, countryCode, input.phone],
+  const patient = input.patient ?? {};
+  const linkedPatientId = normalizeText(
+    patient.linkedPatientId ?? patient.linked_patient_id,
   );
+  const isFamilyMember = Boolean(linkedPatientId);
 
-  if ((existing.rowCount ?? 0) > 0) {
-    throw new ConflictError("Phone number already exists.");
+  if (!isFamilyMember) {
+    const existing = await pool.query(
+      `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+       WHERE (linked_patient_id IS NULL OR TRIM(linked_patient_id) = '')
+         AND (
+           (mobile = $1 AND (mobile_country_code = $2 OR mobile_country_code IS NULL OR mobile_country_code = '' OR $2 = ''))
+           OR (COALESCE(mobile_country_code, '') || COALESCE(mobile, '')) = $3
+           OR mobile = $3
+         )
+       LIMIT 1`,
+      [phone, countryCode, input.phone],
+    );
+
+    if ((existing.rowCount ?? 0) > 0) {
+      throw new ConflictError("Phone number already exists.");
+    }
   }
 
-  const patient = input.patient ?? {};
-  const resolvedPatientId = normalizeText(
+  let resolvedPatientId = normalizeText(
     patient.patientId || patient.patient_id,
   );
+  if (!resolvedPatientId) {
+    resolvedPatientId = await generatePatientId(pool);
+  }
   const firstName = normalizeText(patient.firstName ?? patient.patientName);
   const lastName = normalizeText(patient.lastName);
   const fullName = `${firstName} ${lastName}`.trim();
@@ -184,30 +216,177 @@ export async function signUpPatient(
   };
 }
 
+export async function addFamilyMember(
+  hname: string,
+  input: {
+    parentPhone: string;
+    parentName?: string;
+    parentPatientId?: string;
+    memberName: string;
+    relation: string;
+    dob: string;
+    gender?: string;
+  },
+) {
+  const pool = await getTenantDB(hname);
+  await ensureTenantSchema(pool, hname);
+
+  const memberName = normalizeText(input.memberName);
+  const relation = normalizeText(input.relation);
+  const dob = normalizeText(input.dob);
+  const gender = normalizeText(input.gender);
+  const parentPhoneRaw = normalizeText(input.parentPhone);
+  const parentPhoneDigits = normalizePhone(parentPhoneRaw);
+
+  if (!parentPhoneRaw && !parentPhoneDigits) {
+    throw new ValidationError("Primary patient phone number is required.");
+  }
+  if (!memberName) {
+    throw new ValidationError("Family member name is required.");
+  }
+  if (!relation) {
+    throw new ValidationError("Relationship is required.");
+  }
+  if (!dob || !/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
+    throw new ValidationError("A valid Date of Birth is required.");
+  }
+
+  const parsed = splitPhoneNumber(parentPhoneRaw);
+  const phone = parsed.phoneNumber;
+  const countryCode = parsed.countryCode;
+  const linkedKey =
+    parentPhoneDigits ||
+    normalizeText(input.parentPatientId) ||
+    normalizeText(input.parentName);
+
+  // Prevent duplicate family member with same name + DOB on the same phone
+  const dup = await pool.query(
+    `SELECT id FROM ${quoteIdentifier(TABLE_NAME)}
+     WHERE (
+       (linked_patient_id IS NOT NULL AND TRIM(linked_patient_id) <> '' AND (
+         regexp_replace(linked_patient_id, '\\D', '', 'g') = $1
+         OR ($4 <> '' AND LOWER(TRIM(linked_patient_id)) = LOWER($4))
+       ))
+       OR (length($1) >= 10 AND RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = RIGHT($1, 10)
+           AND linked_patient_id IS NOT NULL AND TRIM(linked_patient_id) <> '')
+     )
+     AND LOWER(TRIM(COALESCE(patient_name, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))))) = LOWER($2)
+     AND dob = $3::date
+     LIMIT 1`,
+    [parentPhoneDigits, memberName, dob, normalizeText(input.parentName)],
+  );
+  if ((dup.rowCount ?? 0) > 0) {
+    throw new ConflictError(
+      `${memberName} is already added as a family member for this phone number.`,
+    );
+  }
+
+  const parts = memberName.split(/\s+/).filter(Boolean);
+  const firstName = parts[0] ?? memberName;
+  const lastName = parts.slice(1).join(" ");
+  const generatedPid = await generatePatientId(pool);
+
+  const patientNameIsGenerated = await isColumnGenerated(
+    pool,
+    TABLE_NAME,
+    "patient_name",
+  );
+
+  const columns = [
+    "patient_id",
+    "first_name",
+    "last_name",
+    ...(patientNameIsGenerated ? [] : ["patient_name"]),
+    "dob",
+    "gender",
+    "mobile",
+    "mobile_country_code",
+    "patient_type",
+    "linked_patient_id",
+    "relationship_ship_linked_patient",
+  ];
+  const params: unknown[] = [
+    generatedPid,
+    firstName,
+    lastName,
+    ...(patientNameIsGenerated ? [] : [memberName]),
+    dob,
+    gender || "",
+    phone,
+    countryCode,
+    "Walk in",
+    linkedKey,
+    relation,
+  ];
+
+  const placeholders = params.map((_, idx) => `$${idx + 1}`).join(",");
+  const inserted = await pool.query(
+    `INSERT INTO ${quoteIdentifier(TABLE_NAME)} (${columns.join(", ")})
+     VALUES (${placeholders})
+     RETURNING *`,
+    params,
+  );
+
+  return {
+    row: inserted.rows[0],
+    patientId: generatedPid,
+  };
+}
+
 export async function listFamilyMembers(
   hname: string,
   parentPhoneRaw: string | null,
   parentNameRaw: string | null,
+  parentPatientIdRaw?: string | null,
 ) {
   const pool = await getTenantDB(hname);
   await ensureTenantSchema(pool, hname);
 
   const parentPhone = normalizePhone(parentPhoneRaw);
   const parentName = normalizeText(parentNameRaw);
+  const parentPatientId = normalizeText(parentPatientIdRaw);
 
-  if (!parentPhone && !parentName) {
+  if (!parentPhone && !parentName && !parentPatientId) {
     return [];
   }
 
-  const result = parentPhone
-    ? await pool.query(
-        `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE linked_patient_id = $1 ORDER BY created_at DESC`,
-        [parentPhone],
-      )
-    : await pool.query(
-        `SELECT * FROM ${quoteIdentifier(TABLE_NAME)} WHERE LOWER(linked_patient_id) = LOWER($1) ORDER BY created_at DESC`,
-        [parentName],
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (parentPhone) {
+    params.push(parentPhone);
+    const pIdx = `$${params.length}`;
+    conditions.push(`regexp_replace(COALESCE(linked_patient_id, ''), '\\D', '', 'g') = ${pIdx}`);
+    if (parentPhone.length >= 10) {
+      params.push(parentPhone.slice(-10));
+      const p10Idx = `$${params.length}`;
+      conditions.push(
+        `(length(regexp_replace(COALESCE(linked_patient_id, ''), '\\D', '', 'g')) >= 10 AND RIGHT(regexp_replace(COALESCE(linked_patient_id, ''), '\\D', '', 'g'), 10) = ${p10Idx})`,
       );
+      conditions.push(
+        `RIGHT(regexp_replace(COALESCE(mobile, ''), '\\D', '', 'g'), 10) = ${p10Idx}`,
+      );
+    }
+  }
+
+  if (parentName) {
+    params.push(parentName);
+    conditions.push(`LOWER(TRIM(COALESCE(linked_patient_id, ''))) = LOWER($${params.length})`);
+  }
+
+  if (parentPatientId) {
+    params.push(parentPatientId);
+    conditions.push(`LOWER(TRIM(COALESCE(linked_patient_id, ''))) = LOWER($${params.length})`);
+  }
+
+  const result = await pool.query(
+    `SELECT * FROM ${quoteIdentifier(TABLE_NAME)}
+     WHERE linked_patient_id IS NOT NULL
+       AND TRIM(linked_patient_id) <> ''
+       AND (${conditions.join(" OR ")})
+     ORDER BY created_at DESC, id DESC`,
+    params,
+  );
 
   return result.rows ?? [];
 }
