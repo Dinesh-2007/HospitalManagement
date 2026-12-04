@@ -58,11 +58,17 @@ Global shell wrapper: `app/layout.tsx` provides `ThemeProvider` -> `SidebarProvi
 - `/bed-management/discharge` (`discharge/page.tsx`) — Bed discharge workflow & automated bed-billing invoice generation
 - `/bed-management/reports` (`reports/page.tsx`) — Bed occupancy, transfer audit & revenue reports
 
+### Resource Management (`app/[Hname]/resource-management/`)
+- `/resource-management/dashboard` (`dashboard/page.tsx`) — Database-driven manpower availability KPIs, expandable department breakdown, shift coverage health badges, and actionable operational alerts
+- `/resource-management/duty-roster` (`duty-roster/page.tsx`, `_components/roster-modals.tsx`, `_components/staffing-requirements-panel.tsx`) — Weekly & dynamic Leap-Year-aware Monthly timetable grids, single-cell & bulk assignment with conflict validation, copy previous week, shift-wise department view, effective-dated staffing requirements, policy guardrails, and Draft → Validated → Published workflow
+- `/resource-management/leave-management` (`leave-management/page.tsx`) — Manual staff leave recording (full/partial day), configurable leave types, duty conflict detection without silent deletion, and conflict-free replacement allocation
+- `/resource-management/reports` (`reports/page.tsx`, `lib/resource-export.ts`) — 7 operational reports (Daily Duty, Weekly Roster, Monthly Roster, Dept Coverage, Staff Availability, Leave, Scheduled Duty Hours) with native PDF (`jspdf`), `.xlsx` (`exceljs`), and Print exports
+
 ### Dynamic Masters (`app/[Hname]/masters/`)
 Most master screens are driven by `lib/navigation.ts` (`mastersData`) and rendered via `components/masters-form-page.tsx` (ascending default order, instant post-save refresh, and Filter/Sort controls), while `consultant-doctor-schedule` uses a custom schedule CRUD page:
 - `app/[Hname]/masters/page.tsx` & `[subgroup]/page.tsx` — Category/subgroup index cards.
 - **Accounts & Finance**: `account-type`, `bank-master`, `credit-card-type-master`, `currency`, `ledger-master`, `ledger-type`, `pay-mode`, `payment-terms`, `reason`, `sub-ledger-master`, `tax-master`, `service` (under `/masters/pharmacy-inventory-masters/service`).
-- **Administrative & General**: `holiday-master`, `holiday-type`, `medical-certificate`, `reason`, `relationship`.
+- **Administrative & General**: `holiday-master`, `holiday-type`, `medical-certificate`, `reason`, `relationship`, `staff-master` (`components/staff-master-page.tsx`, dedicated full-page `staff-master/new` & `staff-master/[id]` via `components/staff-master-form-page.tsx`), `shift-master` (`components/shift-master-page.tsx`, dedicated full-page `shift-master/new` & `shift-master/[id]` via `components/shift-master-form-page.tsx`).
 - **Clinical**: `allergy`, `disease`, `medicine-usage`, `patient-details`, `patient-type`, `symptoms`.
 - **Consultant & Doctor Management**: `consultant-doctor`, `consultant-doctor-schedule` (custom schedule CRUD page with date-range day auto-detection, time window/slot calculation, and live schedule summary backed by `@/lib/api` form helpers for `consultant_doctor_schedule` and `consultant_doctor_master`), `department-master`.
 - **Lab & Hospital Facility**: `assets` (under `/masters/pharmacy-inventory-masters/assets`), `bed`, `bed-type`, `building-master`, `equipment-master`, `floor-master`, `lab`, `medicine-usage`, `operation-theater`, `room-master`, `room-purpose`, `room-type`, `ward`.

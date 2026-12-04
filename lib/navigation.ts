@@ -84,6 +84,8 @@ export const mastersData: NavigationSection[] = [
       { title: "Medical Certificate", href: "/masters/administrative-general-masters/medical-certificate" },
       { title: "Reason", href: "/masters/administrative-general-masters/reason" },
       { title: "Relationship", href: "/masters/administrative-general-masters/relationship" },
+      { title: "Staff Master", href: "/masters/administrative-general-masters/staff-master" },
+      { title: "Shift Master", href: "/masters/administrative-general-masters/shift-master" },
     ],
   },
 ];
@@ -149,6 +151,15 @@ export const navigation: NavigationSection[] = [
       { title: "Care Plan", href: "/bed-management/care-plan" },
       { title: "Clinical Discharge", href: "/bed-management/discharge" },
       { title: "Housekeeping", href: "/housekeeping" },
+    ],
+  },
+  {
+    title: "Resource Management",
+    items: [
+      { title: "Resource Dashboard", href: "/resource-management/dashboard" },
+      { title: "Duty Roster", href: "/resource-management/duty-roster" },
+      { title: "Leave Management", href: "/resource-management/leave-management" },
+      { title: "Resource Reports", href: "/resource-management/reports" },
     ],
   },
   {

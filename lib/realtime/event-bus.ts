@@ -9,7 +9,8 @@ export type RealtimeTopic =
   | "billing"
   | "infrastructure"
   | "housekeeping"
-  | "care_plans";
+  | "care_plans"
+  | "resources";
 
 export type TenantRealtimeEvent = {
   seq: number;

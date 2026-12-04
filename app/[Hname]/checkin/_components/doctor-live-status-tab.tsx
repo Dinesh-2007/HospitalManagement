@@ -188,6 +188,16 @@ export function DoctorLiveStatusTab({
                     <div className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
                       {doc.acceptingNewPatients ? "Accepting patients" : doc.availabilityReason}
                     </div>
+                    {doc.rosterShiftLabel && (
+                      <div className="mt-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                        Roster: {doc.rosterShiftLabel}
+                      </div>
+                    )}
+                    {doc.onLeaveInResource && (
+                      <div className="mt-0.5 text-[10px] font-semibold text-red-600 dark:text-red-400">
+                        Resource Leave: {doc.resourceLeaveLabel || "On Leave"}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center text-gray-700 dark:text-gray-300">
                     <span className="font-semibold">{doc.scheduledCount}</span> / <span className="font-semibold">{doc.walkInCount}</span>

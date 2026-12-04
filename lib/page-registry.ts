@@ -73,6 +73,8 @@ export const PAGE_REGISTRY: PageEntry[] = [
   { key: "/masters/administrative-general-masters/medical-certificate", label: "Medical Certificate", group: "Masters", subgroup: "Administrative General Masters" },
   { key: "/masters/administrative-general-masters/reason", label: "Reason", group: "Masters", subgroup: "Administrative General Masters" },
   { key: "/masters/administrative-general-masters/relationship", label: "Relationship", group: "Masters", subgroup: "Administrative General Masters" },
+  { key: "/masters/administrative-general-masters/staff-master", label: "Staff Master", group: "Masters", subgroup: "Administrative General Masters" },
+  { key: "/masters/administrative-general-masters/shift-master", label: "Shift Master", group: "Masters", subgroup: "Administrative General Masters" },
 
   // Patient Flow
   { key: "/patient-login", label: "Patient Login", group: "Patient Flow" },
@@ -106,6 +108,32 @@ export const PAGE_REGISTRY: PageEntry[] = [
   // Queue Management
   { key: "/queue-management/out-patient", label: "Out Patient", group: "Queue Management" },
   { key: "/queue-management/in-patient", label: "In Patient", group: "Queue Management" },
+
+  // Resource Management - Pages
+  { key: "/resource-management/dashboard", label: "View Resource Dashboard", group: "Resource Management", subgroup: "Pages" },
+  { key: "/resource-management/duty-roster", label: "View Duty Roster", group: "Resource Management", subgroup: "Pages" },
+  { key: "/resource-management/leave-management", label: "View Leave Management", group: "Resource Management", subgroup: "Pages" },
+  { key: "/resource-management/reports", label: "View Resource Reports", group: "Resource Management", subgroup: "Pages" },
+
+  // Resource Management - Granular Action Permissions
+  { key: "/resource-management/actions/create-duty", label: "Create Duty Assignments", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/modify-duty", label: "Modify Duty Assignments", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/bulk-assign", label: "Bulk Assign Duties", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/publish-roster", label: "Publish Roster", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/staffing-requirements", label: "Configure Staffing Requirements", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/manage-shifts", label: "Manage Shift Master", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/record-leave", label: "Record Leave", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/manage-leave", label: "Modify or Cancel Leave", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/assign-replacement", label: "Assign Replacement Staff", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/export-reports", label: "Export Resource Reports", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/staff-create", label: "Create Staff (Staff Master)", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/staff-edit", label: "Edit Staff (Staff Master)", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/staff-deactivate", label: "Deactivate Staff (Staff Master)", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/staff-categories", label: "Manage Staff Categories", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/staff-sync-doctors", label: "Synchronize Doctors", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/shift-create", label: "Create Shift (Shift Master)", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/shift-edit", label: "Edit Shift (Shift Master)", group: "Resource Management", subgroup: "Action Permissions" },
+  { key: "/resource-management/actions/shift-deactivate", label: "Deactivate Shift (Shift Master)", group: "Resource Management", subgroup: "Action Permissions" },
 
   // Records
   { key: "/records", label: "Records", group: "Records" },
@@ -146,6 +174,7 @@ export const PAGE_GROUPS: string[] = [
   "Pharmacy",
   "Billing",
   "Bed Management",
+  "Resource Management",
   "Queue Management",
   "Records",
   "Administration",

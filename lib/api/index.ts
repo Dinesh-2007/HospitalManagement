@@ -19,3 +19,4 @@ export * from "./consultation-fees";
 export * from "./care-plan";
 export * from "./global-search";
 export * from "./reception";
+export * from "./resources";

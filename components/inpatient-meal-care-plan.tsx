@@ -9,6 +9,8 @@ import {
   checkInpatientEligibilityApi,
   createMealPlanApi,
   fetchMealPlanInitApi,
+  fetchResourceDashboardApi,
+  type DashboardStaffBreakdownItem,
   type InpatientMealPlanDto,
   type MealPlanDoctorDto,
   type MealScheduleSlotDto,
@@ -73,6 +75,7 @@ export function InpatientMealCarePlan() {
   const [allergyOptions, setAllergyOptions] = useState<string[]>([]);
   const [hospitalTemplate, setHospitalTemplate] = useState<MealScheduleSlotDto[]>([]);
   const [mealPlans, setMealPlans] = useState<InpatientMealPlanDto[]>([]);
+  const [onDutyDeptStaff, setOnDutyDeptStaff] = useState<DashboardStaffBreakdownItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Step 1: In-patient eligibility check state
@@ -177,6 +180,38 @@ export function InpatientMealCarePlan() {
       ) ?? checkResult.matchedPatient
     );
   }, [inpatients, selectedPatientId, checkResult.matchedPatient]);
+
+  useEffect(() => {
+    const deptName = selectedInpatient?.departmentName?.trim();
+    if (!hname || !deptName) {
+      const id = window.setTimeout(() => setOnDutyDeptStaff([]), 0);
+      return () => window.clearTimeout(id);
+    }
+    let cancelled = false;
+    fetchResourceDashboardApi(hname, { date: todayDate })
+      .then((res) => {
+        if (cancelled) return;
+        const deptRow = res.departments.find(
+          (d) => d.name.toLowerCase() === deptName.toLowerCase(),
+        );
+        if (!deptRow) {
+          setOnDutyDeptStaff([]);
+          return;
+        }
+        const allocated = res.staffBreakdown.filter(
+          (s) =>
+            s.statusTag === "Allocated" &&
+            s.assignedDepartmentName?.toLowerCase() === deptName.toLowerCase(),
+        );
+        setOnDutyDeptStaff(allocated);
+      })
+      .catch(() => {
+        if (!cancelled) setOnDutyDeptStaff([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hname, selectedInpatient?.departmentName, todayDate]);
 
   const allAllergyOptions = useMemo(
     () =>
@@ -585,6 +620,22 @@ export function InpatientMealCarePlan() {
                 </div>
               )}
             </div>
+
+            {checkResult.verified && onDutyDeptStaff.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-emerald-200/70 pt-2.5 text-[11px] dark:border-emerald-900/50">
+                <span className="font-semibold">
+                  On-Duty Roster ({selectedInpatient?.departmentName}):
+                </span>
+                {onDutyDeptStaff.slice(0, 6).map((st) => (
+                  <span
+                    key={st.staffId}
+                    className="rounded bg-white/85 px-2 py-0.5 text-[11px] font-medium text-emerald-900 dark:bg-gray-900/60 dark:text-emerald-200"
+                  >
+                    {st.staffName} ({st.categoryName} · {st.assignedShiftLabel})
+                  </span>
+                ))}
+              </div>
+            )}
 
             {checkResult.multipleMatches.length > 1 && (
               <div className="mt-3 flex flex-wrap gap-2 border-t border-emerald-200/70 pt-3 dark:border-emerald-900/50">

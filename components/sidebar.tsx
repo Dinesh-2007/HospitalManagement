@@ -77,6 +77,7 @@ function getSectionIcon(title: string) {
     case "Masters":
       return <GridIcon />;
     case "Queue Management":
+    case "Resource Management":
     case "Clinical Masters":
     case "Manage Users":
       return <GroupIcon />;

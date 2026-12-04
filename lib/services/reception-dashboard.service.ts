@@ -75,6 +75,9 @@ export type ReceptionDoctorRow = {
   avgConsultationMinutes: number | null;
   avgWaitingMinutes: number | null;
   nextAvailableSlot: string | null;
+  rosterShiftLabel?: string | null;
+  onLeaveInResource?: boolean;
+  resourceLeaveLabel?: string | null;
 };
 
 export type ReceptionDepartmentCard = {
@@ -358,6 +361,8 @@ export async function getReceptionDashboardData(
     auditRes,
     apptRes,
     priorVisitsRes,
+    resourceRosterRes,
+    resourceLeaveRes,
   ] = await Promise.all([
     hasDeptTable
       ? pool.query<Record<string, unknown>>(
@@ -455,7 +460,67 @@ export async function getReceptionDashboardData(
          AND status IN ('Conslt', 'Completed', 'Pharmacy', 'Walked-out')`,
       [targetDate],
     ),
+    pool
+      .query<{
+        consultant_doctor_id: number;
+        shift_code: string | null;
+        shift_name: string | null;
+        start_time: string | null;
+        end_time: string | null;
+        department_name: string | null;
+      }>(
+        `SELECT s.consultant_doctor_id, a.snapshot_shift_code AS shift_code,
+                a.snapshot_shift_name AS shift_name, a.snapshot_start_time AS start_time,
+                a.snapshot_end_time AS end_time, d.department_type AS department_name
+         FROM resource_duty_assignments a
+         JOIN staff_master s ON s.id = a.staff_id
+         LEFT JOIN department_master d ON d.id = a.department_id
+         WHERE s.consultant_doctor_id IS NOT NULL
+           AND a.duty_date = $1::date
+           AND a.roster_status = 'Published'
+           AND a.entry_type = 'SHIFT'
+           AND a.conflict_flag = FALSE`,
+        [targetDate],
+      )
+      .catch(() => ({
+        rows: [] as Array<{
+          consultant_doctor_id: number;
+          shift_code: string | null;
+          shift_name: string | null;
+          start_time: string | null;
+          end_time: string | null;
+          department_name: string | null;
+        }>,
+      })),
+    pool
+      .query<{ consultant_doctor_id: number; leave_type_name: string }>(
+        `SELECT s.consultant_doctor_id, l.leave_type_name
+         FROM resource_leave_entries l
+         JOIN staff_master s ON s.id = l.staff_id
+         WHERE s.consultant_doctor_id IS NOT NULL
+           AND l.status = 'Active'
+           AND l.from_date <= $1::date
+           AND l.to_date >= $1::date`,
+        [targetDate],
+      )
+      .catch(() => ({
+        rows: [] as Array<{ consultant_doctor_id: number; leave_type_name: string }>,
+      })),
   ]);
+
+  const rosterByDocId = new Map<number, string>();
+  for (const rr of resourceRosterRes.rows) {
+    const did = Number(rr.consultant_doctor_id);
+    if (!did) continue;
+    const label = `${rr.shift_code ?? "Duty"} (${String(rr.start_time ?? "").slice(0, 5)}–${String(rr.end_time ?? "").slice(0, 5)}${rr.department_name ? ` · ${rr.department_name}` : ""})`;
+    const prev = rosterByDocId.get(did);
+    rosterByDocId.set(did, prev ? `${prev}, ${label}` : label);
+  }
+  const resourceLeaveByDocId = new Map<number, string>();
+  for (const rl of resourceLeaveRes.rows) {
+    const did = Number(rl.consultant_doctor_id);
+    if (did) resourceLeaveByDocId.set(did, String(rl.leave_type_name || "On Leave"));
+  }
 
   const returningPidSet = new Set<string>();
   const returningPhoneSet = new Set<string>();
@@ -643,6 +708,7 @@ export async function getReceptionDashboardData(
   }
 
   const allDoctors: ReceptionDoctorRow[] = [];
+  const doctorResourceAlerts: ReceptionAlert[] = [];
 
   for (const row of doctorRes.rows) {
     const name = String(
@@ -902,7 +968,24 @@ export async function getReceptionDashboardData(
       avgConsultationMinutes,
       avgWaitingMinutes,
       nextAvailableSlot,
+      rosterShiftLabel: row.id ? rosterByDocId.get(Number(row.id)) ?? null : null,
+      onLeaveInResource: row.id ? resourceLeaveByDocId.has(Number(row.id)) : false,
+      resourceLeaveLabel: row.id ? resourceLeaveByDocId.get(Number(row.id)) ?? null : null,
     };
+
+    if (row.id && resourceLeaveByDocId.has(Number(row.id)) && matchingSchedules.length > 0) {
+      // Non-blocking coordination warning (never overrides OP Doctor Schedule)
+      doctorResourceAlerts.push({
+        id: `res-leave-doc-${row.id}`,
+        severity: "warning",
+        type: "Leave vs OP Schedule",
+        title: `${name}: Active Resource Leave with OP Schedule`,
+        message: `${deptName} · Recorded ${resourceLeaveByDocId.get(Number(row.id))} in Resource Management.`,
+        department: deptName,
+        doctor: name,
+        targetTab: "doctors",
+      });
+    }
 
     deptMap.get(deptKey)!.doctors.push(docRow);
     allDoctors.push(docRow);
@@ -1018,7 +1101,7 @@ export async function getReceptionDashboardData(
   };
 
   // Build deduplicated operational alerts
-  const alerts: ReceptionAlert[] = [];
+  const alerts: ReceptionAlert[] = [...doctorResourceAlerts];
   for (const dept of departments) {
     if (dept.totalDoctors > 0 && dept.availableDoctors === 0) {
       alerts.push({

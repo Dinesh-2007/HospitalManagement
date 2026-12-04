@@ -21,6 +21,7 @@ type SearchCategory =
   | "Quick Actions"
   | "Patients"
   | "Doctors"
+  | "Staff"
   | "Medicines"
   | "Invoices";
 
@@ -63,6 +64,12 @@ const KEYWORD_ALIASES: Record<string, string[]> = {
   "/records": ["records", "history", "patient history", "visits", "reports"],
   "/manage-users": ["users", "staff", "roles", "permissions", "rbac"],
   "/settings": ["settings", "roles", "permissions", "access", "config"],
+  "/resource-management/dashboard": ["resource", "manpower", "staff", "coverage", "availability", "nurse", "attendant"],
+  "/resource-management/duty-roster": ["roster", "duty", "shift", "schedule", "allocation", "staffing", "timetable"],
+  "/resource-management/leave-management": ["leave", "absence", "replacement", "off", "sick", "casual"],
+  "/resource-management/reports": ["resource", "roster", "duty hours", "coverage", "report", "pdf", "excel"],
+  "/masters/administrative-general-masters/staff-master": ["staff", "nurse", "attendant", "employee", "category", "master"],
+  "/masters/administrative-general-masters/shift-master": ["shift", "morning", "evening", "night", "duty", "timing", "master"],
 };
 
 const QUICK_ACTIONS: SearchItem[] = [
@@ -114,6 +121,26 @@ const QUICK_ACTIONS: SearchItem[] = [
     category: "Quick Actions",
     pageKey: "/pharmacy-dispensing",
     keywords: ["medicine", "pharmacy", "rx", "dispense"],
+    icon: "action",
+  },
+  {
+    id: "action-duty-roster",
+    title: "Open Duty Roster",
+    breadcrumb: "Quick Action › Resource Management",
+    href: "/resource-management/duty-roster",
+    category: "Quick Actions",
+    pageKey: "/resource-management/duty-roster",
+    keywords: ["duty", "roster", "shift", "staff", "schedule"],
+    icon: "action",
+  },
+  {
+    id: "action-record-leave",
+    title: "Record Staff Leave",
+    breadcrumb: "Quick Action › Resource Management",
+    href: "/resource-management/leave-management",
+    category: "Quick Actions",
+    pageKey: "/resource-management/leave-management",
+    keywords: ["leave", "staff", "replacement"],
     icon: "action",
   },
 ];
@@ -324,6 +351,7 @@ export function GlobalSearch() {
     doctors: [],
     medicines: [],
     invoices: [],
+    staff: [],
   });
   const [recentKeys, setRecentKeys] = useState<string[]>([]);
 
@@ -348,24 +376,34 @@ export function GlobalSearch() {
 
     for (const entry of PAGE_REGISTRY) {
       if (!checkAccess(entry)) continue;
+      // Exclude granular action-level RBAC keys from navigation search
+      if (entry.key.startsWith("/resource-management/actions/")) continue;
       const isMaster = entry.group === "Masters";
-      const isReport = entry.key === "/bed-management/reports";
+      const isReport =
+        entry.key === "/bed-management/reports" ||
+        entry.key === "/resource-management/reports";
       const category: SearchCategory = isReport
         ? "Reports"
         : isMaster
           ? "Masters"
           : "Pages";
 
-      const title = isReport
-        ? "Bed Occupancy Report"
-        : isMaster && !entry.label.toLowerCase().includes("master")
-          ? `${entry.label} Master`
-          : entry.label;
+      const title =
+        entry.key === "/bed-management/reports"
+          ? "Bed Occupancy Report"
+          : entry.key === "/resource-management/reports"
+            ? "Resource Utilization & Roster Reports"
+            : isMaster && !entry.label.toLowerCase().includes("master")
+              ? `${entry.label} Master`
+              : entry.label;
 
-      const breadcrumb = isReport
-        ? "Reports › Bed Occupancy Report"
-        : breadcrumbMap.get(entry.key) ||
-          (entry.subgroup ? `${entry.subgroup} › ${entry.label}` : `${entry.group} › ${entry.label}`);
+      const breadcrumb =
+        entry.key === "/bed-management/reports"
+          ? "Reports › Bed Occupancy Report"
+          : entry.key === "/resource-management/reports"
+            ? "Resource Management › Resource Reports"
+            : breadcrumbMap.get(entry.key) ||
+              (entry.subgroup ? `${entry.subgroup} › ${entry.label}` : `${entry.group} › ${entry.label}`);
 
       const isBed =
         entry.key.includes("bed") ||
@@ -450,7 +488,7 @@ export function GlobalSearch() {
   const closeSearch = useCallback(() => {
     setIsOpen(false);
     setQuery("");
-    setDbResults({ patients: [], doctors: [], medicines: [], invoices: [] });
+    setDbResults({ patients: [], doctors: [], medicines: [], invoices: [], staff: [] });
     setIsLoadingDb(false);
   }, []);
 
@@ -462,7 +500,7 @@ export function GlobalSearch() {
         setIsOpen((prev) => {
           if (prev) {
             setQuery("");
-            setDbResults({ patients: [], doctors: [], medicines: [], invoices: [] });
+            setDbResults({ patients: [], doctors: [], medicines: [], invoices: [], staff: [] });
             setIsLoadingDb(false);
             return false;
           }
@@ -513,7 +551,7 @@ export function GlobalSearch() {
         setDbResults(res);
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          setDbResults({ patients: [], doctors: [], medicines: [], invoices: [] });
+          setDbResults({ patients: [], doctors: [], medicines: [], invoices: [], staff: [] });
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -622,12 +660,23 @@ export function GlobalSearch() {
       icon: "invoice",
     }));
 
+    const staffHits: SearchItem[] = (dbResults.staff ?? []).map((st) => ({
+      id: `db-staff-${st.id}`,
+      title: st.name,
+      breadcrumb: [st.staffCode, st.category, st.department].filter(Boolean).join(" · "),
+      href: st.href,
+      category: "Staff",
+      pageKey: st.href,
+      icon: "doctor",
+    }));
+
     const sections: { label: string; category: SearchCategory; items: SearchItem[] }[] = [];
     if (pages.length > 0) sections.push({ label: "PAGES", category: "Pages", items: pages });
     if (masters.length > 0) sections.push({ label: "MASTERS", category: "Masters", items: masters });
     if (reports.length > 0) sections.push({ label: "REPORTS", category: "Reports", items: reports });
     if (patients.length > 0) sections.push({ label: "PATIENTS", category: "Patients", items: patients });
     if (doctors.length > 0) sections.push({ label: "DOCTORS", category: "Doctors", items: doctors });
+    if (staffHits.length > 0) sections.push({ label: "STAFF", category: "Staff", items: staffHits });
     if (medicines.length > 0) sections.push({ label: "MEDICINES", category: "Medicines", items: medicines });
     if (invoices.length > 0) sections.push({ label: "INVOICES", category: "Invoices", items: invoices });
     if (scoredActions.length > 0) sections.push({ label: "QUICK ACTIONS", category: "Quick Actions", items: scoredActions.slice(0, 3) });
@@ -757,7 +806,7 @@ export function GlobalSearch() {
                         setQuery(val);
                         setActiveIndex(0);
                         if (val.trim().length < 2) {
-                          setDbResults({ patients: [], doctors: [], medicines: [], invoices: [] });
+                          setDbResults({ patients: [], doctors: [], medicines: [], invoices: [], staff: [] });
                           setIsLoadingDb(false);
                         }
                       }}
@@ -770,7 +819,7 @@ export function GlobalSearch() {
                         type="button"
                         onClick={() => {
                           setQuery("");
-                          setDbResults({ patients: [], doctors: [], medicines: [], invoices: [] });
+                          setDbResults({ patients: [], doctors: [], medicines: [], invoices: [], staff: [] });
                           setIsLoadingDb(false);
                           setActiveIndex(0);
                           inputRef.current?.focus();

@@ -37,11 +37,21 @@ export type GlobalSearchInvoiceHit = {
   href: string;
 };
 
+export type GlobalSearchStaffHit = {
+  id: string;
+  staffCode: string;
+  name: string;
+  category: string;
+  department: string;
+  href: string;
+};
+
 export type GlobalSearchResponse = {
   patients: GlobalSearchPatientHit[];
   doctors: GlobalSearchDoctorHit[];
   medicines: GlobalSearchMedicineHit[];
   invoices: GlobalSearchInvoiceHit[];
+  staff: GlobalSearchStaffHit[];
 };
 
 export type GlobalSearchAccess = {
@@ -61,7 +71,7 @@ export async function searchGlobalRecords(
 ): Promise<GlobalSearchResponse> {
   const q = rawQuery.trim();
   if (q.length < 2) {
-    return { patients: [], doctors: [], medicines: [], invoices: [] };
+    return { patients: [], doctors: [], medicines: [], invoices: [], staff: [] };
   }
 
   const pool = await getTenantDB(hname);
@@ -94,6 +104,18 @@ export async function searchGlobalRecords(
     "/billing/discharge-billing",
     "/records",
   ]);
+  const canSearchStaff = canAccessAny(access, [
+    "/resource-management/dashboard",
+    "/resource-management/duty-roster",
+    "/resource-management/leave-management",
+    "/resource-management/reports",
+    "/masters/administrative-general-masters/staff-master",
+  ]);
+  const staffHref = canAccessAny(access, ["/resource-management/duty-roster"])
+    ? "/resource-management/duty-roster"
+    : canAccessAny(access, ["/masters/administrative-general-masters/staff-master"])
+      ? "/masters/administrative-general-masters/staff-master"
+      : "/resource-management/dashboard";
 
   const patientHref = canAccessAny(access, ["/records"])
     ? "/records"
@@ -107,7 +129,7 @@ export async function searchGlobalRecords(
     ? "/pharmacy-inventory"
     : "/masters/pharmacy-inventory-masters/item-master";
 
-  const [patients, doctors, medicines, invoices] = await Promise.all([
+  const [patients, doctors, medicines, invoices, staff] = await Promise.all([
     canSearchPatients
       ? searchPatients(hname, q)
           .then((rows) =>
@@ -207,7 +229,37 @@ export async function searchGlobalRecords(
           });
         })().catch(() => [] as GlobalSearchInvoiceHit[])
       : Promise.resolve([] as GlobalSearchInvoiceHit[]),
+
+    canSearchStaff
+      ? (async (): Promise<GlobalSearchStaffHit[]> => {
+          if (!(await tableExists(pool, "staff_master"))) return [];
+          const res = await pool.query<Record<string, unknown>>(
+            `SELECT s.id, s.staff_code, s.staff_name, c.name AS category_name,
+                    COALESCE(d.department_type, 'Unassigned') AS department_name
+             FROM staff_master s
+             JOIN staff_category_master c ON c.id = s.category_id
+             LEFT JOIN department_master d ON d.id = s.primary_department_id
+             WHERE s.is_active = TRUE
+               AND (
+                 LOWER(s.staff_name) LIKE $1
+                 OR LOWER(s.staff_code) LIKE $1
+                 OR LOWER(c.name) LIKE $1
+               )
+             ORDER BY s.staff_name ASC
+             LIMIT 5`,
+            [likePattern],
+          );
+          return res.rows.map((r) => ({
+            id: String(r.id ?? ""),
+            staffCode: String(r.staff_code ?? ""),
+            name: String(r.staff_name ?? "Staff"),
+            category: String(r.category_name ?? ""),
+            department: String(r.department_name ?? ""),
+            href: staffHref,
+          }));
+        })().catch(() => [] as GlobalSearchStaffHit[])
+      : Promise.resolve([] as GlobalSearchStaffHit[]),
   ]);
 
-  return { patients, doctors, medicines, invoices };
+  return { patients, doctors, medicines, invoices, staff };
 }

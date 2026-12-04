@@ -11,6 +11,7 @@ import { ensureBillingSchema } from "@/lib/db/schema/billing";
 import { ensureInfrastructureSchema } from "@/lib/db/schema/infrastructure";
 import { ensureConsultationFeeSchema } from "@/lib/db/schema/consultation-fee";
 import { ensureMealPlanSchema } from "@/lib/db/schema/meal-plan";
+import { ensureResourceManagementSchema } from "@/lib/db/schema/resource-management";
 
 export { ensureDynamicMasterTable, type DynamicFormField } from "@/lib/db/schema/masters";
 
@@ -135,6 +136,7 @@ export async function ensureTenantSchema(
       await ensureInfrastructureSchema(client);
       await ensureConsultationFeeSchema(client);
       await ensureMealPlanSchema(client);
+      await ensureResourceManagementSchema(client);
       await writeSchemaVersion(client, CURRENT_TENANT_SCHEMA_VERSION);
     } finally {
       client.release();

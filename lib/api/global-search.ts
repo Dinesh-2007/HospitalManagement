@@ -7,6 +7,7 @@ export type {
   GlobalSearchDoctorHit,
   GlobalSearchMedicineHit,
   GlobalSearchInvoiceHit,
+  GlobalSearchStaffHit,
 } from "@/lib/services/global-search.service";
 
 export async function fetchGlobalSearch(
