@@ -360,11 +360,10 @@ export function DailyClosingReportTab({
                 setFromDate(todayDate);
                 setToDate(todayDate);
               }}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                fromDate === todayDate && toDate === todayDate
-                  ? "bg-brand-500 text-white"
-                  : "border border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
-              }`}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${fromDate === todayDate && toDate === todayDate
+                ? "bg-brand-500 text-white"
+                : "border border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
+                }`}
             >
               Today
             </button>
@@ -375,11 +374,10 @@ export function DailyClosingReportTab({
                 setFromDate(y);
                 setToDate(y);
               }}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                fromDate === addDays(todayDate, -1) && toDate === fromDate
-                  ? "bg-brand-500 text-white"
-                  : "border border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
-              }`}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${fromDate === addDays(todayDate, -1) && toDate === fromDate
+                ? "bg-brand-500 text-white"
+                : "border border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
+                }`}
             >
               Yesterday
             </button>

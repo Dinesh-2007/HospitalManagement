@@ -13,9 +13,7 @@ import { PhoneInputField } from "../../../components/ui/phone-input";
 import { LiveHospitalClock } from "../../../components/ui/live-hospital-clock";
 import { isValidPhoneNumber, parsePhoneNumber } from "libphonenumber-js";
 import {
-  addFamilyMemberApi,
   fetchCheckInAvailability,
-  fetchFamilyMembers,
   fetchFormRowsBatch,
   fetchReceptionDashboard,
   fetchVitals,
@@ -114,30 +112,6 @@ export default function CheckInPage() {
   const [walkInEnteredOtp, setWalkInEnteredOtp] = useState("");
   const [duplicateWarningAppointment, setDuplicateWarningAppointment] = useState<VitalsRow | null>(null);
   const [pendingWalkInStep, setPendingWalkInStep] = useState<"consultation" | "register" | null>(null);
-  type WalkInFamilyMember = {
-    id: number;
-    patientId: string;
-    name: string;
-    dob: string;
-    gender: string;
-    relation: string;
-    mobile: string;
-  };
-  const [primaryWalkInPatient, setPrimaryWalkInPatient] = useState<{
-    patientId: string;
-    internalId: string;
-    name: string;
-    dob: string;
-    gender: string;
-    mobile: string;
-  } | null>(null);
-  const [walkInFamilyMembers, setWalkInFamilyMembers] = useState<WalkInFamilyMember[]>([]);
-  const [selectedWalkInMemberKey, setSelectedWalkInMemberKey] = useState<string>("self");
-  const [showAddFamilyForm, setShowAddFamilyForm] = useState(false);
-  const [familyMemberName, setFamilyMemberName] = useState("");
-  const [familyMemberRelation, setFamilyMemberRelation] = useState("");
-  const [familyMemberDob, setFamilyMemberDob] = useState("");
-  const [addingFamilyMember, setAddingFamilyMember] = useState(false);
   type WalkInRegFormState = {
     patientName: string;
     dob: string;
@@ -267,28 +241,10 @@ export default function CheckInPage() {
 
       if (data.exists && data.row) {
         // Patient exists!
-        const primaryName = String(data.row.patient_name || data.row.patientName || "");
-        const primaryPid = String(data.row.patient_id || "");
-        const primaryInternalId = String(data.row.id || "");
-        const primaryDob = data.row.dob ? String(data.row.dob).slice(0, 10) : "";
-        const primaryGender = String(data.row.gender || "");
-        const primaryMobile = String(data.row.mobile || walkInPhone);
-
-        setPrimaryWalkInPatient({
-          patientId: primaryPid,
-          internalId: primaryInternalId,
-          name: primaryName,
-          dob: primaryDob,
-          gender: primaryGender,
-          mobile: primaryMobile,
-        });
-        setSelectedWalkInMemberKey("self");
-        setShowAddFamilyForm(false);
-
         setWalkInRegForm({
-          patientName: primaryName,
-          dob: primaryDob,
-          gender: primaryGender,
+          patientName: String(data.row.patient_name || data.row.patientName || ""),
+          dob: data.row.dob ? String(data.row.dob).slice(0, 10) : "",
+          gender: String(data.row.gender || ""),
           address: String(data.row.address || ""),
           country: String(data.row.country || ""),
           state: String(data.row.state || ""),
@@ -297,43 +253,12 @@ export default function CheckInPage() {
           email: String(data.row.email || ""),
           phoneOffice: String(data.row.phone_office || data.row.phoneOffice || ""),
           phoneResi: String(data.row.phone_resi || data.row.phoneResi || ""),
-          mobile: primaryMobile,
+          mobile: String(data.row.mobile || walkInPhone),
           hnNumber: String(data.row.hn_number || data.row.hnNumber || ""),
           profession: String(data.row.profession || ""),
-          patientId: primaryPid,
-          internalId: primaryInternalId,
+          patientId: String(data.row.patient_id || ""),
+          internalId: String(data.row.id || ""),
         });
-
-        try {
-          const famRes = await fetchFamilyMembers<Record<string, unknown>>(
-            hname,
-            walkInPhone,
-            primaryName,
-            primaryPid,
-          );
-          const mappedFam: WalkInFamilyMember[] = (famRes.rows ?? [])
-            .map((r) => ({
-              id: Number(r.id ?? 0),
-              patientId: String(r.patient_id ?? ""),
-              name: String(
-                r.patient_name ??
-                `${String(r.first_name ?? "")} ${String(r.last_name ?? "")}`.trim(),
-              ).trim(),
-              dob: r.dob ? String(r.dob).slice(0, 10) : "",
-              gender: String(r.gender ?? ""),
-              relation: String(
-                r.relationship_ship_linked_patient ??
-                r.relationshipShipLinkedPatient ??
-                "",
-              ).trim(),
-              mobile: String(r.mobile || primaryMobile),
-            }))
-            .filter((m) => m.name && m.id !== Number(primaryInternalId));
-          setWalkInFamilyMembers(mappedFam);
-        } catch {
-          setWalkInFamilyMembers([]);
-        }
-
         if (existingAppt) {
           setDuplicateWarningAppointment(existingAppt);
           setPendingWalkInStep("consultation");
@@ -342,10 +267,6 @@ export default function CheckInPage() {
         setWalkInStep("consultation");
       } else {
         // Patient does not exist, go to registration step
-        setPrimaryWalkInPatient(null);
-        setWalkInFamilyMembers([]);
-        setSelectedWalkInMemberKey("self");
-        setShowAddFamilyForm(false);
         setWalkInRegForm({
           patientName: "",
           dob: "",
@@ -388,139 +309,7 @@ export default function CheckInPage() {
       setWalkInError(`Invalid Date of Birth: ${dobError}`);
       return;
     }
-    setPrimaryWalkInPatient({
-      patientId: walkInRegForm.patientId || "",
-      internalId: walkInRegForm.internalId || "",
-      name: walkInRegForm.patientName,
-      dob: walkInRegForm.dob,
-      gender: walkInRegForm.gender,
-      mobile: walkInRegForm.mobile || walkInPhone,
-    });
-    setSelectedWalkInMemberKey("self");
-    setShowAddFamilyForm(false);
     setWalkInStep("consultation");
-  };
-
-  const handleSelectWalkInPerson = (key: string) => {
-    setSelectedWalkInMemberKey(key);
-    setWalkInError("");
-    if (key === "self" && primaryWalkInPatient) {
-      setWalkInRegForm((prev) => ({
-        ...prev,
-        patientName: primaryWalkInPatient.name,
-        dob: primaryWalkInPatient.dob,
-        gender: primaryWalkInPatient.gender,
-        mobile: primaryWalkInPatient.mobile || walkInPhone,
-        patientId: primaryWalkInPatient.patientId,
-        internalId: primaryWalkInPatient.internalId,
-      }));
-      return;
-    }
-    const fam = walkInFamilyMembers.find((m) => String(m.id) === key);
-    if (fam) {
-      const samePhone = primaryWalkInPatient?.mobile || walkInPhone || fam.mobile;
-      setWalkInRegForm((prev) => ({
-        ...prev,
-        patientName: fam.name,
-        dob: fam.dob,
-        gender: fam.gender,
-        mobile: samePhone,
-        patientId: fam.patientId,
-        internalId: String(fam.id),
-      }));
-    }
-  };
-
-  const handleAddWalkInFamilyMember = async () => {
-    setWalkInError("");
-    const cleanName = familyMemberName.trim();
-    const cleanRel = familyMemberRelation.trim();
-    const cleanDob = familyMemberDob.trim();
-
-    if (!cleanRel) {
-      setWalkInError("Please select the family member's relation.");
-      return;
-    }
-    if (!cleanName) {
-      setWalkInError("Please enter the family member's name.");
-      return;
-    }
-    if (!cleanDob) {
-      setWalkInError("Please enter the family member's Date of Birth.");
-      return;
-    }
-    const dobErr = validateDateOfBirth(cleanDob);
-    if (dobErr) {
-      setWalkInError(`Invalid family member Date of Birth: ${dobErr}`);
-      return;
-    }
-
-    setAddingFamilyMember(true);
-    try {
-      const sharedPhone =
-        primaryWalkInPatient?.mobile || walkInRegForm.mobile || walkInPhone;
-      let parentPid = primaryWalkInPatient?.patientId || "";
-      const parentName =
-        primaryWalkInPatient?.name || walkInRegForm.patientName || "";
-
-      // Ensure brand-new primary patient is persisted before linking family member
-      if (primaryWalkInPatient && !primaryWalkInPatient.patientId && !primaryWalkInPatient.internalId) {
-        const regRes = await patientSignUp<Record<string, unknown>>(hname, {
-          phone: sharedPhone,
-          patient: walkInRegForm,
-        });
-        parentPid = String(regRes.row?.patient_id || "");
-        const newInternalId = String(regRes.row?.id || regRes.patientId || "");
-        setPrimaryWalkInPatient((prev) =>
-          prev
-            ? { ...prev, patientId: parentPid, internalId: newInternalId }
-            : null,
-        );
-      }
-
-      const added = await addFamilyMemberApi<Record<string, unknown>>(hname, {
-        parentPhone: sharedPhone,
-        parentName,
-        parentPatientId: parentPid,
-        memberName: cleanName,
-        relation: cleanRel,
-        dob: cleanDob,
-      });
-
-      const newMember: WalkInFamilyMember = {
-        id: Number(added.row?.id ?? Date.now()),
-        patientId: String(added.row?.patient_id ?? added.patientId ?? ""),
-        name: String(added.row?.patient_name ?? cleanName),
-        dob: added.row?.dob ? String(added.row.dob).slice(0, 10) : cleanDob,
-        gender: String(added.row?.gender ?? ""),
-        relation: String(
-          added.row?.relationship_ship_linked_patient ?? cleanRel,
-        ),
-        mobile: sharedPhone,
-      };
-
-      setWalkInFamilyMembers((prev) => [newMember, ...prev]);
-      setSelectedWalkInMemberKey(String(newMember.id));
-      setWalkInRegForm((prev) => ({
-        ...prev,
-        patientName: newMember.name,
-        dob: newMember.dob,
-        gender: newMember.gender,
-        mobile: sharedPhone,
-        patientId: newMember.patientId,
-        internalId: String(newMember.id),
-      }));
-      setFamilyMemberName("");
-      setFamilyMemberRelation("");
-      setFamilyMemberDob("");
-      setShowAddFamilyForm(false);
-    } catch (err) {
-      setWalkInError(
-        err instanceof Error ? err.message : "Failed to add family member.",
-      );
-    } finally {
-      setAddingFamilyMember(false);
-    }
   };
 
   const loadAvailability = useCallback(async () => {
@@ -529,15 +318,13 @@ export default function CheckInPage() {
     setAvailabilityError("");
     try {
       const data = await fetchCheckInAvailability(hname);
-      const availableOnly = data.departments.filter(
-        (d) => d.isAvailable && d.availableDoctors > 0,
-      );
-      setAvailabilityData({ ...data, departments: availableOnly });
+      setAvailabilityData(data);
       setWalkInDept((prevDept) => {
-        if (prevDept && availableOnly.some((d) => d.name === prevDept)) {
+        if (prevDept && data.departments.some((d) => d.name === prevDept)) {
           return prevDept;
         }
-        return availableOnly[0]?.name ?? "";
+        const firstAvailable = data.departments.find((d) => d.isAvailable);
+        return firstAvailable?.name ?? data.departments[0]?.name ?? "";
       });
     } catch (err) {
       setAvailabilityError(
@@ -556,25 +343,21 @@ export default function CheckInPage() {
     return () => window.clearTimeout(id);
   }, [showWalkInModal, walkInStep, loadAvailability]);
 
-  const availableDepartments = useMemo(() => {
-    return (availabilityData?.departments ?? []).filter(
-      (d) => d.isAvailable && d.availableDoctors > 0,
-    );
-  }, [availabilityData]);
-
   const filteredDepartments = useMemo(() => {
+    const list = availabilityData?.departments ?? [];
     const q = deptSearch.trim().toLowerCase();
-    if (!q) return availableDepartments;
-    return availableDepartments.filter(
+    if (!q) return list;
+    return list.filter(
       (d) =>
         d.name.toLowerCase().includes(q) ||
         d.code.toLowerCase().includes(q),
     );
-  }, [availableDepartments, deptSearch]);
+  }, [availabilityData, deptSearch]);
 
   const selectedDeptSummary: DepartmentAvailabilitySummary | null = useMemo(() => {
-    return availableDepartments.find((d) => d.name === walkInDept) ?? null;
-  }, [availableDepartments, walkInDept]);
+    const list = availabilityData?.departments ?? [];
+    return list.find((d) => d.name === walkInDept) ?? null;
+  }, [availabilityData, walkInDept]);
 
   const handleWalkInCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -608,10 +391,8 @@ export default function CheckInPage() {
       const internalId = walkInRegForm.internalId;
 
       // If we are registering a new patient first (only if they don't exist in DB yet)
-      if (!patientId && !internalId) {
-        const regData = await patientSignUp<{
-          patient_id?: string;
-        }>(hname, {
+      if (walkInStep === "register" || (!patientId && !internalId)) {
+        const regData = await patientSignUp<Record<string, unknown>>(hname, {
           phone: walkInRegForm.mobile,
           patient: walkInRegForm,
         });
@@ -753,6 +534,7 @@ export default function CheckInPage() {
         const relRows = tables.relationship ?? [];
 
         const deps = depRows.map((r) => String(r.department_type || r.departmentType || r.department_name || r.name || r.code || "")).filter(Boolean);
+        setDepartments(Array.from(new Set(deps)));
 
         const rels = relRows.map((r) => String(r.name || r.relationship_name || r.code || "").trim()).filter(Boolean);
         setRelationshipOptions(rels);
@@ -801,15 +583,6 @@ export default function CheckInPage() {
           };
         }).filter((r) => r.name);
 
-        const availableDeptKeys = new Set(
-          docs
-            .filter((d) => d.isAvailableToday && d.department)
-            .map((d) => d.department.trim().toLowerCase()),
-        );
-        const filteredDeps = Array.from(new Set(deps)).filter((dep) =>
-          availableDeptKeys.has(dep.trim().toLowerCase()),
-        );
-        setDepartments(filteredDeps);
         setDoctorsList(docs);
       } catch (err) {
         console.error(err);
@@ -938,13 +711,6 @@ export default function CheckInPage() {
     setWalkInDept(dept || "");
     setWalkInDoctor(doctor || "");
     setWalkInStep("phone");
-    setPrimaryWalkInPatient(null);
-    setWalkInFamilyMembers([]);
-    setSelectedWalkInMemberKey("self");
-    setShowAddFamilyForm(false);
-    setFamilyMemberName("");
-    setFamilyMemberRelation("");
-    setFamilyMemberDob("");
     setShowWalkInModal(true);
   }, []);
 
@@ -1683,184 +1449,22 @@ export default function CheckInPage() {
             {walkInStep === "consultation" && (
               <form onSubmit={handleWalkInCheckIn} className="flex min-h-0 flex-1 flex-col">
                 <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
-                  {/* Patient & Family Member Selection Card */}
-                  <div className="space-y-3 rounded-xl border border-brand-100 bg-brand-50/50 p-4 dark:border-brand-900/40 dark:bg-brand-950/20">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
-                        <div>
-                          Visiting Patient: <span className="font-semibold text-gray-900 dark:text-white">{walkInRegForm.patientName}</span>
-                        </div>
-                        <div>
-                          Mobile: <span className="font-mono font-semibold text-gray-900 dark:text-white">{walkInRegForm.mobile}</span>
-                        </div>
-                        {walkInRegForm.dob && (
-                          <div>
-                            DOB: <span className="font-medium text-gray-800 dark:text-gray-200">{walkInRegForm.dob}</span>
-                          </div>
-                        )}
-                        {walkInRegForm.patientId && (
-                          <div>
-                            Patient ID: <span className="font-mono font-semibold text-gray-900 dark:text-white">{walkInRegForm.patientId}</span>
-                          </div>
-                        )}
-                        {availabilityData?.today && (
-                          <div className="text-[11px] text-gray-500 dark:text-gray-400">
-                            Schedule Date: <span className="font-medium text-gray-700 dark:text-gray-200">{availabilityData.today}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAddFamilyForm((prev) => !prev);
-                          setWalkInError("");
-                        }}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand-300 bg-white px-3 text-xs font-semibold text-brand-700 transition hover:bg-brand-50 dark:border-brand-700 dark:bg-gray-900 dark:text-brand-300 dark:hover:bg-brand-950/40"
-                      >
-                        {showAddFamilyForm ? "Close Family Form" : "+ Add Family Member"}
-                      </button>
+                  {/* Patient Summary Banner */}
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-2.5 text-xs text-gray-600 dark:border-brand-900/40 dark:bg-brand-950/20 dark:text-gray-300">
+                    <div>
+                      Patient: <span className="font-semibold text-gray-900 dark:text-white">{walkInRegForm.patientName}</span>
                     </div>
-
-                    {/* Select Primary or Dashboard Family Members by Name */}
-                    {primaryWalkInPatient && (
-                      <div className="space-y-2 border-t border-brand-100/80 pt-3 dark:border-brand-900/40">
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                          <label className="text-xs font-semibold text-gray-700 dark:text-gray-200">
-                            Select Patient / Family Member by Name ({1 + walkInFamilyMembers.length})
-                          </label>
-                          <select
-                            aria-label="Select patient or family member"
-                            value={selectedWalkInMemberKey}
-                            onChange={(e) => handleSelectWalkInPerson(e.target.value)}
-                            className="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-white sm:w-72"
-                          >
-                            <option value="self">
-                              {primaryWalkInPatient.name} (Self){primaryWalkInPatient.patientId ? ` • ${primaryWalkInPatient.patientId}` : ""}
-                            </option>
-                            {walkInFamilyMembers.map((member) => (
-                              <option key={member.id} value={String(member.id)}>
-                                {member.name} ({member.relation || "Family"}){member.dob ? ` • DOB: ${member.dob}` : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {walkInFamilyMembers.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleSelectWalkInPerson("self")}
-                              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${selectedWalkInMemberKey === "self"
-                                ? "border-brand-500 bg-brand-500 text-white"
-                                : "border-gray-200 bg-white text-gray-700 hover:border-brand-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
-                                }`}
-                            >
-                              {primaryWalkInPatient.name} (Self)
-                            </button>
-                            {walkInFamilyMembers.map((member) => (
-                              <button
-                                key={member.id}
-                                type="button"
-                                onClick={() => handleSelectWalkInPerson(String(member.id))}
-                                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${selectedWalkInMemberKey === String(member.id)
-                                  ? "border-brand-500 bg-brand-500 text-white"
-                                  : "border-gray-200 bg-white text-gray-700 hover:border-brand-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
-                                  }`}
-                              >
-                                {member.name} ({member.relation || "Family"})
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                    <div>
+                      Mobile: <span className="font-mono font-semibold text-gray-900 dark:text-white">{walkInRegForm.mobile}</span>
+                    </div>
+                    {walkInRegForm.patientId && (
+                      <div>
+                        Patient ID: <span className="font-mono font-semibold text-gray-900 dark:text-white">{walkInRegForm.patientId}</span>
                       </div>
                     )}
-
-                    {/* Inline Add Family Member Form */}
-                    {showAddFamilyForm && (
-                      <div className="mt-2 rounded-xl border border-brand-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-900">
-                        <h5 className="mb-3 text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-200">
-                          Add Family Member (Same Phone Number)
-                        </h5>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                          <div>
-                            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
-                              Relation <span className="text-red-500">*</span>
-                            </label>
-                            <select
-                              value={familyMemberRelation}
-                              onChange={(e) => setFamilyMemberRelation(e.target.value)}
-                              className="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                            >
-                              <option value="">Select Relation</option>
-                              {(relationshipOptions.length > 0
-                                ? relationshipOptions
-                                : ["Spouse", "Son", "Daughter", "Child", "Father", "Mother", "Sibling", "Guardian", "Other"]
-                              ).map((rel) => (
-                                <option key={rel} value={rel}>
-                                  {rel}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
-                              Family Member Name <span className="text-red-500">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={familyMemberName}
-                              onChange={(e) => setFamilyMemberName(e.target.value)}
-                              placeholder="Enter full name"
-                              className="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
-                              Date of Birth <span className="text-red-500">*</span>
-                            </label>
-                            <input
-                              type="date"
-                              max="9999-12-31"
-                              value={familyMemberDob}
-                              onChange={(e) => setFamilyMemberDob(e.target.value)}
-                              className="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
-                              Phone Number (Same as Primary)
-                            </label>
-                            <input
-                              type="text"
-                              readOnly
-                              value={primaryWalkInPatient?.mobile || walkInRegForm.mobile || walkInPhone}
-                              className="h-10 w-full rounded-lg border border-gray-200 bg-gray-100 px-3 font-mono text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300"
-                            />
-                          </div>
-                        </div>
-                        <div className="mt-3 flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowAddFamilyForm(false);
-                              setFamilyMemberName("");
-                              setFamilyMemberRelation("");
-                              setFamilyMemberDob("");
-                            }}
-                            className="h-9 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={addingFamilyMember}
-                            onClick={() => void handleAddWalkInFamilyMember()}
-                            className="h-9 rounded-lg bg-brand-500 px-4 text-xs font-semibold text-white hover:bg-brand-600 disabled:opacity-50 transition"
-                          >
-                            {addingFamilyMember ? "Saving..." : "Save & Select Member"}
-                          </button>
-                        </div>
+                    {availabilityData?.today && (
+                      <div className="ml-auto text-[11px] text-gray-500 dark:text-gray-400">
+                        Schedule Date: <span className="font-medium text-gray-700 dark:text-gray-200">{availabilityData.today}</span>
                       </div>
                     )}
                   </div>
@@ -1873,7 +1477,7 @@ export default function CheckInPage() {
                           1. Select Department <span className="text-red-500">*</span>
                         </h4>
                         <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                          {availableDepartments.length} {availableDepartments.length === 1 ? "department" : "departments"}
+                          {availabilityData?.departments.length ?? 0} departments
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1909,13 +1513,9 @@ export default function CheckInPage() {
                           <div key={idx} className="h-24 animate-pulse rounded-xl border border-gray-200 bg-gray-100/70 dark:border-gray-800 dark:bg-gray-800/60" />
                         ))}
                       </div>
-                    ) : availableDepartments.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 py-6 text-center text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-800/30 dark:text-gray-400">
-                        No departments have available doctors right now.
-                      </div>
                     ) : filteredDepartments.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 py-6 text-center text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-800/30 dark:text-gray-400">
-                        No available departments match your search.
+                        No departments match your search.
                       </div>
                     ) : (
                       <div className="grid max-h-56 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -2282,7 +1882,7 @@ export default function CheckInPage() {
               </div>
             </div>
 
-            <div className="mt-6 flex flex-wrap gap-2.5 justify-end">
+            <div className="mt-6 flex gap-3 justify-end">
               <button
                 type="button"
                 onClick={() => {
@@ -2292,25 +1892,6 @@ export default function CheckInPage() {
                 className="rounded-lg border border-gray-300 dark:border-gray-700 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition"
               >
                 No, Keep Existing
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const targetStep = pendingWalkInStep || "consultation";
-                  setDuplicateWarningAppointment(null);
-                  setPendingWalkInStep(null);
-                  if (walkInFamilyMembers.length > 0) {
-                    handleSelectWalkInPerson(String(walkInFamilyMembers[0].id));
-                  } else {
-                    setShowAddFamilyForm(true);
-                  }
-                  setWalkInStep(targetStep);
-                }}
-                className="rounded-lg border border-brand-300 bg-brand-50 px-4 py-2 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-700 dark:bg-brand-950/40 dark:text-brand-300 transition"
-              >
-                {walkInFamilyMembers.length > 0
-                  ? "Select / Add Family Member"
-                  : "+ Check-in Family Member"}
               </button>
               <button
                 type="button"
